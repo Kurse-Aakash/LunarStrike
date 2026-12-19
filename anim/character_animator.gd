@@ -26,6 +26,10 @@ const IDLES := ["idle", "idle_wait"]
 @export var stance := "idle"
 ## Crossfade between clips, seconds.
 @export var blend := 0.3
+## Crossfade when an injury changes the walk (a limp coming on), seconds.
+@export var injury_blend := 0.8
+## Chance that a heavy hit to the legs or body staggers someone on the move.
+@export_range(0.0, 1.0) var stumble_chance := 0.6
 
 var gore: GoreComponent
 var player: AnimationPlayer
@@ -123,6 +127,10 @@ func _process(delta: float) -> void:
 	_stumble = maxf(_stumble - delta, 0.0)
 	var holder := get_parent() as Node3D
 	moving = false
+	if _stumble > 0.0:
+		# The stagger runs in place in the clip: carry the character forward at its speed.
+		var fwd := holder.global_basis.z.normalized()
+		holder.global_position += fwd * _speeds.get("stumble", 1.0) * delta
 	if patrol.size() >= 2 and _stumble <= 0.0:
 		if _wait > 0.0:
 			_wait -= delta
@@ -136,7 +144,8 @@ func _process(delta: float) -> void:
 			else:
 				moving = true
 				var clip := _move_clip()
-				_play(clip)
+				var was_moving_clip := current != "" and not current.begins_with("cmu/idle") and current != "cmu/alert_look"
+				_play(clip, injury_blend if was_moving_clip and current != "cmu/" + clip else -1.0)
 				# Move at the clip's own speed so the feet don't slide.
 				var speed: float = _speeds.get(clip, 1.0) * player.speed_scale
 				holder.global_position += to.normalized() * minf(speed * delta, to.length())
@@ -168,8 +177,8 @@ func _on_shot(entry: Vector3, dir: Vector3, damage: float, report: Dictionary) -
 	flinch.hit(b, entry, dir, clampf(damage / 60.0, 0.15, 1.0))
 	var part := String(report.get("part", ""))
 	# A heavy hit to the legs or body staggers someone on the move.
-	if moving and damage >= 40.0 and (part.ends_with("leg") or part == "body") and randf() < 0.6:
-		_stumble = 1.2
+	if moving and damage >= 40.0 and (part.ends_with("leg") or part == "body") and randf() < stumble_chance:
+		_stumble = player.get_animation("cmu/stumble").length - 0.15
 		current = "cmu/stumble"
 		player.play("cmu/stumble", 0.15)
 

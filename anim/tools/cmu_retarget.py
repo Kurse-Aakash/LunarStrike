@@ -289,8 +289,8 @@ for c in clips:
     start_xz = hp[0, [0, 2]].copy()
     travel = hp[-1, [0, 2]] - hp[0, [0, 2]]
     dur = (len(frames) - 1) / FPS
-    if loop:
-        # Run in place: take out the steady travel, keep the sway.
+    if loop or c.get("in_place", False):
+        # Run in place: take out the steady travel, keep the sway (the game moves the character).
         t = np.linspace(0.0, 1.0, len(frames))
         hp[:, 0] -= hp[0, 0] + travel[0] * t
         hp[:, 2] -= hp[0, 2] + travel[1] * t

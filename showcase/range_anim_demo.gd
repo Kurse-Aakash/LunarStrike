@@ -27,6 +27,10 @@ func _process(_delta: float) -> void:
 		player._base_fov = 40.0
 	if frame >= 2 and frame < 170:
 		_aim(_bone(g1, "spine_02"))
+	if frame == 90:
+		var a1 = g1.get_parent().get_node_or_null("CharacterAnimator")
+		if a1:
+			a1.stumble_chance = 1.0   # (always stagger, for the film)
 	if frame == 95:
 		_aim(_bone(g1, "thigh_l", Vector3(0, 0.18, 0)), 1.0)
 		player._cooldown = 0.0

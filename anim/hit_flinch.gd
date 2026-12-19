@@ -25,6 +25,9 @@ func hit(bone: int, point: Vector3, dir: Vector3, strength: float) -> void:
 	var w := 1.0
 	while b >= 0 and chain.size() < 5:
 		chain.append([b, w])
+		# Stop at the pelvis: above it is the rig's root, and turning that would turn the whole body.
+		if sk.get_bone_parent(b) < 0 or sk.get_bone_parent(sk.get_bone_parent(b)) < 0:
+			break
 		w *= 0.55
 		b = sk.get_bone_parent(b)
 	for e in chain:

@@ -115,8 +115,12 @@
  },
  {
   "name": "stumble",
-  "file": "091/91_59.bvh",
-  "loop": false
+  "file": "104/104_13.bvh",
+  "loop": false,
+  "start": 0.5,
+  "end": 1.9,
+  "in_place": true,
+  "keep_heading_by_hips": true
  },
  {
   "name": "stumble_walk",

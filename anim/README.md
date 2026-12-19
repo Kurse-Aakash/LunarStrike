@@ -14,7 +14,8 @@ retargeted onto the MakeHuman game rig and stored as a Godot `AnimationLibrary`
 | `limp_drag_l`, `limp_drag_r` | 91_25 drag bad leg (right), and mirrored | yes |
 | `walk_hurt_stomach` | 91_26 hurt stomach walk | yes |
 | `crawl` | 111_03 crawling | yes |
-| `stumble`, `stumble_walk`, `fall_forward`, `draw_gun` | 91_59 small stumble; 104_13 stumble walk; 90_16 fall on face; 139_05 pulling a gun | no |
+| `stumble` | 104_13 stumble walk, 0.5–1.9 s: a forward lurch, in place | no |
+| `stumble_walk`, `fall_forward`, `draw_gun` | 104_13 stumble walk; 90_16 fall on face; 139_05 pulling a gun | no |
 
 Each clip keeps the travel speed it was captured at (`get_meta("speed")`, metres per second). Looping clips
 run in place, and the character is moved at that speed so the feet don't slide.

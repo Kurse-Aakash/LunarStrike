@@ -85,6 +85,29 @@ func run() -> void:
 			lowest = minf(lowest, (sk.global_transform * sk.get_bone_global_pose(sk.find_bone("ball_" + side)).origin).y)
 	check(lowest > -0.04 and lowest < 0.08, "feet reach the ground and don't sink (lowest toe %.3f m)" % lowest)
 
+	# A heavy hit while walking: a forward stagger, not a spin.
+	anim.stumble_chance = 1.0
+	while not anim.moving:
+		await create_timer(0.05).timeout
+	var yaw_of := func() -> float:
+		var pg := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("pelvis"))
+		var a := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("thigh_l")).origin
+		var b2 := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("thigh_r")).origin
+		var f := (a - b2).cross(Vector3.UP)
+		return atan2(f.x, f.z)
+	var y0: float = yaw_of.call()
+	anim._on_shot(sk.global_transform * sk.get_bone_global_pose(sk.find_bone("spine_02")).origin, Vector3(0, 0, -1), 50.0, {"part": "body"})
+	check(anim.current == "cmu/stumble", "a heavy hit on the move staggers him")
+	var worst := 0.0
+	while true:
+		await create_timer(0.05).timeout
+		if anim._stumble <= 0.0 or anim.current != "cmu/stumble" or anim.player.current_animation_position < 0.03:
+			break
+		worst = maxf(worst, absf(angle_difference(y0, yaw_of.call())))
+	check(worst < deg_to_rad(45.0), "the stagger doesn't spin him round (turns at most %.0f deg)" % rad_to_deg(worst))
+	anim.stumble_chance = 0.0
+	await create_timer(1.5).timeout
+
 	# A round through the left thigh: it flinches, and from then on he limps on that leg.
 	g.medical.state_changed.disconnect(g._on_medical_state)   # (keep him up for these checks)
 	g.medical.pain_unconscious_chance = 0.0
@@ -93,7 +116,8 @@ func run() -> void:
 	var h := world.get_world_3d().direct_space_state.intersect_ray(q)
 	check(not h.is_empty(), "thigh in the line of fire")
 	if not h.is_empty():
-		g.shoot(h.position, Vector3(0, 0, -1), 55.0, h.collider)
+		var rep := g.shoot(h.position, Vector3(0, 0, -1), 55.0, h.collider)
+		var side := "_l" if String(rep.part) == "left_leg" else "_r"
 		await frames(2)
 		check(anim.flinch._state.size() > 0, "the hit makes the body flinch")
 		await create_timer(2.0).timeout
@@ -103,13 +127,14 @@ func run() -> void:
 			if anim.moving and anim.current.contains("limp"):
 				seen = anim.current
 				break
-		check(anim._move_clip().contains("limp") and anim._move_clip().ends_with("_l") and seen.ends_with("_l"),
-				"limps on the hurt (left) leg: " + seen)
+		check(String(rep.part).ends_with("leg") and anim._move_clip().contains("limp") and anim._move_clip().ends_with(side) and seen.ends_with(side),
+				"limps on the hurt leg (%s): %s" % [rep.part, seen])
 		check(anim.flinch._state.is_empty(), "the flinch settles")
 	# Broken leg -> dragging limp.
-	g.medical.fracture("left_leg")
+	var hurt := "left_leg" if anim._move_clip().ends_with("_l") else "right_leg"
+	g.medical.fracture(hurt)
 	await create_timer(2.0).timeout
-	check(anim._move_clip() == "limp_drag_l", "broken leg: dragging limp (" + anim._move_clip() + ")")
+	check(anim._move_clip() == "limp_drag_" + hurt.substr(0, 1), "broken leg: dragging limp (" + anim._move_clip() + ")")
 	# Paralysed legs -> crawl.
 	g.medical.paralysed_legs = true
 	await create_timer(2.0).timeout

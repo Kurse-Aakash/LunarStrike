@@ -111,6 +111,7 @@ func _build_ragdoll_when_ready(gore: GoreComponent) -> void:
 	GoreRagdollBuilder.build(gore)
 	if animate_targets:
 		var anim := CharacterAnimator.new()
+		anim.name = "CharacterAnimator"
 		var i := targets.find(gore)
 		var pos := (gore.get_parent() as Node3D).global_position
 		match i:
