@@ -61,7 +61,7 @@ const EXCLUDE_KEYWORDS := [
 ## Debug view: draws every hitbox over the character (see-through, coloured by region, with bone
 ## names) and the last shot's path, cone and hits (GoreDebug). Toggle at runtime; F3 in FPSPlayer
 ## toggles all characters; GORE_DEBUG=1 starts with it on.
-## Hands get a box hitbox (palm and fingers) instead of a capsule.
+## Hands get a box hitbox around the palm (fingers excluded) instead of a capsule.
 @export var hand_box_hitboxes := true
 @export var debug_show_hitboxes := false:
 	set(v):
@@ -902,6 +902,11 @@ func _gather_hitbox_stats() -> Dictionary:
 				st.xmax = maxf(st.xmax, p.x)
 				st.zmin = minf(st.zmin, p.z)
 				st.zmax = maxf(st.zmax, p.z)
+				if dom == owner_bone:
+					# Skin on the bone itself, not its children (for the hand: the palm, without fingers).
+					if not st.has("own"):
+						st["own"] = AABB(p, Vector3.ZERO)
+					st.own = (st.own as AABB).expand(p)
 	return stats
 
 
@@ -932,13 +937,16 @@ func _build_hitboxes() -> void:
 		var cs := CollisionShape3D.new()
 		cs.shape = cap
 		cs.position = Vector3(mx, (st.ymin + st.ymax) * 0.5, mz)
-		# Hands (palm and fingers) get a simple box instead of a capsule.
+		# Hands get a simple box around the palm (the skin on the hand bone itself; the fingers are left
+		# out, so a round can pass between or through them without counting as a hand hit).
 		if hand_box_hitboxes and _region_base(_bone_region[b]) == "hand":
+			var palm: AABB = st.get("own", AABB(Vector3(st.xmin, st.ymin, st.zmin),
+					Vector3(st.xmax - st.xmin, st.ymax - st.ymin, st.zmax - st.zmin)))
 			var bx := BoxShape3D.new()
-			bx.size = Vector3(maxf(st.xmax - st.xmin, 0.01), maxf(length, 0.01), maxf(st.zmax - st.zmin, 0.01))
+			bx.size = Vector3(maxf(palm.size.x, 0.01), maxf(palm.size.y, 0.01), maxf(palm.size.z, 0.01))
 			cs.shape = bx
-			cs.position = Vector3((st.xmin + st.xmax) * 0.5, (st.ymin + st.ymax) * 0.5, (st.zmin + st.zmax) * 0.5)
-			body.set_meta("capsule", [cap.radius, cap.height])   # the ragdoll keeps the capsule it had
+			cs.position = palm.get_center()
+			body.set_meta("capsule", [cap.radius, cap.height, Vector3(mx, (st.ymin + st.ymax) * 0.5, mz)])   # for the ragdoll
 		body.add_child(cs)
 		_get_attachment(b).add_child(body)
 		_hitbox_bodies[b] = body

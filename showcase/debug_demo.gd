@@ -30,6 +30,12 @@ func _process(_delta: float) -> void:
 			player._cooldown = 0.0
 			player.fire()
 			_aim(chest + Vector3(0.0, -0.15, 0.0))
+	if frame == 10 and OS.get_environment("HAND") != "":
+		var hand := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("hand_l")).origin
+		player.global_position = Vector3(hand.x + 0.3, 0.05, hand.z + 0.75)
+		player.camera.fov = 45.0
+		player._base_fov = 45.0
+		_aim(hand + Vector3(0.06, -0.02, 0.0))
 	if frame == 10 and OS.get_environment("INNER") != "":
 		GoreDebug.show_capsules = false
 		player.global_position = Vector3(chest.x + 0.6, 0.05, chest.z + 1.0)

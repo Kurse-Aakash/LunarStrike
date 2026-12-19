@@ -199,10 +199,16 @@ static func trace_segment(gore: GoreComponent, a: Vector3, b: Vector3) -> Array[
 	if gore.internal_model == 0:
 		# Simple: limb bones and organs are volumes; the torso and skull are traced exactly.
 		out.append_array(GoreVolumes.trace(gore, a, b))
-		for mi in bone_nodes(gore):
-			var bone_r := String(gore._region_base(gore._bone_region.get(_owner_bone(gore, mi), &"torso")))
-			if not GoreVolumes.LIMB_REGIONS.has(bone_r) and not _piece_name(mi.get_meta("pid", "")).contains("vertebra"):
-				cands.append(mi)   # (vertebrae are the spine cylinders)
+		if not gore.has_meta("gore_exact_pieces"):
+			var exact: Array[MeshInstance3D] = []
+			for mi in bone_nodes(gore):
+				var bone_r := String(gore._region_base(gore._bone_region.get(_owner_bone(gore, mi), &"torso")))
+				if not GoreVolumes.LIMB_REGIONS.has(bone_r) and not _piece_name(mi.get_meta("pid", "")).contains("vertebra"):
+					exact.append(mi)   # (vertebrae are the spine cylinders)
+			gore.set_meta("gore_exact_pieces", exact)
+		for mi in gore.get_meta("gore_exact_pieces"):
+			if is_instance_valid(mi):
+				cands.append(mi)
 	else:
 		cands = bone_nodes(gore)
 		cands.append_array(organ_nodes(gore))
@@ -645,6 +651,7 @@ static func _eject(gore: GoreComponent, cmi: MeshInstance3D, centre: Vector3, di
 	body.collision_layer = gore.debris_layer
 	body.collision_mask = gore.ground_mask
 	body.mass = 0.02
+	body.continuous_cd = true   # small and fast: don't tunnel through thin floors
 	var piece := MeshInstance3D.new()
 	piece.mesh = cmi.mesh
 	for si in cmi.mesh.get_surface_count():

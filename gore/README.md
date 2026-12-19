@@ -146,7 +146,7 @@ The overlay also draws on hair and eyelashes. Hair cards work best with **alpha 
 `internal_model` on the `GoreComponent` sets what a round is tested against once it's inside a hitbox.
 
 **Simple** (the default) uses these volumes, all inside the outer hitboxes, which stay as they are:
-capsules, plus a box for each hand (palm and fingers; `hand_box_hitboxes`):
+capsules, plus a box around each palm (`hand_box_hitboxes`; the fingers are left out):
 - **Limb segments:** one cylinder each, around the segment's long bones: humerus; radius and ulna; femur;
   tibia and fibula. Each is fitted to the real bone meshes along the shaft and rides the limb. A round
   inside a cylinder strikes bone: the nearest real bone breaks and fragments are thrown. A round through
@@ -451,6 +451,24 @@ These were measured on a slow 2-core test machine with no GPU:
 | An ordinary hit | 0.3–4 ms | 0.3–4 ms |
 | First hit of the session (CPU) | ~180 ms | 3–8 ms (moved to loading) |
 | Frame after the first shot (software renderer, normal frame 131 ms) | 1,100 ms | 166 ms |
+
+**Hitboxes** (`gore/tests/bench_hitboxes.gd`, same machine):
+- **One character:** 20 outer hitboxes (18 capsules, 2 palm boxes) and 29 inner volumes (12 cylinders,
+  12 joint spheres, 5 organ ellipsoids).
+
+| | Time |
+|---|---|
+| Ray cast against the outer hitboxes | 0.001 ms |
+| Exit point of the struck hitbox | 0.002 ms |
+| Inside the body, simple volumes | 0.09 ms average, 0.25 ms worst |
+| Inside the body, anatomical triangles | 0.17 ms average, 0.41 ms worst |
+| A whole shot (wounds, fractures, fragments, blood, torn tissue, medical) | 1.8 ms median, 7.5 ms worst |
+| Hitboxes following animated bones | ~0.18 ms per character per frame |
+| Building the volumes (first shot, or prewarm) | ~130 ms, once per character |
+
+Most of a shot's cost is the effects, not the hitboxes. The per-frame cost is the hitbox bodies that ride
+the bones. With 4 animated characters, the whole gore system added about 3 ms a frame to the plain
+characters' 2.3 ms, and the hitboxes were about 0.7 ms of that.
 
 What changed:
 

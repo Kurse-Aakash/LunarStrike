@@ -302,6 +302,12 @@ static func trace(gore: GoreComponent, a: Vector3, b: Vector3) -> Array[Dictiona
 		if not is_instance_valid(n) or not n.is_inside_tree() or not gore.skeleton.is_ancestor_of(n):
 			continue   # gone with a severed limb
 		var gx := n.global_transform
+		# Quick reject: the segment against the volume's bounding sphere.
+		var br := gx.basis.x.length() + gx.basis.y.length() + gx.basis.z.length()
+		var ab := b - a
+		var tq := clampf((gx.origin - a).dot(ab) / maxf(ab.length_squared(), 1e-12), 0.0, 1.0)
+		if (a + ab * tq).distance_squared_to(gx.origin) > br * br:
+			continue
 		var inv := gx.affine_inverse()
 		var la := inv * a
 		var lb := inv * b

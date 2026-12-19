@@ -71,19 +71,21 @@ static func build(gore: GoreComponent, collision_layer: int = 1 << 7, ground_mas
 		var body: StaticBody3D = gore._hitbox_bodies[b]
 		var cs := body.get_child(0) as CollisionShape3D
 		var cap := cs.shape as CapsuleShape3D
+		var cpos := cs.position
 		if cap == null:
-			# A box hitbox (hands): the ragdoll still gets a capsule.
-			var dims: Array = body.get_meta("capsule", [0.04, 0.12])
+			# A box hitbox (hands): the ragdoll still gets the capsule the hitbox would have had.
+			var dims: Array = body.get_meta("capsule", [0.04, 0.12, cs.position])
 			cap = CapsuleShape3D.new()
 			cap.radius = dims[0]
 			cap.height = dims[1]
+			cpos = dims[2]
 		var base := gore._region_base(gore._bone_region[b])
 		var pb := PhysicalBone3D.new()
 		pb.name = "Ragdoll_" + skel.get_bone_name(b)
 		pb.bone_name = skel.get_bone_name(b)
 		pb.collision_layer = collision_layer
 		pb.collision_mask = ground_mask | collision_layer
-		pb.body_offset = Transform3D(Basis.IDENTITY, cs.position)
+		pb.body_offset = Transform3D(Basis.IDENTITY, cpos)
 		# Joint at the bone's head. `ab` is the anatomical frame (Y along the bone, Z the flexion
 		# direction); `lim` holds the anatomical ranges in it (see JOINTS).
 		var ab := _joint_basis(gore, b, base)
@@ -94,7 +96,7 @@ static func build(gore: GoreComponent, collision_layer: int = 1 << 7, ground_mas
 		# (knees and elbows bend one way, hips flex far more than they extend...), so X is the flexion
 		# axis for every joint, and abduction and twist get symmetric ranges (abduction: the average
 		# of its two sides). Hinges (knee, elbow) have both locked.
-		pb.joint_offset = Transform3D(ab, -cs.position)
+		pb.joint_offset = Transform3D(ab, -cpos)
 		pb.joint_type = PhysicalBone3D.JOINT_TYPE_6DOF
 		for ax in ["x", "y", "z"]:
 			pb.set("joint_constraints/%s/linear_limit_enabled" % ax, true)
