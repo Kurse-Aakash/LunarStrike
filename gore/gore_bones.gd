@@ -531,10 +531,14 @@ static func make_stub(radius: float, inside := 0.03, outside := 0.02) -> MeshIns
 	st.generate_normals()
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
+	mi.material_override = stub_material()
+	return mi
+
+
+static func stub_material() -> StandardMaterial3D:
 	if _stub_mat == null:
 		_stub_mat = StandardMaterial3D.new()
 		_stub_mat.vertex_color_use_as_albedo = true
 		_stub_mat.roughness = 0.5
 		_stub_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mi.material_override = _stub_mat
-	return mi
+	return _stub_mat

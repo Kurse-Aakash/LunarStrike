@@ -241,3 +241,45 @@ example, knees bend 0–140° backwards only, and hips flex 110° but extend onl
 
 This project sets Jolt's solver to 24 velocity and 8 position steps. Fewer steps let locked axes slip
 noticeably.
+
+## Performance
+
+Set `GORE_PROFILE=1` in the environment to print how long each character's setup and each cut take.
+These were measured on a slow 2-core test machine with no GPU:
+
+| | Before | Now |
+|---|---|---|
+| Severing a forearm / thigh | 660 / 570 ms | 16 / 11 ms |
+| Decapitation | not measured | 35 ms |
+| An ordinary hit | 0.3–4 ms | 0.3–4 ms |
+| First hit of the session (CPU) | ~180 ms | 3–8 ms (moved to loading) |
+| Frame after the first shot (software renderer, normal frame 131 ms) | 1,100 ms | 166 ms |
+
+What changed:
+
+- **Severing works on the limb, not the whole mesh.** At load, each mesh gets topology tables:
+  - welded vertex IDs, so UV seams don't split edges and edges have integer keys;
+  - for each bone, the vertices it moves;
+  - for each vertex, the triangles that use it.
+
+  A cut only visits the limb's vertices and the band of triangles around the cut. Cut triangles are
+  collapsed to zero area rather than deleted, so the tables stay valid for later cuts. This costs about
+  25 ms per character at load.
+- **Prewarm** (`prewarm`, on by default). In the frames after a character is set up, it:
+  - loads the internals and fracture data;
+  - builds the trace structures for every bone and organ;
+  - samples the surface colours;
+  - builds the torn-tissue meshes;
+  - compiles shaders with `GoreWarmup`, which draws every effect material, and each character's materials
+    the way a severed piece draws them, in front of the camera for a few frames.
+
+  Without this, the first shot paid for all of it.
+- **All blood, including drips, uses CPU particles,** so no particle shaders compile mid-fight.
+- **Spawn characters from the imported scene** (`load("res://x.glb").instantiate()`), not by parsing the
+  `.glb` at runtime with `GLTFDocument`. Parsing the 23 MB file took about 400 ms per character.
+
+Remaining costs to keep in mind:
+- **Setup:** each character takes about 100 ms to set up. Spawn characters during loading or behind a
+  fade, not mid-fight.
+- **Particles:** a burst of 500 or more blood particles per exit wound is simulated on the CPU. If you have
+  many simultaneous shooters, lower the counts in `GoreBlood.spray`.

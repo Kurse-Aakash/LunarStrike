@@ -100,6 +100,10 @@ const EXCLUDE_KEYWORDS := [
 @export var max_active_bleeds := 12
 ## Torn skin, clothing and tissue at bullet wounds (GoreTearout).
 @export var show_tearout := true
+## After setup, do the one-time work the first hit would otherwise pay for (loading the internals
+## and fracture data, building collision structures, compiling effect shaders), spread over a few
+## frames. Turn off to keep it lazy.
+@export var prewarm := true
 
 var health: float
 var is_dead := false
@@ -126,6 +130,7 @@ var _bones: Dictionary = {}                 # bone -> GoreBones info
 var _stump_nodes: Dictionary = {}           # bone -> instance ids of caps/stubs attached to it
 var _cut_points := PackedVector3Array()     # world positions of the current cut's open edge
 var _last_wound_mesh: MeshInstance3D        # outermost mesh the last wound landed on
+var _split: Array = []                      # the current cut's _limb_split()
 var _surface_colors := {}                   # material instance id -> average colour
 
 static var _splat_texture: Texture2D
@@ -229,12 +234,22 @@ func sever_region(region: StringName, fling := Vector3.ZERO) -> void:
 	if _hitbox_radius.has(parent_hb):
 		radius = minf(radius, _hitbox_radius[parent_hb])
 
+	var _prof := OS.get_environment("GORE_PROFILE") != ""
+	var _t := Time.get_ticks_usec()
+	_split = _limb_split(bone_set)
+	var _t_split := Time.get_ticks_usec() - _t
 	_cut_points = _cut_edge_points(bone_set, root)
+	var _t_edge := Time.get_ticks_usec() - _t - _t_split
 	_build_severed_piece(bone_set, joint_world, bone_dir, radius, fling)
+	var _t_piece := Time.get_ticks_usec() - _t - _t_split - _t_edge
 
 	# Hold the cut bone where it is relative to its parent, so the stump's open edge stays put.
 	_modifier.freeze(root, skeleton.get_bone_pose(root))
 	_remove_triangles(bone_set)
+	_split = []
+	if _prof:
+		printerr("sever %s: split %.1f, edge %.1f, piece %.1f, remove %.1f ms" % [region, _t_split / 1000.0, _t_edge / 1000.0,
+				_t_piece / 1000.0, (Time.get_ticks_usec() - _t - _t_split - _t_edge - _t_piece) / 1000.0])
 	_severed[root] = true
 	for b in bone_set:
 		if _bones.has(b):
@@ -309,6 +324,7 @@ func get_regions() -> Array:
 # --------------------------------------------------------------------------------------
 
 func _setup() -> void:
+	var _t0 := Time.get_ticks_usec()
 	if skeleton == null:
 		skeleton = _find_skeleton(get_parent())
 	if skeleton == null:
@@ -353,6 +369,34 @@ func _setup() -> void:
 	if _splat_texture == null:
 		_splat_texture = _make_splat_texture()
 	_ready_done = true
+	if OS.get_environment("GORE_PROFILE") != "":
+		printerr("GoreComponent setup: %.0f ms" % ((Time.get_ticks_usec() - _t0) / 1000.0))
+	if prewarm:
+		_prewarm.call_deferred()
+
+
+## Spreads the first hit's one-time costs over a few frames after the character is set up.
+func _prewarm() -> void:
+	var tree := get_tree()
+	await tree.process_frame
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
+	GoreInternals.ensure(self)
+	await tree.process_frame
+	var n := 0
+	var nodes: Array[MeshInstance3D] = GoreInternals.bone_nodes(self)
+	nodes.append_array(GoreInternals.organ_nodes(self))
+	for mi in nodes:
+		if is_instance_valid(mi) and mi.mesh:
+			GoreInternals._tri_mesh(mi.mesh)
+		n += 1
+		if n % 30 == 0:
+			await tree.process_frame
+	for md in _mesh_data:
+		_surface_color(md.mi)
+	GoreTearout._ensure_meshes()
+	await tree.process_frame
+	GoreWarmup.warm(self)
 
 
 func _find_skeleton(from: Node) -> Skeleton3D:
@@ -477,6 +521,178 @@ func _prepare_mesh(mi: MeshInstance3D) -> void:
 		"bone_bind": bone_bind,
 		"wounds": [],
 	})
+	for surf in surfaces:
+		_build_topology(surf, bind_bone)
+
+
+## Per-surface lookups that make severing proportional to the limb, not the whole mesh:
+##   weld:      vertex -> id shared by vertices at the same position (UV seams don't split edges)
+##   bone_vw:   skeleton bone -> [vertex indices, weights] of the vertices it moves
+##   vt_start/vt_list: vertex -> the triangles that use it (compressed rows)
+## Cut triangles are later collapsed in place (all three indices equal), so triangle ids stay valid.
+func _build_topology(surf: Dictionary, bind_bone: PackedInt32Array) -> void:
+	var verts: PackedVector3Array = surf.verts
+	var bones: PackedInt32Array = surf.bones
+	var weights: PackedFloat32Array = surf.weights
+	var wpv: int = surf.wpv
+	var nv := verts.size()
+	surf.skinned = surf.primitive == Mesh.PRIMITIVE_TRIANGLES and wpv > 0 and bones.size() >= nv * wpv
+	if not surf.skinned:
+		return
+	var weld := PackedInt32Array()
+	weld.resize(nv)
+	var ids := {}
+	for i in nv:
+		var key := Vector3i((verts[i] * 10000.0).round())
+		var id: int = ids.get(key, -1)
+		if id < 0:
+			id = ids.size()
+			ids[key] = id
+		weld[i] = id
+	surf.weld = weld
+	surf.weld_count = ids.size()
+	# (Packed arrays are values in GDScript: collect in plain arrays, then pack once.)
+	var vlists := {}
+	var wlists := {}
+	for i in nv:
+		for k in wpv:
+			var w := weights[i * wpv + k]
+			if w <= 0.0:
+				continue
+			var bi := bones[i * wpv + k]
+			if bi < 0 or bi >= bind_bone.size() or bind_bone[bi] < 0:
+				continue
+			var b := bind_bone[bi]
+			if not vlists.has(b):
+				vlists[b] = []
+				wlists[b] = []
+			vlists[b].append(i)
+			wlists[b].append(w)
+	var bone_vw := {}
+	for b in vlists:
+		bone_vw[b] = [PackedInt32Array(vlists[b]), PackedFloat32Array(wlists[b])]
+	surf.bone_vw = bone_vw
+	var indices: PackedInt32Array = surf.indices
+	var count := PackedInt32Array()
+	count.resize(nv + 1)
+	count.fill(0)
+	for t in indices.size():
+		count[indices[t] + 1] += 1
+	for i in nv:
+		count[i + 1] += count[i]
+	var fill := count.duplicate()
+	var lst := PackedInt32Array()
+	lst.resize(indices.size())
+	for t in indices.size():
+		var v := indices[t]
+		lst[fill[v]] = t / 3
+		fill[v] += 1
+	surf.vt_start = count
+	surf.vt_list = lst
+
+
+## Records the welded edges of triangle t whose two ends are both flagged in `on`: key -> [a, b].
+static func _mark_edges(indices: PackedInt32Array, t: int, on: PackedByteArray, weld: PackedInt32Array,
+		wc: int, into: Dictionary, _bit: int) -> void:
+	var v := [indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]]
+	for e in 3:
+		var p: int = v[e]
+		var q: int = v[(e + 1) % 3]
+		if on[p] and on[q]:
+			var wa := weld[p]
+			var wb := weld[q]
+			var key := mini(wa, wb) * wc + maxi(wa, wb)
+			if not into.has(key):
+				into[key] = [p, q]
+
+
+## Splits every mesh for a cut through bone_set. For each mesh and surface: inw (each vertex's
+## weight on the limb), limb_tris (triangle ids going with the limb: all three vertices >= 0.5)
+## and edge_verts (vertices on the open edge between limb and body). Touches only the limb.
+func _limb_split(bone_set: Dictionary) -> Array:
+	var out := []
+	for md in _mesh_data:
+		var per := []
+		for surf in md.surfaces:
+			if not surf.get("skinned", false):
+				per.append({})
+				continue
+			var nv: int = (surf.verts as PackedVector3Array).size()
+			var inw := PackedFloat32Array()
+			inw.resize(nv)
+			inw.fill(0.0)
+			var touched := PackedInt32Array()
+			for b in bone_set:
+				if not surf.bone_vw.has(b):
+					continue
+				var vi: PackedInt32Array = surf.bone_vw[b][0]
+				var vw: PackedFloat32Array = surf.bone_vw[b][1]
+				for j in vi.size():
+					if inw[vi[j]] == 0.0:
+						touched.append(vi[j])
+					inw[vi[j]] += vw[j]
+			var indices: PackedInt32Array = surf.indices
+			var vt_start: PackedInt32Array = surf.vt_start
+			var vt_list: PackedInt32Array = surf.vt_list
+			var weld: PackedInt32Array = surf.weld
+			var wc: int = surf.weld_count
+			var seen_tri := PackedByteArray()
+			seen_tri.resize(indices.size() / 3)
+			seen_tri.fill(0)
+			var limb_tris := PackedInt32Array()
+			var body_tris := PackedInt32Array()   # body triangles touching the limb's vertices
+			# Pass 1: classify the triangles around the limb's vertices. Mark limb vertices that a body
+			# triangle also uses: only edges between two such vertices can lie on the cut.
+			var on_body := PackedByteArray()
+			on_body.resize(nv)
+			on_body.fill(0)
+			for v in touched:
+				for e in range(vt_start[v], vt_start[v + 1]):
+					var t := vt_list[e]
+					if seen_tri[t]:
+						continue
+					seen_tri[t] = 1
+					var a := indices[t * 3]
+					var b2 := indices[t * 3 + 1]
+					var c := indices[t * 3 + 2]
+					if a == b2 and b2 == c:
+						continue   # already cut away
+					if inw[a] >= 0.5 and inw[b2] >= 0.5 and inw[c] >= 0.5:
+						limb_tris.append(t)
+					else:
+						body_tris.append(t)
+						if inw[a] >= 0.5:
+							on_body[a] = 1
+						if inw[b2] >= 0.5:
+							on_body[b2] = 1
+						if inw[c] >= 0.5:
+							on_body[c] = 1
+			# Pass 2: the cut edges are the welded edges used by a body triangle and a limb triangle.
+			var body_edges := {}
+			for t in body_tris:
+				_mark_edges(indices, t, on_body, weld, wc, body_edges, 2)
+			var edge_verts := PackedInt32Array()
+			if not body_edges.is_empty():
+				var both := {}
+				for t in limb_tris:
+					var a := indices[t * 3]
+					var b2 := indices[t * 3 + 1]
+					var c := indices[t * 3 + 2]
+					if on_body[a] + on_body[b2] + on_body[c] < 2:
+						continue   # inside the limb
+					_mark_edges(indices, t, on_body, weld, wc, both, 1)
+				var seen_v := PackedByteArray()
+				seen_v.resize(nv)
+				seen_v.fill(0)
+				for key in both:
+					if body_edges.has(key):
+						for vi2 in both[key]:
+							if not seen_v[vi2]:
+								seen_v[vi2] = 1
+								edge_verts.append(vi2)
+			per.append({"inw": inw, "limb_tris": limb_tris, "edge_verts": edge_verts})
+		out.append(per)
+	return out
 
 
 func _build_bone_tables() -> void:
@@ -956,8 +1172,7 @@ func _surface_color(mi: MeshInstance3D) -> Color:
 			img = img.duplicate()
 			if img.is_compressed():
 				img.decompress()
-			while img.get_width() > 8 or img.get_height() > 8:
-				img.resize(maxi(img.get_width() / 2, 1), maxi(img.get_height() / 2, 1), Image.INTERPOLATE_BILINEAR)
+			img.resize(16, 16, Image.INTERPOLATE_NEAREST)   # 256 samples is plenty for an average
 			var sum := Color(0, 0, 0, 0)
 			for y in img.get_height():
 				for x in img.get_width():
@@ -968,53 +1183,11 @@ func _surface_color(mi: MeshInstance3D) -> Color:
 	return c
 
 
-func _spawn_spurt(pos: Vector3, normal: Vector3, sev: float) -> void:
-	var p := GPUParticles3D.new()
-	p.one_shot = true
-	p.explosiveness = 0.9
-	p.amount = int(10 + 30 * sev)
-	p.lifetime = 1.2
-	p.local_coords = false
-	p.draw_pass_1 = _drop_mesh
-	p.visibility_aabb = AABB(Vector3(-3, -4, -3), Vector3(6, 6, 6))
-	var m := ParticleProcessMaterial.new()
-	m.direction = normal
-	m.spread = 25.0
-	m.initial_velocity_min = 1.0
-	m.initial_velocity_max = 2.5 + 2.0 * sev
-	m.gravity = Vector3(0, -9.8, 0)
-	m.scale_min = 0.5 * gore_scale
-	m.scale_max = 1.4 * gore_scale
-	p.process_material = m
-	_fx_root().add_child(p)
-	p.global_transform = Transform3D(Basis.IDENTITY, pos)
-	p.emitting = true
-	_free_later(p, p.lifetime + 0.5)
-
-
 ## Slow dripping that follows the bone while it moves.
 func _start_bleed(bone: int, pos: Vector3, sev: float, seconds: float) -> void:
 	if seconds <= 0.0:
 		return
-	var att := _get_attachment(bone)
-	var p := GPUParticles3D.new()
-	p.amount = int(6 + 14 * sev)
-	p.lifetime = 1.0
-	p.local_coords = false
-	p.draw_pass_1 = _drop_mesh
-	p.visibility_aabb = AABB(Vector3(-3, -4, -3), Vector3(6, 6, 6))
-	var m := ParticleProcessMaterial.new()
-	m.direction = Vector3.DOWN
-	m.spread = 60.0
-	m.initial_velocity_min = 0.05
-	m.initial_velocity_max = 0.4
-	m.gravity = Vector3(0, -9.8, 0)
-	m.scale_min = 0.6 * gore_scale
-	m.scale_max = 1.1 * gore_scale
-	p.process_material = m
-	att.add_child(p)
-	p.global_position = pos
-	p.emitting = true
+	var p := GoreBlood.of(self).drip(_get_attachment(bone), pos, sev)
 	_bleeds.append({"id": p.get_instance_id(), "bone": bone})
 	while _bleeds.size() > max_active_bleeds:
 		var old := instance_from_id(_bleeds.pop_front().id) as Node
@@ -1088,16 +1261,16 @@ func _free_by_id(id: int) -> void:
 		node.queue_free()
 
 
-func _stop_emitter_later(p: GPUParticles3D, seconds: float, free_after: bool) -> void:
+func _stop_emitter_later(p: Node, seconds: float, free_after: bool) -> void:
 	get_tree().create_timer(seconds).timeout.connect(_stop_emitter_by_id.bind(p.get_instance_id(), free_after))
 
 
 func _stop_emitter_by_id(id: int, free_after: bool) -> void:
-	var p := instance_from_id(id) as GPUParticles3D
+	var p := instance_from_id(id) as Node
 	if p:
-		p.emitting = false
+		p.set("emitting", false)
 		if free_after:
-			_free_later(p, p.lifetime + 0.2)
+			_free_later(p, float(p.get("lifetime")) + 0.2)
 
 
 static func _basis_from_up(up: Vector3) -> Basis:
@@ -1154,13 +1327,18 @@ func _make_cap(radius: float) -> MeshInstance3D:
 ## Removes the triangles skinned to bone_set from every mesh (the same ones the severed piece
 ## takes), leaving a real opening at the seam instead of squashing the limb into the joint.
 func _remove_triangles(bone_set: Dictionary) -> void:
-	for md in _mesh_data:
+	if _split.is_empty():
+		_split = _limb_split(bone_set)
+	for mi_idx in _mesh_data.size():
+		var md: Dictionary = _mesh_data[mi_idx]
+		var any := false
+		for sp in _split[mi_idx]:
+			if not sp.is_empty() and not (sp.limb_tris as PackedInt32Array).is_empty():
+				any = true
+		if not any:
+			continue   # the cut doesn't touch this mesh
 		var mi: MeshInstance3D = md.mi
 		var src := mi.mesh as ArrayMesh
-		var bind_bone: PackedInt32Array = md.bind_bone
-		var in_set := []
-		for i in bind_bone.size():
-			in_set.append(bind_bone[i] >= 0 and bone_set.has(bind_bone[i]))
 		var overrides := []
 		for si in src.get_surface_count():
 			overrides.append(mi.get_surface_override_material(si))
@@ -1177,30 +1355,17 @@ func _remove_triangles(bone_set: Dictionary) -> void:
 			var arrays := src.surface_get_arrays(si)
 			var fmt: int = src.surface_get_format(si)
 			var indices: PackedInt32Array = surf.indices
-			var bones: PackedInt32Array = surf.bones
-			var weights: PackedFloat32Array = surf.weights
-			var wpv: int = surf.wpv
 			var kept := indices
-			if bones.size() >= (surf.verts as PackedVector3Array).size() * wpv and surf.primitive == Mesh.PRIMITIVE_TRIANGLES:
-				kept = PackedInt32Array()
-				for t in range(0, indices.size() - 2, 3):
-					var all_in := true
-					for k3 in 3:
-						var vi := indices[t + k3]
-						var wt := 0.0
-						for k in wpv:
-							var bi := bones[vi * wpv + k]
-							if bi >= 0 and bi < in_set.size() and in_set[bi]:
-								wt += weights[vi * wpv + k]
-						if wt < 0.5:
-							all_in = false
-							break
-					if not all_in:
-						kept.append_array([indices[t], indices[t + 1], indices[t + 2]])
-				if kept.size() != indices.size():
-					changed = true
-				if kept.is_empty():
-					kept = PackedInt32Array([0, 0, 0])   # a surface can't be empty
+			var sp: Dictionary = _split[mi_idx][si]
+			if not sp.is_empty() and not (sp.limb_tris as PackedInt32Array).is_empty():
+				# Collapse the limb's triangles to a point: nothing is drawn, and triangle ids
+				# (and the topology built on them) stay valid for later cuts.
+				kept = indices.duplicate()
+				for t in sp.limb_tris:
+					var v0 := kept[t * 3]
+					kept[t * 3 + 1] = v0
+					kept[t * 3 + 2] = v0
+				changed = true
 				surf.indices = kept
 			arrays[Mesh.ARRAY_INDEX] = kept
 			var flags := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
@@ -1223,68 +1388,38 @@ func _remove_triangles(bone_set: Dictionary) -> void:
 ## World positions (current pose) of the vertices on the cut's open edge: edges shared by a
 ## triangle that goes with the limb and one that stays on the body. Both caps are fitted to these.
 func _cut_edge_points(bone_set: Dictionary, root: int = -1) -> PackedVector3Array:
+	if _split.is_empty():
+		_split = _limb_split(bone_set)
 	# One ring per mesh (skin, sleeve, ...); the outermost ring is the visible opening.
 	var best := PackedVector3Array()
 	var best_r := -1.0
 	var rp := skeleton.global_transform * skeleton.get_bone_global_pose(root) if root >= 0 else Transform3D()
 	var axis := rp.basis.y.normalized()
-	for md in _mesh_data:
+	for mi_idx in _mesh_data.size():
+		var md: Dictionary = _mesh_data[mi_idx]
 		var out := PackedVector3Array()
 		var mi: MeshInstance3D = md.mi
 		var binds: Array[Transform3D] = md.binds
 		var bind_bone: PackedInt32Array = md.bind_bone
-		var in_set := []
 		var skin_xf: Array[Transform3D] = []
 		for i in bind_bone.size():
-			in_set.append(bind_bone[i] >= 0 and bone_set.has(bind_bone[i]))
 			skin_xf.append(mi.global_transform * skeleton.get_bone_global_pose(bind_bone[i]) * binds[i] if bind_bone[i] >= 0 else mi.global_transform)
-		for surf in md.surfaces:
+		for si in md.surfaces.size():
+			var sp: Dictionary = _split[mi_idx][si]
+			if sp.is_empty():
+				continue
+			var surf: Dictionary = md.surfaces[si]
 			var verts: PackedVector3Array = surf.verts
 			var bones: PackedInt32Array = surf.bones
 			var weights: PackedFloat32Array = surf.weights
 			var wpv: int = surf.wpv
-			if bones.size() < verts.size() * wpv or surf.primitive != Mesh.PRIMITIVE_TRIANGLES:
-				continue
-			var inw := PackedFloat32Array()
-			inw.resize(verts.size())
-			for i in verts.size():
-				var w := 0.0
+			for vi in sp.edge_verts:
+				var pw := Vector3.ZERO
 				for k in wpv:
-					var bi := bones[i * wpv + k]
-					if bi >= 0 and bi < in_set.size() and in_set[bi]:
-						w += weights[i * wpv + k]
-				inw[i] = w
-			# Edges are keyed by vertex position too, so UV seams don't split the boundary.
-			var edge_state := {}   # edge key -> bit 1 = used by a limb triangle, bit 2 = by a body triangle
-			var indices: PackedInt32Array = surf.indices
-			for t in range(0, indices.size() - 2, 3):
-				var tri := [indices[t], indices[t + 1], indices[t + 2]]
-				var limb: bool = inw[tri[0]] >= 0.5 and inw[tri[1]] >= 0.5 and inw[tri[2]] >= 0.5
-				for e in 3:
-					var a: int = tri[e]
-					var b: int = tri[(e + 1) % 3]
-					var ka := verts[a].snappedf(0.0001)
-					var kb := verts[b].snappedf(0.0001)
-					var key := [ka, kb] if str(ka) < str(kb) else [kb, ka]
-					var ks := str(key)
-					var st0: int = edge_state.get(ks, 0)
-					edge_state[ks] = st0 | (1 if limb else 2)
-					if not edge_state.has(ks + "v"):
-						edge_state[ks + "v"] = [a, b]
-			var seen := {}
-			for ks in edge_state.keys():
-				if ks.ends_with("v") or edge_state[ks] != 3:
-					continue
-				for vi in edge_state[ks + "v"]:
-					if seen.has(vi):
-						continue
-					seen[vi] = true
-					var pw := Vector3.ZERO
-					for k in wpv:
-						var wk := weights[vi * wpv + k]
-						if wk > 0.0:
-							pw += (skin_xf[bones[vi * wpv + k]] * verts[vi]) * wk
-					out.append(pw)
+					var wk := weights[vi * wpv + k]
+					if wk > 0.0:
+						pw += (skin_xf[bones[vi * wpv + k]] * verts[vi]) * wk
+				out.append(pw)
 		if out.size() < 6:
 			continue
 		var mean_r := 0.0
@@ -1298,7 +1433,6 @@ func _cut_edge_points(bone_set: Dictionary, root: int = -1) -> PackedVector3Arra
 	return best
 
 
-## How far a bone end at stub_world (pointing along its +Y) must stick out to clear the cap by 1.5 cm.
 func _stub_out(stub_world: Transform3D, cap: Node3D, centroid := Vector3.ZERO) -> float:
 	if not cap.has_meta("world_frame"):
 		return 0.02
@@ -1500,14 +1634,18 @@ func _fitted_cap_for_joint(root: int, outward: float, fallback_radius: float) ->
 	st.generate_normals()
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
+	mi.material_override = cap_material()
+	mi.set_meta("world_frame", cs.frame)
+	return mi
+
+
+func cap_material() -> StandardMaterial3D:
 	if _cap_mat == null:
 		_cap_mat = StandardMaterial3D.new()
 		_cap_mat.vertex_color_use_as_albedo = true
 		_cap_mat.roughness = 0.3
 		_cap_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mi.material_override = _cap_mat
-	mi.set_meta("world_frame", cs.frame)
-	return mi
+	return _cap_mat
 
 
 ## Cuts the triangles skinned to bone_set out of every mesh, in their current pose,
@@ -1519,51 +1657,38 @@ func _build_severed_piece(bone_set: Dictionary, joint_world: Vector3, bone_dir: 
 	var sum := Vector3.ZERO
 	var nsum := 0
 
-	for md in _mesh_data:
+	if _split.is_empty():
+		_split = _limb_split(bone_set)
+	for mi_idx in _mesh_data.size():
+		var md: Dictionary = _mesh_data[mi_idx]
 		var mi: MeshInstance3D = md.mi
 		var binds: Array[Transform3D] = md.binds
 		var bind_bone: PackedInt32Array = md.bind_bone
 		var to_world := mi.global_transform
 		var skin_xf: Array[Transform3D] = []
-		var in_set := []
 		for i in binds.size():
 			var b := bind_bone[i]
 			skin_xf.append(to_world * skeleton.get_bone_global_pose(b) * binds[i] if b >= 0 else to_world)
-			in_set.append(b >= 0 and bone_set.has(b))
 
 		var am := ArrayMesh.new()
-		for surf in md.surfaces:
-			if surf.primitive != Mesh.PRIMITIVE_TRIANGLES:
+		for si in md.surfaces.size():
+			var surf: Dictionary = md.surfaces[si]
+			var sp: Dictionary = _split[mi_idx][si]
+			if sp.is_empty() or (sp.limb_tris as PackedInt32Array).is_empty():
 				continue
 			var verts: PackedVector3Array = surf.verts
 			var bones: PackedInt32Array = surf.bones
 			var weights: PackedFloat32Array = surf.weights
 			var wpv: int = surf.wpv
-			if bones.size() < verts.size() * wpv:
-				continue
-			var inw := PackedFloat32Array()
-			inw.resize(verts.size())
-			for i in verts.size():
-				var s := 0.0
-				for k in wpv:
-					var bi := bones[i * wpv + k]
-					if bi >= 0 and bi < in_set.size() and in_set[bi]:
-						s += weights[i * wpv + k]
-				inw[i] = s
 			var indices: PackedInt32Array = surf.indices
 			var remap := {}
 			var out_idx := PackedInt32Array()
-			for t in range(0, indices.size() - 2, 3):
-				var a := indices[t]
-				var b2 := indices[t + 1]
-				var c := indices[t + 2]
-				if inw[a] >= 0.5 and inw[b2] >= 0.5 and inw[c] >= 0.5:
-					for vi in [a, b2, c]:
-						if not remap.has(vi):
-							remap[vi] = remap.size()
-						out_idx.append(remap[vi])
-			if out_idx.is_empty():
-				continue
+			for t in sp.limb_tris:
+				for k3 in 3:
+					var vi := indices[t * 3 + k3]
+					if not remap.has(vi):
+						remap[vi] = remap.size()
+					out_idx.append(remap[vi])
 
 			var normals: PackedVector3Array = surf.normals
 			var uvs: PackedVector2Array = surf.uvs
@@ -1700,21 +1825,7 @@ func _build_severed_piece(bone_set: Dictionary, joint_world: Vector3, bone_dir: 
 	body.angular_velocity = Vector3(randf_range(-6, 6), randf_range(-6, 6), randf_range(-6, 6))
 
 	# A short bleed from the cut end of the piece.
-	var drip := GPUParticles3D.new()
-	drip.amount = 16
-	drip.lifetime = 1.0
-	drip.local_coords = false
-	drip.draw_pass_1 = _drop_mesh
-	drip.visibility_aabb = AABB(Vector3(-3, -4, -3), Vector3(6, 6, 6))
-	var m := ParticleProcessMaterial.new()
-	m.direction = Vector3.DOWN
-	m.spread = 90.0
-	m.initial_velocity_max = 0.5
-	m.gravity = Vector3(0, -9.8, 0)
-	drip.process_material = m
-	body.add_child(drip)
-	drip.position = joint_world - centroid
-	drip.emitting = true
+	var drip := GoreBlood.of(self).drip(body, joint_world, 1.0)
 	_stop_emitter_later(drip, bleed_seconds, false)
 	if debris_lifetime > 0.0:
 		_free_later(body, debris_lifetime)

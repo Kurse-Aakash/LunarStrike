@@ -82,10 +82,8 @@ func _build_world() -> void:
 
 ## A MakeHuman character with GoreComponent (ragdoll built once it's set up), facing the player.
 func _spawn_target(pos: Vector3) -> GoreComponent:
-	var doc := GLTFDocument.new()
-	var state := GLTFState.new()
-	doc.append_from_file(ProjectSettings.globalize_path(TARGET_GLB), state)
-	var model: Node3D = doc.generate_scene(state)
+	# The imported scene (instancing is fast; parsing the .glb at runtime is not).
+	var model: Node3D = (load(TARGET_GLB) as PackedScene).instantiate()
 	var holder := Node3D.new()
 	holder.name = "Target"
 	add_child(holder)

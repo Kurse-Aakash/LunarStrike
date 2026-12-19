@@ -214,7 +214,12 @@ func run() -> void:
 		if (m as MeshInstance3D).material_override == GoreBones._stub_mat:
 			stump_stubs += 1
 	check(stump_stubs == 1, "humerus sticks out of the stump")
-	var tris_after: int = (mi.mesh as ArrayMesh).surface_get_array_index_len(0) / 3
+	# Cut triangles are collapsed to a point (not deleted), so count the ones that still have area.
+	var idx_after: PackedInt32Array = (mi.mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_INDEX]
+	var tris_after := 0
+	for t in range(0, idx_after.size() - 2, 3):
+		if not (idx_after[t] == idx_after[t + 1] and idx_after[t + 1] == idx_after[t + 2]):
+			tris_after += 1
 	print("body triangles after forearm sever: ", tris_after)
 	check(tris_after < 4800 and tris_after > 3000, "forearm + hand triangles removed from the body")
 

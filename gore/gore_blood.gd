@@ -135,6 +135,21 @@ func _process(delta: float) -> void:
 			_pulses.remove_at(i)
 
 
+## A slow drip of drops from `pos` that follows `parent` (a bone attachment or a severed piece).
+## Keeps emitting until stopped (`emitting = false`).
+func drip(parent: Node3D, pos: Vector3, sev: float) -> CPUParticles3D:
+	var p := _drops(int(8 + 16 * sev), 1.0, 60.0, 0.05, 0.4, 0.6, 1.3)
+	p.one_shot = false
+	p.explosiveness = 0.0
+	parent.add_child(p)
+	p.global_transform = Transform3D(Basis.IDENTITY, pos)
+	p.direction = Vector3.DOWN
+	p.local_coords = false
+	p.emitting = true
+	_pace(p)
+	return p
+
+
 # --------------------------------------------------------------------------------- emitters
 
 func _emit(p: CPUParticles3D, pos: Vector3, dir: Vector3, radius: float) -> void:
