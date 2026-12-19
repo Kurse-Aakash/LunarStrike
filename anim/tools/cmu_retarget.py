@@ -1,0 +1,346 @@
+"""Retargets CMU motion-capture clips (BVH, cgspeed conversion) onto the MakeHuman game rig.
+
+For each mapped bone the target's world rotation follows the source's, with the rest poses lined up by
+bone direction (so the CMU T-pose and the MakeHuman A-pose both work):
+
+    q_target(t) = q_source(t) * S * q_target_rest,   S = shortest arc from the target bone's rest
+                                                      direction to the source bone's rest direction
+
+The pelvis follows the hips, scaled by leg length. Looping clips get a seamlessly matching cycle cut out
+and are made to run in place (the forward travel is stored as the clip's speed); one-shots keep their
+movement from where they start. Everything is resampled to 30 fps and turned to face +Z.
+
+    python cmu_retarget.py RIG.json CLIPS.json BVH_DIR OUT.json
+
+RIG.json comes from dump_rig.gd. CLIPS.json lists {name, file, loop, start, end (seconds, optional)}.
+Data: CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu), BVH by B. Hahne (cgspeed).
+"""
+import json
+import sys
+
+import numpy as np
+from scipy.spatial.transform import Rotation as R, Slerp
+
+RIG, CLIPS, BVH_DIR, OUT = sys.argv[1:5]
+FPS = 30.0
+
+# target bone -> (source joint, source joint its direction points to)
+MAP = {
+    "pelvis": ("Hips", "LowerBack"),
+    "spine_01": ("LowerBack", "Spine"),
+    "spine_02": ("Spine", "Spine1"),
+    "spine_03": ("Spine1", "Neck"),
+    "neck_01": ("Neck", "Head"),
+    "head": ("Head", None),
+    "clavicle_l": ("LeftShoulder", "LeftArm"),
+    "upperarm_l": ("LeftArm", "LeftForeArm"),
+    "lowerarm_l": ("LeftForeArm", "LeftHand"),
+    "hand_l": ("LeftHand", "LeftFingerBase"),
+    "clavicle_r": ("RightShoulder", "RightArm"),
+    "upperarm_r": ("RightArm", "RightForeArm"),
+    "lowerarm_r": ("RightForeArm", "RightHand"),
+    "hand_r": ("RightHand", "RightFingerBase"),
+    "thigh_l": ("LeftUpLeg", "LeftLeg"),
+    "calf_l": ("LeftLeg", "LeftFoot"),
+    "foot_l": ("LeftFoot", "LeftToeBase"),
+    "ball_l": ("LeftToeBase", None),
+    "thigh_r": ("RightUpLeg", "RightLeg"),
+    "calf_r": ("RightLeg", "RightFoot"),
+    "foot_r": ("RightFoot", "RightToeBase"),
+    "ball_r": ("RightToeBase", None),
+}
+# The target bone whose head the direction points at (for the target's rest direction).
+TCHILD = {"pelvis": "spine_01", "spine_01": "spine_02", "spine_02": "spine_03", "spine_03": "neck_01",
+          "neck_01": "head", "clavicle_l": "upperarm_l", "upperarm_l": "lowerarm_l", "lowerarm_l": "hand_l",
+          "clavicle_r": "upperarm_r", "upperarm_r": "lowerarm_r", "lowerarm_r": "hand_r",
+          "thigh_l": "calf_l", "calf_l": "foot_l", "foot_l": "ball_l",
+          "thigh_r": "calf_r", "calf_r": "foot_r", "foot_r": "ball_r"}
+
+
+# ----------------------------------------------------------------------------------- BVH
+
+def read_bvh(path):
+    toks = open(path).read().split()
+    i = 0
+    joints = []          # {name, parent, offset, channels, end}
+    stack = []
+    while toks[i] != "MOTION":
+        t = toks[i]
+        if t in ("ROOT", "JOINT"):
+            joints.append({"name": toks[i + 1], "parent": stack[-1] if stack else -1, "channels": [], "end": None})
+            i += 2
+        elif t == "End":
+            joints.append({"name": joints[stack[-1]]["name"] + "_end", "parent": stack[-1], "channels": [], "end": True})
+            i += 2
+        elif t == "{":
+            stack.append(len(joints) - 1)
+            i += 1
+        elif t == "}":
+            stack.pop()
+            i += 1
+        elif t == "OFFSET":
+            joints[stack[-1]]["offset"] = np.array([float(x) for x in toks[i + 1:i + 4]])
+            i += 4
+        elif t == "CHANNELS":
+            n = int(toks[i + 1])
+            joints[stack[-1]]["channels"] = toks[i + 2:i + 2 + n]
+            i += 2 + n
+        else:
+            i += 1
+    nframes = int(toks[i + 2])
+    ft = float(toks[i + 5])
+    data = np.array(toks[i + 6:], dtype=float).reshape(nframes, -1)
+    return joints, data, ft
+
+
+def fk(joints, data):
+    """World rotations (scipy Rotation per joint, vectorised over frames) and positions."""
+    n = data.shape[0]
+    rots, pos = [], []
+    col = 0
+    for j in joints:
+        ch = j["channels"]
+        p = np.tile(j["offset"], (n, 1))
+        r = R.identity(n)
+        if ch:
+            vals = data[:, col:col + len(ch)]
+            col += len(ch)
+            rot_order = ""
+            rot_vals = []
+            for k, c in enumerate(ch):
+                if c.endswith("position"):
+                    p[:, "XYZ".index(c[0])] = vals[:, k]
+                else:
+                    rot_order += c[0]
+                    rot_vals.append(vals[:, k])
+            if rot_order:
+                r = R.from_euler(rot_order, np.stack(rot_vals, 1), degrees=True)
+        if j["parent"] < 0:
+            rots.append(r)
+            pos.append(p)
+        else:
+            pr = rots[j["parent"]]
+            rots.append(pr * r)
+            pos.append(pos[j["parent"]] + pr.apply(p))
+    return rots, pos
+
+
+# ----------------------------------------------------------------------------------- rig
+
+rig = json.load(open(RIG))
+bones = rig["bones"]
+bidx = {b["name"]: i for i, b in enumerate(bones)}
+t_grot = [R.from_quat(b["grot"]) for b in bones]
+t_gpos = [np.array(b["gpos"]) for b in bones]
+t_lrot = [R.from_quat(b["lrot"]) for b in bones]
+
+
+def unit(v):
+    n = np.linalg.norm(v)
+    return v / n if n > 1e-9 else v
+
+
+def arc(a, b):
+    """Shortest rotation taking unit vector a to unit vector b."""
+    a, b = unit(a), unit(b)
+    c = np.cross(a, b)
+    d = float(np.dot(a, b))
+    if d < -0.9999:
+        ax = unit(np.cross(a, [1, 0, 0] if abs(a[0]) < 0.9 else [0, 1, 0]))
+        return R.from_rotvec(ax * np.pi)
+    return R.from_rotvec(unit(c) * np.arctan2(np.linalg.norm(c), d)) if np.linalg.norm(c) > 1e-9 else R.identity()
+
+
+def target_dir(name):
+    if name in TCHILD:
+        return unit(t_gpos[bidx[TCHILD[name]]] - t_gpos[bidx[name]])
+    return unit(t_grot[bidx[name]].apply([0, 1, 0]))
+
+
+def source_rest_dirs(joints):
+    names = {j["name"]: k for k, j in enumerate(joints)}
+    # Rest: all rotations zero, so world directions are the child offsets.
+    out = {}
+    for tb, (sj, sc) in MAP.items():
+        k = names[sj]
+        if sc is not None:
+            d = joints[names[sc]]["offset"]
+        else:
+            ends = [j for j in joints if j["parent"] == k]
+            d = ends[0]["offset"] if ends else np.array([0, 1.0, 0])
+        if np.linalg.norm(d) < 1e-6:   # zero-length joints (LHipJoint etc.): use the next one down
+            kids = [j for j in joints if j["parent"] == names[sc]] if sc else []
+            d = kids[0]["offset"] if kids else np.array([0, 1.0, 0])
+        out[tb] = unit(d)
+    return out
+
+
+# ----------------------------------------------------------------------------------- clips
+
+def resample(rots, pos, ft, n_out):
+    """Resample world rotations/positions from 1/ft Hz to FPS."""
+    n = len(pos[0])
+    t_src = np.arange(n) * ft
+    t_out = np.arange(n_out) / FPS
+    t_out = np.clip(t_out, 0, t_src[-1])
+    r2 = [Slerp(t_src, r)(t_out) for r in rots]
+    p2 = [np.stack([np.interp(t_out, t_src, p[:, k]) for k in range(3)], 1) for p in pos]
+    return r2, p2
+
+
+def find_loop(feat, lo, hi, search):
+    """Best (start, end) with end - start in [lo, hi] frames, start within `search` frames."""
+    best = (0, lo, 1e18)
+    n = len(feat)
+    for s in range(*search):
+        for e in range(s + lo, min(s + hi, n - 1)):
+            d = np.sum((feat[s] - feat[e]) ** 2) + 0.5 * np.sum((feat[s + 1] - feat[e + 1]) ** 2)
+            if d < best[2]:
+                best = (s, e, d)
+    return best
+
+
+clips = json.load(open(CLIPS))
+out = {"fps": FPS, "bones": list(MAP.keys()), "clips": []}
+for c in clips:
+    joints, data, ft = read_bvh(f"{BVH_DIR}/{c['file']}")
+    if "start" in c or "end" in c:
+        a = int(c.get("start", 0) / ft)
+        b = int(c["end"] / ft) if "end" in c else len(data)
+        data = data[a:b]
+    names = {j["name"]: k for k, j in enumerate(joints)}
+    rots, pos = fk(joints, data)
+    n_out = int((len(data) - 1) * ft * FPS) + 1
+    rots, pos = resample(rots, pos, ft, n_out)
+    sdirs = source_rest_dirs(joints)
+    # Scale by leg length.
+    leg_s = sum(np.linalg.norm(joints[names[k]]["offset"]) for k in ("LeftLeg", "LeftFoot"))
+    leg_t = np.linalg.norm(t_gpos[bidx["calf_l"]] - t_gpos[bidx["thigh_l"]]) + \
+        np.linalg.norm(t_gpos[bidx["foot_l"]] - t_gpos[bidx["calf_l"]])
+    scale = leg_t / leg_s
+    hips = names["Hips"]
+    if c.get("mirror", False):
+        # Left <-> right: reflect across the X = 0 plane and swap the sides' joints.
+        refl = []
+        for k, j in enumerate(joints):
+            nm = j["name"]
+            other = nm.replace("Left", "@").replace("Right", "Left").replace("@", "Right")
+            other = other.replace("LHip", "@").replace("RHip", "LHip").replace("@", "RHip")
+            other = other.replace("LThumb", "@").replace("RThumb", "LThumb").replace("@", "RThumb")
+            refl.append(names.get(other, k))
+        q_all = [r.as_quat() for r in rots]
+        new_r, new_p = [], []
+        for k in range(len(joints)):
+            src = refl[k]
+            q = q_all[src].copy()
+            q[:, 1] *= -1
+            q[:, 2] *= -1
+            p_ = pos[src].copy()
+            p_[:, 0] *= -1
+            new_r.append(R.from_quat(q))
+            new_p.append(p_)
+        rots, pos = new_r, new_p
+    # Heading (per frame): square to the line through the hip joints (more reliable than the root's
+    # own axes, which differ between subjects).
+    across = pos[names["LeftUpLeg"]] - pos[names["RightUpLeg"]]
+    fwd = np.cross(across, np.array([0.0, 1.0, 0.0]))
+    yaw = np.arctan2(fwd[:, 0], fwd[:, 2])
+    # Ground: the low points of the body (feet when standing, hands and knees crawling).
+    real = [k for k, j in enumerate(joints) if not j["end"]]
+    ys = np.stack([pos[k][:, 1] for k in real], 1)
+    ground = np.percentile(ys.min(1), 5)
+
+    loop = bool(c.get("loop", False))
+    s0, s1 = 0, n_out - 1
+    if loop:
+        # Pose features relative to the hips (heading removed): feet and hands.
+        feat = []
+        for k in ("LeftFoot", "RightFoot", "LeftHand", "RightHand", "Head"):
+            rel = pos[names[k]] - pos[hips]
+            yaw_r = R.from_euler("Y", -yaw[:, None])
+            feat.append(yaw_r.apply(rel))
+        feat = np.concatenate(feat, 1)
+        lo = int(c.get("min_cycle", 0.8) * FPS)
+        hi = int(c.get("max_cycle", 1.6) * FPS)
+        margin = int(0.2 * n_out)
+        s0, s1, err = find_loop(feat, lo, hi, (margin, max(margin + 1, min(n_out - hi - 1, margin + int(3 * FPS)))))
+    frames = list(range(s0, s1 + 1))
+    # Face +Z over the frames used: the direction of travel if it moves, else the mean heading.
+    hx = pos[hips][frames]
+    move = hx[-1] - hx[0]
+    if np.hypot(move[0], move[2]) > 0.25 * scale ** -1 and not c.get("keep_heading_by_hips", False):
+        mean_yaw = np.arctan2(move[0], move[2])
+    else:
+        mean_yaw = np.arctan2(np.mean(np.sin(yaw[frames])), np.mean(np.cos(yaw[frames])))
+    if c.get("backwards", False):
+        mean_yaw += np.pi
+    turn = R.from_euler("Y", -mean_yaw)
+
+    # Root (pelvis) path: put the target's hip joints where the source's are (the CMU root sits well
+    # above its hip joints; MakeHuman's pelvis bone is level with them).
+    hipc = 0.5 * (pos[names["LeftUpLeg"]] + pos[names["RightUpLeg"]])
+    hp = turn.apply(hipc[frames])
+    hp[:, 1] -= ground
+    hp *= scale
+    start_xz = hp[0, [0, 2]].copy()
+    travel = hp[-1, [0, 2]] - hp[0, [0, 2]]
+    dur = (len(frames) - 1) / FPS
+    if loop:
+        # Run in place: take out the steady travel, keep the sway.
+        t = np.linspace(0.0, 1.0, len(frames))
+        hp[:, 0] -= hp[0, 0] + travel[0] * t
+        hp[:, 2] -= hp[0, 2] + travel[1] * t
+    else:
+        hp[:, 0] -= start_xz[0]
+        hp[:, 2] -= start_xz[1]
+    hp[:, 1] += 0.009   # the toe joint's height above the floor (the rig's ball bone)
+
+    # Bone rotations.
+    world = {}
+    for tb, (sj, sc) in MAP.items():
+        S = arc(target_dir(tb), sdirs[tb])
+        q_s = turn * rots[names[sj]][frames]
+        world[tb] = q_s * S * t_grot[bidx[tb]]
+    # Local (pose) rotations: relative to the parent's animated world rotation (or rest chain).
+    def world_of(i, f_world):
+        name = bones[i]["name"]
+        if name in f_world:
+            return f_world[name]
+        p = bones[i]["parent"]
+        if p < 0:
+            return R.from_quat(np.tile(bones[i]["grot"], (len(frames), 1)))
+        return world_of(p, f_world) * t_lrot[i]
+    cache = {}
+    def W(i):
+        if i not in cache:
+            cache[i] = world_of(i, world)
+        return cache[i]
+    tracks = {}
+    for tb in MAP:
+        i = bidx[tb]
+        p = bones[i]["parent"]
+        local = W(p).inv() * world[tb] if p >= 0 else world[tb]
+        q = local.as_quat()
+        # Keep consecutive quaternions in the same hemisphere (smooth interpolation).
+        for f in range(1, len(q)):
+            if np.dot(q[f], q[f - 1]) < 0:
+                q[f] = -q[f]
+        tracks[tb] = np.round(q, 5).tolist()
+    # The pelvis bone's head relative to the hip joints' midpoint, carried by the pelvis rotation.
+    hipmid_t = 0.5 * (t_gpos[bidx["thigh_l"]] + t_gpos[bidx["thigh_r"]])
+    off_rest = t_gpos[bidx["pelvis"]] - hipmid_t
+    hp = hp + (world["pelvis"] * t_grot[bidx["pelvis"]].inv()).apply(off_rest)
+    # Pelvis position is relative to its parent (Root, rotated -90° about X in this rig).
+    root_i = bones[bidx["pelvis"]]["parent"]
+    root_g = R.from_quat(bones[root_i]["grot"])
+    root_p = np.array(bones[root_i]["gpos"])
+    pelvis_local = root_g.inv().apply(hp - root_p)
+    out["clips"].append({"name": c["name"], "loop": loop, "length": dur, "source": c["file"],
+                         "speed": float(np.linalg.norm(travel) / dur) if dur > 0 else 0.0,
+                         "pelvis": np.round(pelvis_local, 5).tolist(), "rot": tracks})
+    pf = (world["pelvis"] * t_grot[bidx["pelvis"]].inv()).apply([0, 0, 1])
+    facing = np.degrees(np.arctan2(np.mean(pf[:, 0]), np.mean(pf[:, 2])))
+    print("%-18s %-14s %5.2f s %-12s speed %.2f m/s, facing %+4.0f deg" % (c["name"], c["file"], dur,
+          "loop %d-%d" % (s0, s1) if loop else "", np.linalg.norm(travel) / max(dur, 1e-6), facing))
+
+json.dump(out, open(OUT, "w"))

@@ -300,6 +300,7 @@ func _fire(ev: Dictionary) -> void:
 func _settle_damage() -> void:
 	_gore.enable_dismemberment = _prev_dismember
 	report["severed"] = _gore.sever_at_joints(report, _damage, _dir) if _can_sever else []
+	_gore.shot_resolved.emit(_entry, _dir, _damage, report)
 	if _gore.medical:
 		_gore.health = _saved_health
 		var r := report.duplicate()

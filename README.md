@@ -22,6 +22,10 @@ A Godot 4.5 gore and ballistics system for MakeHuman characters, with a basic fi
   - a ragdoll with anatomical joint limits.
 
   See [`gore/README.md`](gore/README.md).
+- **`anim/`:** motion-capture animation from the CMU database, retargeted to the MakeHuman rig: idles, walk,
+  run, careful and crouched movement, limps, crawling, stumbles, falls. A controller picks clips from the
+  medical state (limping on a hurt leg, crawling when paralysed), adds hit flinches and hands over to the
+  ragdoll. See [`anim/README.md`](anim/README.md).
 - **`showcase/`:** scripted demo scenes (kill cam, wounds, shot resolution and medical, treatment, ribcage, x-ray sections) and the scripts that built the
   character in Blender with MPFB. See [`showcase/README.md`](showcase/README.md).
 
@@ -36,6 +40,7 @@ godot --headless --path . -s res://gore/tests/test_gore.gd        # wounds, seve
 godot --headless --path . -s res://gore/tests/test_internals.gd   # ribcage, volumes, joints, organs, fracture, shots, kill cam (72)
 godot --headless --path . -s res://gore/tests/test_medical.gd     # medical, inventory, treatment (50)
 godot --headless --path . -s res://gore/tests/test_ragdoll.gd     # joint limits (34)
+godot --headless --path . -s res://anim/tests/test_animation.gd    # mocap animation (25)
 godot --headless --path . -s res://gore/tests/bench_hitboxes.gd  # hitbox and shot timings
 godot --headless --path . -s res://fps/test_fps.gd                # FPS controller, treatment, pickups, debug view (30)
 ```
@@ -47,3 +52,5 @@ godot --headless --path . -s res://fps/test_fps.gd                # FPS controll
   See [`gore/anatomy/CREDITS.md`](gore/anatomy/CREDITS.md).
 - **Medical model:** inspired by ACE3's medical system for Arma 3 (https://ace3.acemod.org). It is our own
   implementation of ACE3's documented mechanics and values; no ACE3 code is used.
+- **Motion capture:** the data used in this project was obtained from mocap.cs.cmu.edu. The database was
+  created with funding from NSF EIA-0196217. BVH conversion by Bruce Hahne (cgspeed). No restrictions on use.

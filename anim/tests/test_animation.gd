@@ -1,0 +1,129 @@
+## Self-test for the motion-capture animation: the library, the controller on a gore character,
+## patrol movement, injuries changing the gait, hit flinches, and the hand-over to the ragdoll.
+##   godot --headless --path . -s res://anim/tests/test_animation.gd
+extends SceneTree
+
+var fails := 0
+
+
+func check(cond: bool, msg: String) -> void:
+	print(("PASS  " if cond else "FAIL  ") + msg)
+	if not cond:
+		fails += 1
+
+
+func _initialize() -> void:
+	run.call_deferred()
+
+
+func frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+
+func spawn(world: Node3D, pos: Vector3) -> GoreComponent:
+	var model: Node3D = (load("res://makehuman_male.glb") as PackedScene).instantiate()
+	var holder := Node3D.new()
+	world.add_child(holder)
+	holder.add_child(model)
+	holder.global_position = pos
+	var g := GoreComponent.new()
+	holder.add_child(g)
+	return g
+
+
+func run() -> void:
+	var lib: AnimationLibrary = load("res://anim/cmu_library.res")
+	var names := lib.get_animation_list()
+	check(names.size() >= 18, "library: %d clips" % names.size())
+	for n in ["idle", "walk", "run", "limp_l", "limp_r", "limp_drag_l", "crawl", "stumble", "fall_forward"]:
+		check(names.has(n), "clip " + n)
+	var walk := lib.get_animation("walk")
+	check(walk.loop_mode == Animation.LOOP_LINEAR and float(walk.get_meta("speed")) > 0.7 and float(walk.get_meta("speed")) < 1.5,
+			"walk loops at %.2f m/s" % float(walk.get_meta("speed")))
+	check(float(lib.get_animation("run").get_meta("speed")) > 2.5, "run is faster")
+
+	var world := Node3D.new()
+	root.add_child(world)
+	current_scene = world
+	var ground := StaticBody3D.new()
+	var gs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(60, 0.2, 60)
+	gs.shape = box
+	gs.position.y = -0.1
+	ground.add_child(gs)
+	world.add_child(ground)
+	var g := spawn(world, Vector3(0, 0, 0))
+	await frames(3)
+	while not g._ready_done:
+		await process_frame
+	GoreRagdollBuilder.build(g)
+	var anim := CharacterAnimator.new()
+	anim.patrol = [Vector3(-3, 0, 0), Vector3(3, 0, 0)]
+	g.get_parent().add_child(anim)
+	await frames(5)
+	var sk := g.skeleton
+	var holder := g.get_parent() as Node3D
+	check(anim.current.contains("walk"), "patrolling: " + anim.current)
+	var thigh := sk.find_bone("thigh_l")
+	var p0 := sk.get_bone_pose_rotation(thigh)
+	var x0 := holder.global_position
+	var hb: Node3D = g._hitbox_bodies[sk.find_bone("calf_l")]
+	var hb0 := hb.global_position
+	await create_timer(0.6).timeout
+	check(sk.get_bone_pose_rotation(thigh).angle_to(p0) > 0.05, "the legs move")
+	check(holder.global_position.distance_to(x0) > 0.1, "the character walks along the patrol (%.2f m)" % holder.global_position.distance_to(x0))
+	check(hb.global_position.distance_to(hb0) > 0.05, "the hitboxes follow the animated bones")
+	var head_y := (sk.global_transform * sk.get_bone_global_pose(sk.find_bone("head")).origin).y
+	check(head_y > 1.45 and head_y < 1.85, "upright while walking (head at %.2f m)" % head_y)
+	# Feet on the ground.
+	var lowest := INF
+	for f in 60:
+		await create_timer(0.03).timeout
+		for side in ["l", "r"]:
+			lowest = minf(lowest, (sk.global_transform * sk.get_bone_global_pose(sk.find_bone("ball_" + side)).origin).y)
+	check(lowest > -0.04 and lowest < 0.08, "feet reach the ground and don't sink (lowest toe %.3f m)" % lowest)
+
+	# A round through the left thigh: it flinches, and from then on he limps on that leg.
+	g.medical.state_changed.disconnect(g._on_medical_state)   # (keep him up for these checks)
+	g.medical.pain_unconscious_chance = 0.0
+	var sp := sk.global_transform * (sk.get_bone_global_pose(thigh) * Vector3(0, 0.2, 0))
+	var q := PhysicsRayQueryParameters3D.create(sp + Vector3(0, 0, 0.6), sp - Vector3(0, 0, 0.6), g.hitbox_layer)
+	var h := world.get_world_3d().direct_space_state.intersect_ray(q)
+	check(not h.is_empty(), "thigh in the line of fire")
+	if not h.is_empty():
+		g.shoot(h.position, Vector3(0, 0, -1), 55.0, h.collider)
+		await frames(2)
+		check(anim.flinch._state.size() > 0, "the hit makes the body flinch")
+		await create_timer(2.0).timeout
+		var seen := ""
+		for i in 120:
+			await create_timer(0.05).timeout
+			if anim.moving and anim.current.contains("limp"):
+				seen = anim.current
+				break
+		check(anim._move_clip().contains("limp") and anim._move_clip().ends_with("_l") and seen.ends_with("_l"),
+				"limps on the hurt (left) leg: " + seen)
+		check(anim.flinch._state.is_empty(), "the flinch settles")
+	# Broken leg -> dragging limp.
+	g.medical.fracture("left_leg")
+	await create_timer(2.0).timeout
+	check(anim._move_clip() == "limp_drag_l", "broken leg: dragging limp (" + anim._move_clip() + ")")
+	# Paralysed legs -> crawl.
+	g.medical.paralysed_legs = true
+	await create_timer(2.0).timeout
+	var crawl_seen := false
+	for i in 120:
+		await create_timer(0.05).timeout
+		if anim.current == "cmu/crawl":
+			crawl_seen = true
+			break
+	check(anim._move_clip() == "crawl" and crawl_seen, "paralysed legs: crawls")
+	# Unconscious: the animation stops and the ragdoll takes over.
+	g.medical.state_changed.connect(g._on_medical_state)
+	g.medical._set_state(GoreMedical.State.UNCONSCIOUS)
+	await frames(3)
+	check(not anim.player.active and g._ragdolled, "unconscious: animation off, ragdoll on")
+	print("\n%d failure(s)" % fails)
+	quit(1 if fails > 0 else 0)

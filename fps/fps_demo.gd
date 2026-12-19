@@ -5,6 +5,9 @@ extends Node3D
 const TARGET_GLB := "res://makehuman_male.glb"
 const TARGET_DISTANCES := [15.0, 25.0, 40.0]
 
+## Animate the targets with motion capture (idle, a patrol, an alert stance).
+@export var animate_targets := true
+
 var player: FPSPlayer
 var targets: Array[GoreComponent] = []
 
@@ -106,3 +109,13 @@ func _build_ragdoll_when_ready(gore: GoreComponent) -> void:
 	while not gore._ready_done:
 		await get_tree().process_frame
 	GoreRagdollBuilder.build(gore)
+	if animate_targets:
+		var anim := CharacterAnimator.new()
+		var i := targets.find(gore)
+		var pos := (gore.get_parent() as Node3D).global_position
+		match i:
+			1:
+				anim.patrol = [pos + Vector3(3.5, 0, 0), pos + Vector3(8.0, 0, 0)]   # out to the right of the low wall
+			2:
+				anim.stance = "alert_look"
+		gore.get_parent().add_child(anim)

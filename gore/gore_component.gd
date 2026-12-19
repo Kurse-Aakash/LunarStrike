@@ -14,6 +14,9 @@ extends Node
 signal hit_registered(region: StringName, bone_name: StringName, damage: float, wound_type: int)
 signal region_severed(region: StringName)
 signal died
+## A round passed into the body (after its effects): where it entered, its direction, its damage and
+## what it did (GoreInternals report, see apply_through_shot). Animation uses it for hit reactions.
+signal shot_resolved(entry: Vector3, dir: Vector3, damage: float, report: Dictionary)
 
 enum WoundType { BULLET, SLASH, BLUNT }
 
@@ -1382,6 +1385,7 @@ func apply_through_shot(entry: Vector3, exit: Vector3, dir: Vector3, damage: flo
 	health = hp
 	report["part"] = body_part(bone)
 	report["severed"] = sever_at_joints(report, damage, dir) if can_sever else []
+	shot_resolved.emit(entry, dir, damage, report)
 	if medical:
 		_medical_shot(bone, damage, radii, report, has_exit)
 		report["medical"] = medical.summary()

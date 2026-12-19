@@ -32,6 +32,7 @@ func aim(p: FPSPlayer, at: Vector3) -> void:
 
 func run() -> void:
 	var scene: Node = (load("res://fps/fps_demo.tscn") as PackedScene).instantiate()
+	scene.animate_targets = false   # (still targets: these checks aim at fixed points; see test_animation.gd)
 	root.add_child(scene)
 	current_scene = scene
 	await frames(12)

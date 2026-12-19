@@ -1,0 +1,136 @@
+[
+ {
+  "name": "idle_head_down",
+  "file": "113/113_21.bvh",
+  "loop": true,
+  "min_cycle": 3.0,
+  "max_cycle": 7.0
+ },
+ {
+  "name": "idle",
+  "file": "077/77_02.bvh",
+  "loop": true,
+  "min_cycle": 3.0,
+  "max_cycle": 7.0
+ },
+ {
+  "name": "idle_wait",
+  "file": "137/137_28.bvh",
+  "loop": true,
+  "min_cycle": 3.0,
+  "max_cycle": 7.0
+ },
+ {
+  "name": "idle_crouch",
+  "file": "140/140_06.bvh",
+  "loop": true,
+  "min_cycle": 3.0,
+  "max_cycle": 7.0
+ },
+ {
+  "name": "alert_look",
+  "file": "139/139_01.bvh",
+  "loop": true,
+  "min_cycle": 4.0,
+  "max_cycle": 7.0
+ },
+ {
+  "name": "walk",
+  "file": "082/82_11.bvh",
+  "loop": true,
+  "min_cycle": 0.9,
+  "max_cycle": 1.4
+ },
+ {
+  "name": "run",
+  "file": "035/35_17.bvh",
+  "loop": true,
+  "min_cycle": 0.5,
+  "max_cycle": 0.9
+ },
+ {
+  "name": "walk_careful",
+  "file": "077/77_28.bvh",
+  "loop": true,
+  "min_cycle": 0.9,
+  "max_cycle": 1.8
+ },
+ {
+  "name": "creep",
+  "file": "077/77_29.bvh",
+  "loop": true,
+  "min_cycle": 1.0,
+  "max_cycle": 2.4
+ },
+ {
+  "name": "crouch_walk",
+  "file": "136/136_09.bvh",
+  "loop": true,
+  "min_cycle": 0.9,
+  "max_cycle": 2.0
+ },
+ {
+  "name": "limp_r",
+  "file": "091/91_16.bvh",
+  "loop": true,
+  "min_cycle": 1.0,
+  "max_cycle": 2.4
+ },
+ {
+  "name": "limp_l",
+  "file": "091/91_16.bvh",
+  "loop": true,
+  "min_cycle": 1.0,
+  "max_cycle": 2.4,
+  "mirror": true
+ },
+ {
+  "name": "limp_drag_r",
+  "file": "091/91_25.bvh",
+  "loop": true,
+  "min_cycle": 1.0,
+  "max_cycle": 2.6
+ },
+ {
+  "name": "limp_drag_l",
+  "file": "091/91_25.bvh",
+  "loop": true,
+  "min_cycle": 1.0,
+  "max_cycle": 2.6,
+  "mirror": true
+ },
+ {
+  "name": "walk_hurt_stomach",
+  "file": "091/91_26.bvh",
+  "loop": true,
+  "min_cycle": 1.0,
+  "max_cycle": 2.4
+ },
+ {
+  "name": "crawl",
+  "file": "111/111_03.bvh",
+  "loop": true,
+  "min_cycle": 1.0,
+  "max_cycle": 3.0
+ },
+ {
+  "name": "stumble",
+  "file": "091/91_59.bvh",
+  "loop": false
+ },
+ {
+  "name": "stumble_walk",
+  "file": "104/104_13.bvh",
+  "loop": false
+ },
+ {
+  "name": "fall_forward",
+  "file": "090/90_16.bvh",
+  "loop": false
+ },
+ {
+  "name": "draw_gun",
+  "file": "139/139_05.bvh",
+  "loop": false
+ }
+]
