@@ -201,8 +201,8 @@ static func trace_segment(gore: GoreComponent, a: Vector3, b: Vector3) -> Array[
 		out.append_array(GoreVolumes.trace(gore, a, b))
 		for mi in bone_nodes(gore):
 			var bone_r := String(gore._region_base(gore._bone_region.get(_owner_bone(gore, mi), &"torso")))
-			if not GoreVolumes.LIMB_REGIONS.has(bone_r):
-				cands.append(mi)
+			if not GoreVolumes.LIMB_REGIONS.has(bone_r) and not _piece_name(mi.get_meta("pid", "")).contains("vertebra"):
+				cands.append(mi)   # (vertebrae are the spine cylinders)
 	else:
 		cands = bone_nodes(gore)
 		cands.append_array(organ_nodes(gore))

@@ -33,7 +33,7 @@ Requires **Godot 4.3 or newer** (tested on 4.5.1, in both Forward+ and Compatibi
 | `gore_inventory.gd` | `GoreInventory`: carried items with counts and a weight limit; the medical equipment table. |
 | `gore_medic.gd` | `GoreMedic`: timed treatments that need and use equipment from the medic's or the patient's inventory. |
 | `gore_debug.gd` | `GoreDebug`: the hitbox debug view (capsules, bone names, the last shot's path, cone and hits). |
-| `gore_volumes.gd` | `GoreVolumes`: the simple internal hit volumes (a cylinder per limb segment, joint spheres that sever, organ ellipsoids). |
+| `gore_volumes.gd` | `GoreVolumes`: the simple internal hit volumes (a cylinder per limb segment and along the spine, joint spheres that sever, organ ellipsoids). |
 | `gore_pickup.gd` | `GorePickup`: a supply crate you take items from (F). |
 | `tests/test_medical.gd` | Self-test for the medical simulation, inventory and treatments. |
 
@@ -145,12 +145,16 @@ The overlay also draws on hair and eyelashes. Hair cards work best with **alpha 
 
 `internal_model` on the `GoreComponent` sets what a round is tested against once it's inside a hitbox.
 
-**Simple** (the default) uses these volumes, all inside the outer capsule hitboxes, which stay as they
-are:
+**Simple** (the default) uses these volumes, all inside the outer hitboxes, which stay as they are:
+capsules, plus a box for each hand (palm and fingers; `hand_box_hitboxes`):
 - **Limb segments:** one cylinder each, around the segment's long bones: humerus; radius and ulna; femur;
   tibia and fibula. Each is fitted to the real bone meshes along the shaft and rides the limb. A round
   inside a cylinder strikes bone: the nearest real bone breaks and fragments are thrown. A round through
   the limb but outside the cylinder is muscle only.
+- **Spinal column:** a cylinder over the vertebrae on each spine bone of the rig (lumbar, thoracic, upper
+  thoracic, cervical), so it bends with the back. A round in it strikes the nearest vertebra: it breaks
+  and the medical model takes a spinal injury. A cervical hit is fatal, and a thoracic or lumbar hit
+  paralyses the legs.
 - **Joints:** a sphere at each shoulder, elbow, wrist, hip, knee and ankle, 0.8 times the radius of the
   thinner hitbox meeting there. A round through a joint with at least `joint_sever_damage` (30)
   severs the limb at that joint. The medical model logs an amputation (heavy bleeding until a tourniquet
@@ -160,7 +164,9 @@ are:
   organ meshes. The brain stays so head shots can still kill. The lower abdomen covers the small
   intestine, lower colon and bladder, and reports as `abdomen`, a serious internal bleed. A hit still
   opens a wound channel in the real organ underneath.
-- **Torso and skull bones** (ribs, cartilage, sternum, spine, pelvis, skull) are still traced exactly,
+- **Knees:** the femur and tibia cylinders run on through the knee sphere, so a round through the knee
+  strikes bone as well as severing the leg.
+- **Other torso and skull bones** (ribs, cartilage, sternum, pelvis, skull) are still traced exactly,
   since they have no simple shape. Hand and foot bones aren't hit.
 
 The shot report lists `joints` hit and the regions `severed`.

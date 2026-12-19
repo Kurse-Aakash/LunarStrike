@@ -71,6 +71,12 @@ static func build(gore: GoreComponent, collision_layer: int = 1 << 7, ground_mas
 		var body: StaticBody3D = gore._hitbox_bodies[b]
 		var cs := body.get_child(0) as CollisionShape3D
 		var cap := cs.shape as CapsuleShape3D
+		if cap == null:
+			# A box hitbox (hands): the ragdoll still gets a capsule.
+			var dims: Array = body.get_meta("capsule", [0.04, 0.12])
+			cap = CapsuleShape3D.new()
+			cap.radius = dims[0]
+			cap.height = dims[1]
 		var base := gore._region_base(gore._bone_region[b])
 		var pb := PhysicalBone3D.new()
 		pb.name = "Ragdoll_" + skel.get_bone_name(b)

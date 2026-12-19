@@ -111,7 +111,8 @@ func run() -> void:
 
 	# --- simple volumes: limb bone cylinders, organ ellipsoids ------------------------------
 	var vols: Array = GoreVolumes.build(gore)
-	var cyl := vols.filter(func(v): return v.shape == "cylinder").map(func(v): return v.name)
+	var cyl := vols.filter(func(v): return v.shape == "cylinder" and not v.get("spine", false)).map(func(v): return v.name)
+	var spine_v := vols.filter(func(v): return v.get("spine", false))
 	var ell := vols.filter(func(v): return v.kind == "organ").map(func(v): return v.name)
 	var jts := vols.filter(func(v): return v.kind == "joint").map(func(v): return v.name)
 	check(cyl.size() == 8 and cyl.has("left femur") and cyl.has("right humerus") and cyl.has("left radius and ulna")
@@ -120,6 +121,30 @@ func run() -> void:
 	check(ell.size() == 5 and ell.has("heart") and ell.has("lung_l") and ell.has("lung_r") and ell.has("abdomen"),
 			"ellipsoids for the lungs, heart, lower abdomen (and brain): " + str(ell))
 	check(gore._hitbox_bodies.size() >= 15, "the outer hitboxes are still there (%d)" % gore._hitbox_bodies.size())
+	check(spine_v.size() >= 3, "the spinal column as cylinders along the spine bones: " + str(spine_v.map(func(v): return v.name)))
+	var hand_hb: StaticBody3D = gore._hitbox_bodies[skel.find_bone("hand_l")]
+	check((hand_hb.get_child(0) as CollisionShape3D).shape is BoxShape3D, "the hand hitbox is a box %s" % str(((hand_hb.get_child(0) as CollisionShape3D).shape as BoxShape3D).size))
+	var hcs := hand_hb.get_child(0) as CollisionShape3D
+	var hpos := hcs.global_position
+	var hin2 := space_q(world, hpos + Vector3(0, 0.5, 0), hpos, gore.hitbox_layer)
+	if not hin2.is_empty():
+		var hex := gore.hitbox_exit(hand_hb, hin2.position, Vector3.DOWN)
+		var hloc := hcs.global_transform.affine_inverse() * hex
+		var hsz := (hcs.shape as BoxShape3D).size * 0.5
+		check(absf(absf(hloc.x) - hsz.x) < 1e-3 or absf(absf(hloc.y) - hsz.y) < 1e-3 or absf(absf(hloc.z) - hsz.z) < 1e-3,
+				"a round leaves the hand box through one of its faces")
+	# Back to front through the middle of the back: the spine cylinder.
+	var sp: Node3D = spine_v[spine_v.size() / 2].node
+	var spc := sp.global_transform.origin
+	var spine_hits := GoreInternals.trace_segment(gore, spc - Vector3(0, 0, 0.25), spc + Vector3(0, 0, 0.05))
+	check(spine_hits.any(func(h): return h.kind == "bone" and String(h.name).contains("vertebra")),
+			"through the middle of the back: a vertebra in the spine cylinder " + str(names(spine_hits)))
+	# Through the knee: the joint and the leg bone cylinders that run through it.
+	var knee: Node3D = vols.filter(func(v): return v.name == "knee right")[0].node
+	var knc := knee.global_transform.origin
+	var knee_hits := GoreInternals.trace_segment(gore, knc + Vector3(0, 0, 0.3), knc - Vector3(0, 0, 0.3))
+	check(knee_hits.any(func(h): return h.kind == "joint") and knee_hits.any(func(h): return h.kind == "bone" and (String(h.name).contains("femur") or String(h.name).contains("tibia"))),
+			"through the knee: the joint and the leg bone " + str(names(knee_hits)))
 	var fem_vol: Node3D = vols.filter(func(v): return v.name == "left femur")[0].node
 	# A round through the left elbow joint severs the forearm. (Kept standing: no ragdoll collapse
 	# from the medical model while the rest of the tests run.)

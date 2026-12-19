@@ -61,6 +61,8 @@ const EXCLUDE_KEYWORDS := [
 ## Debug view: draws every hitbox over the character (see-through, coloured by region, with bone
 ## names) and the last shot's path, cone and hits (GoreDebug). Toggle at runtime; F3 in FPSPlayer
 ## toggles all characters; GORE_DEBUG=1 starts with it on.
+## Hands get a box hitbox (palm and fingers) instead of a capsule.
+@export var hand_box_hitboxes := true
 @export var debug_show_hitboxes := false:
 	set(v):
 		debug_show_hitboxes = v
@@ -887,7 +889,8 @@ func _gather_hitbox_stats() -> Dictionary:
 				owner_verts[owner_bone] = ov
 				var st: Dictionary = stats.get(owner_bone, {})
 				if st.is_empty():
-					st = {"n": 0, "ymin": INF, "ymax": -INF, "sx": 0.0, "sz": 0.0, "sr2": 0.0}
+					st = {"n": 0, "ymin": INF, "ymax": -INF, "sx": 0.0, "sz": 0.0, "sr2": 0.0,
+							"xmin": INF, "xmax": -INF, "zmin": INF, "zmax": -INF}
 					stats[owner_bone] = st
 				st.n += 1
 				st.ymin = minf(st.ymin, p.y)
@@ -895,6 +898,10 @@ func _gather_hitbox_stats() -> Dictionary:
 				st.sx += p.x
 				st.sz += p.z
 				st.sr2 += p.x * p.x + p.z * p.z
+				st.xmin = minf(st.xmin, p.x)
+				st.xmax = maxf(st.xmax, p.x)
+				st.zmin = minf(st.zmin, p.z)
+				st.zmax = maxf(st.zmax, p.z)
 	return stats
 
 
@@ -925,6 +932,14 @@ func _build_hitboxes() -> void:
 		var cs := CollisionShape3D.new()
 		cs.shape = cap
 		cs.position = Vector3(mx, (st.ymin + st.ymax) * 0.5, mz)
+		# Hands (palm and fingers) get a simple box instead of a capsule.
+		if hand_box_hitboxes and _region_base(_bone_region[b]) == "hand":
+			var bx := BoxShape3D.new()
+			bx.size = Vector3(maxf(st.xmax - st.xmin, 0.01), maxf(length, 0.01), maxf(st.zmax - st.zmin, 0.01))
+			cs.shape = bx
+			cs.position = Vector3((st.xmin + st.xmax) * 0.5, (st.ymin + st.ymax) * 0.5, (st.zmin + st.zmax) * 0.5)
+			radius = minf(bx.size.x, bx.size.z) * 0.5
+			body.set_meta("capsule", [radius, maxf(length, radius * 2.0 + 0.002)])   # for the ragdoll
 		body.add_child(cs)
 		_get_attachment(b).add_child(body)
 		_hitbox_bodies[b] = body
@@ -1253,14 +1268,21 @@ func shoot(entry: Vector3, dir: Vector3, damage: float, hit_collider: Object = n
 	return apply_through_shot(entry, exit, dir, damage, body, damage >= min_exit_damage)
 
 
-## Where a ray from `from` (on or in the hitbox) along `dir` leaves the hitbox's capsule.
+## Where a ray from `from` (on or in the hitbox) along `dir` leaves the hitbox (capsule or box).
 func hitbox_exit(body: StaticBody3D, from: Vector3, dir: Vector3) -> Vector3:
 	var cs := body.get_child(0) as CollisionShape3D
-	var cap := cs.shape as CapsuleShape3D
 	var xf := cs.global_transform
 	var inv := xf.affine_inverse()
 	var o := inv * from
 	var d := (inv.basis * dir).normalized()
+	if cs.shape is BoxShape3D:
+		var h := (cs.shape as BoxShape3D).size * 0.5
+		var tb := INF
+		for k in 3:
+			if absf(d[k]) > 1e-9:
+				tb = minf(tb, ((h[k] if d[k] > 0.0 else -h[k]) - o[k]) / d[k])
+		return xf * (o + d * maxf(tb, 0.0))
+	var cap := cs.shape as CapsuleShape3D
 	var half := maxf(cap.height * 0.5 - cap.radius, 0.0)
 	var r := cap.radius
 	var t := -1.0

@@ -61,6 +61,24 @@ static func build(gore: GoreComponent) -> Array:
 		n.transform = (holder as Node3D).transform * _fit_cylinder(meshes)
 		holder.get_parent().add_child(n)
 		out.append({"kind": "bone", "shape": "cylinder", "name": label, "node": n, "meshes": meshes})
+	# The spinal column: a cylinder over the vertebrae riding each spine bone of the rig (lumbar,
+	# thoracic, cervical), so it follows the back as it bends.
+	for b in gore._bones.keys():
+		var holder: Node = gore._bones[b].node
+		if not is_instance_valid(holder):
+			continue
+		var verts := []
+		for c in holder.get_children():
+			if c is MeshInstance3D and c.has_meta("pid") and GoreInternals._piece_name(c.get_meta("pid")).contains("vertebra"):
+				verts.append(c)
+		if verts.is_empty():
+			continue
+		var n := Node3D.new()
+		n.name = "Volume_spine_" + gore.skeleton.get_bone_name(b)
+		n.transform = (holder as Node3D).transform * _fit_stack(verts)
+		holder.get_parent().add_child(n)
+		out.append({"kind": "bone", "shape": "cylinder", "name": "spine (%s)" % gore.skeleton.get_bone_name(b), "node": n,
+				"meshes": verts, "spine": true})
 	# Joint spheres, where each limb region starts (its root bone's head).
 	for region in gore._region_root.keys():
 		var base := String(gore._region_base(region))
@@ -80,6 +98,19 @@ static func build(gore: GoreComponent) -> Array:
 		att.add_child(n)
 		out.append({"kind": "joint", "shape": "ellipsoid", "name": JOINT_NAMES.get(base, base) + " " + ("left" if String(region).ends_with("_l") else "right"),
 				"region": region, "node": n, "meshes": [], "bone": root})
+	# The leg bone cylinders run on through the knee sphere (the femur's down, the tibia's up), so a
+	# round through the knee also strikes bone.
+	for vol in out.duplicate():
+		if vol.shape != "cylinder" or vol.get("spine", false):
+			continue
+		var nm: String = vol.name
+		if not (nm.contains("femur") or nm.contains("tibia")):
+			continue
+		var side := "left" if nm.begins_with("left") else "right"
+		for j in out:
+			if j.kind == "joint" and j.name == "knee " + side:
+				var jn: Node3D = j.node
+				_extend_through(vol.node, jn.global_transform.origin, jn.global_transform.basis.x.length())
 	# Organ ellipsoids.
 	var organs := GoreInternals.organ_nodes(gore)
 	for vname in ORGAN_VOLUMES.keys():
@@ -203,6 +234,63 @@ static func _fit_cylinder(meshes: Array) -> Transform3D:
 	var u := axis.cross(Vector3.UP if absf(axis.y) < 0.9 else Vector3.RIGHT).normalized()
 	var w := u.cross(axis).normalized()
 	return Transform3D(Basis(u * radius, axis * half, w * radius), centre)
+
+
+## A cylinder over a stack of vertebrae: along the line from the lowest vertebra's centre to the
+## highest's (end to end), as wide as the vertebral bodies plus part of the arches.
+static func _fit_stack(meshes: Array) -> Transform3D:
+	var cents := []
+	var pts := PackedVector3Array()
+	for mi in meshes:
+		var arr: Array = (mi as MeshInstance3D).mesh.surface_get_arrays(0)
+		var c := Vector3.ZERO
+		var k := 0
+		for v in arr[Mesh.ARRAY_VERTEX]:
+			var p: Vector3 = (mi as MeshInstance3D).transform * v
+			pts.append(p)
+			c += p
+			k += 1
+		cents.append(c / maxf(k, 1))
+	cents.sort_custom(func(a, b): return a.y < b.y)
+	var axis: Vector3 = (cents[cents.size() - 1] - cents[0])
+	if axis.length() < 0.01 or cents.size() < 2:
+		axis = Vector3.UP
+	axis = axis.normalized()
+	var base: Vector3 = cents[0]
+	var lo := INF
+	var hi := -INF
+	var rad := PackedFloat32Array()
+	for p in pts:
+		var t := (p - base).dot(axis)
+		lo = minf(lo, t)
+		hi = maxf(hi, t)
+		rad.append((p - base - axis * t).length())
+	rad.sort()
+	var radius: float = rad[int(rad.size() * 0.5)]
+	var centre := base + axis * (lo + hi) * 0.5
+	var u := axis.cross(Vector3.FORWARD if absf(axis.z) < 0.9 else Vector3.RIGHT).normalized()
+	var w := u.cross(axis).normalized()
+	return Transform3D(Basis(u * radius, axis * (hi - lo) * 0.5, w * radius), centre)
+
+
+## Lengthens a cylinder volume (along its axis, at the nearer end) so it passes through a sphere
+## (world centre `c`, radius r) and out the far side.
+static func _extend_through(n: Node3D, c: Vector3, r: float) -> void:
+	var g := n.global_transform
+	var axis := g.basis.y
+	var half := axis.length()
+	var ax := axis / half
+	var top := g.origin + ax * half
+	var bot := g.origin - ax * half
+	var t := (c - g.origin).dot(ax)
+	if t >= 0.0:
+		top = g.origin + ax * maxf(half, t + r)
+	else:
+		bot = g.origin - ax * maxf(half, -t + r)
+	var nc := (top + bot) * 0.5
+	var nb := g.basis
+	nb.y = ax * (top - bot).length() * 0.5
+	n.global_transform = Transform3D(nb, nc)
 
 
 ## Volume hits along the segment a -> b, in the same form as GoreInternals.trace_segment:

@@ -186,18 +186,26 @@ func _exit_tree() -> void:
 
 func _add_box(b: int, body: StaticBody3D) -> void:
 	var cs := body.get_child(0) as CollisionShape3D
-	var cap := cs.shape as CapsuleShape3D
 	var region := String(gore._region_base(gore._bone_region.get(b, &"torso")))
 	var col: Color = REGION_COLORS.get(region, Color.WHITE)
 	# See-through fill, drawn over the body.
 	var fill := MeshInstance3D.new()
 	fill.name = "DebugFill"
-	var cm := CapsuleMesh.new()
-	cm.radius = cap.radius
-	cm.height = cap.height
-	cm.radial_segments = 16
-	cm.rings = 4
-	fill.mesh = cm
+	var outline_mesh: ArrayMesh
+	if cs.shape is BoxShape3D:
+		var bm := BoxMesh.new()
+		bm.size = (cs.shape as BoxShape3D).size
+		fill.mesh = bm
+		outline_mesh = _box_lines((cs.shape as BoxShape3D).size, col)
+	else:
+		var cap := cs.shape as CapsuleShape3D
+		var cm := CapsuleMesh.new()
+		cm.radius = cap.radius
+		cm.height = cap.height
+		cm.radial_segments = 16
+		cm.rings = 4
+		fill.mesh = cm
+		outline_mesh = _capsule_lines(cap.radius, cap.height, col)
 	fill.material_override = _fill_material(col)
 	fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	fill.transform = cs.transform
@@ -205,7 +213,7 @@ func _add_box(b: int, body: StaticBody3D) -> void:
 	# Outline: rings round the cylinder, the end caps and four meridians.
 	var out := MeshInstance3D.new()
 	out.name = "DebugOutline"
-	out.mesh = _capsule_lines(cap.radius, cap.height, col)
+	out.mesh = outline_mesh
 	out.material_override = _line_mat
 	out.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	out.transform = cs.transform
@@ -237,6 +245,27 @@ func _fill_material(col: Color) -> StandardMaterial3D:
 		m.render_priority = 11
 		_fill_mats[col] = m
 	return _fill_mats[col]
+
+
+static func _box_lines(size: Vector3, col: Color) -> ArrayMesh:
+	var h := size * 0.5
+	var v := PackedVector3Array()
+	for a in 3:
+		for s1 in [-1.0, 1.0]:
+			for s2 in [-1.0, 1.0]:
+				var p0 := Vector3.ZERO
+				var p1 := Vector3.ZERO
+				var b := (a + 1) % 3
+				var c := (a + 2) % 3
+				p0[a] = -h[a]
+				p1[a] = h[a]
+				p0[b] = s1 * h[b]
+				p1[b] = s1 * h[b]
+				p0[c] = s2 * h[c]
+				p1[c] = s2 * h[c]
+				v.append(p0)
+				v.append(p1)
+	return _lines_mesh(v, col)
 
 
 static func _capsule_lines(r: float, h: float, col: Color) -> ArrayMesh:
