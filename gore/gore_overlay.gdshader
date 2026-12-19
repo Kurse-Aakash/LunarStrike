@@ -117,8 +117,21 @@ void fragment() {
 				float half_width = r * 0.22 * (0.25 + 0.75 * (1.0 - t * t));
 				nd = length(perp) / max(half_width * 2.5, 0.0001) + (n - 0.5) * 0.45;
 			} else {
-				// Bullet: round entry with irregular splatter.
-				nd = length(d) / r + (n - 0.5) * 0.7;
+				// Bullet: an oval along the wound's long axis (wound_slash.xyz, stretch in .w), with
+				// lopsided lobes around the edge that grow with the stretch (exits are slit-like and
+				// star-shaped where the round left yawing).
+				float aspect = max(wound_slash[i].w, 1.0);
+				vec3 ax = wound_slash[i].xyz;
+				if (dot(ax, ax) > 1e-8) {
+					ax = normalize(ax);
+					float along = dot(d, ax);
+					vec3 across = d - ax * along;
+					float lobes = vnoise(normalize(d + vec3(1e-6)) * 3.5 + vec3(seed * 1.7));
+					nd = length(vec2(along / aspect, length(across))) / r * (1.0 + (aspect - 1.0) * 0.9 * (lobes - 0.5));
+				} else {
+					nd = length(d) / r;
+				}
+				nd += (n - 0.5) * 0.7;
 			}
 			c = 1.0 - smoothstep(0.17, 0.28, nd);
 			b = (1.0 - smoothstep(0.5, 1.0, nd)) * mix(0.65, 1.0, sev);

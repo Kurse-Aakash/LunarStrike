@@ -189,10 +189,17 @@ func apply_hit(world_pos: Vector3, world_normal: Vector3, damage: float,
 	var normal := world_normal.normalized() if world_normal.length() > 0.01 else Vector3.UP
 
 	var wound_r := -1.0
+	var aspect := 1.0
+	var long_axis := Vector3.ZERO
 	if wound_type == WoundType.BULLET:
 		var radii := bullet_wound_radii(bone)
 		wound_r = radii.y if exit_wound else radii.x
-	world_pos = _add_wound(world_pos, normal, bone, sev, wound_type, swing_dir, wound_r)
+		# No two wounds alike: an oval (a slit-like, lopsided tear at an exit, where the round is
+		# yawing) along a random direction across the surface.
+		aspect = randf_range(1.3, 2.0) if exit_wound else randf_range(1.05, 1.35)
+		long_axis = normal.cross(Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1))).normalized()
+		wound_r /= sqrt(aspect)   # same area as the round wound, stretched
+	world_pos = _add_wound(world_pos, normal, bone, sev, wound_type, swing_dir, wound_r, aspect, long_axis)
 	if wound_type != WoundType.BLUNT:
 		var blood := GoreBlood.of(self)
 		if wound_type == WoundType.SLASH:
@@ -201,8 +208,9 @@ func apply_hit(world_pos: Vector3, world_normal: Vector3, damage: float,
 			blood.spray(world_pos, normal, sev, "exit" if exit_wound else "entry")
 			if show_tearout:
 				var r := wound_r * 0.4   # the torn hole inside the wound's stain
-				var cloth := _last_wound_mesh != null and String(_last_wound_mesh.name).to_lower() != "body"
-				GoreTearout.spawn(self, bone, world_pos, normal, r, exit_wound, _surface_color(_last_wound_mesh), cloth)
+				var cloth := _is_clothing(_last_wound_mesh)
+				GoreTearout.spawn(self, bone, world_pos, normal, r, exit_wound, _surface_color(_last_wound_mesh), cloth,
+						long_axis, aspect)
 		_start_bleed(bone, world_pos, sev, bleed_seconds * sev)
 		_spawn_floor_splat(world_pos, sev, 0.35)
 		if sev >= 0.6 and ARTERIAL_REGIONS.has(_region_base(_bone_region[bone])):
@@ -1019,7 +1027,7 @@ func _nearest_hitbox_bone(world_pos: Vector3) -> int:
 ## Adds the wound to every mesh and returns the hit point snapped onto the outermost surface
 ## (hitboxes are capsules, so raw hit points sit a little off the skin).
 func _add_wound(world_pos: Vector3, world_normal: Vector3, bone: int, sev: float, wound_type: int, swing_dir: Vector3,
-		radius := -1.0) -> Vector3:
+		radius := -1.0, aspect := 1.0, long_axis := Vector3.ZERO) -> Vector3:
 	var r_world: float
 	match wound_type:
 		WoundType.SLASH:
@@ -1062,6 +1070,8 @@ func _add_wound(world_pos: Vector3, world_normal: Vector3, bone: int, sev: float
 		var slash := Vector3.ZERO
 		if swing_dir.length() > 0.001:
 			slash = (world_to_rest.basis * swing_dir).normalized()
+		elif long_axis.length() > 0.001:
+			slash = (world_to_rest.basis * long_axis).normalized()   # a bullet wound's long axis
 		else:
 			slash = drip.cross(Vector3.FORWARD if absf(drip.z) < 0.9 else Vector3.RIGHT).normalized()
 
@@ -1075,7 +1085,7 @@ func _add_wound(world_pos: Vector3, world_normal: Vector3, bone: int, sev: float
 				break
 		if not merged:
 			wounds.append({"pos": p, "radius": r, "sev": sev, "type": wound_type, "time": _time,
-					"seed": seed, "drip": drip, "slash": slash})
+					"seed": seed, "drip": drip, "slash": slash, "aspect": aspect})
 			if wounds.size() > MAX_WOUNDS:
 				wounds.remove_at(0)
 		_upload_wounds(md)
@@ -1140,7 +1150,7 @@ func _upload_wounds(md: Dictionary) -> void:
 		pos[i] = Vector4(p.x, p.y, p.z, w.radius)
 		info[i] = Vector4(w.sev, float(w.type), w.time, w.seed)
 		drip[i] = Vector4(d.x, d.y, d.z, 0.0)
-		slash[i] = Vector4(s.x, s.y, s.z, 0.0)
+		slash[i] = Vector4(s.x, s.y, s.z, float(w.get("aspect", 1.0)))
 	var mat: ShaderMaterial = md.material
 	mat.set_shader_parameter("wound_count", wounds.size())
 	mat.set_shader_parameter("wound_pos", pos)
@@ -1209,6 +1219,22 @@ func bleed_arterial(world_pos: Vector3, world_normal: Vector3, sev: float, secon
 	var bone := _nearest_hitbox_bone(world_pos)
 	if bone >= 0 and not _is_severed(bone):
 		GoreBlood.of(self).arterial(bone, world_pos, world_normal, sev, seconds)
+
+
+## Whether a mesh is clothing (it tears like fabric) rather than the body, hair or eyes. Override
+## with the "gore_clothing" meta (true / false) on the MeshInstance3D.
+func _is_clothing(mi: MeshInstance3D) -> bool:
+	if mi == null:
+		return false
+	if mi.has_meta("gore_clothing"):
+		return bool(mi.get_meta("gore_clothing"))
+	var n := String(mi.name).to_lower()
+	if n == "body" or n.ends_with("_body"):
+		return false
+	for k in ["hair", "short0", "long0", "bob0", "ponytail", "braid", "brow", "lash", "eye", "teeth", "tongue", "beard"]:
+		if n.contains(k):
+			return false
+	return true
 
 
 ## Average colour of a mesh's first surface (albedo colour x texture), for torn flaps of skin or cloth.

@@ -191,7 +191,10 @@ func run() -> void:
 	check(not broken.any(func(n): return n.contains("femur") or n.contains("skull") or n.contains("parietal")), "bones outside the cone don't")
 	var ws: Array = md_body.wounds
 	if ws.size() >= nw + 2:
-		check(absf(float(ws[ws.size() - 1].radius) / float(ws[ws.size() - 2].radius) - 2.5) < 0.05, "exit wound drawn 2.5x the entry on the shirt")
+		# Wounds are ovals of the same area as a circle of the nominal radius: compare that radius.
+		var eq := func(w: Dictionary) -> float: return float(w.radius) * sqrt(float(w.get("aspect", 1.0)))
+		check(absf(eq.call(ws[ws.size() - 1]) / eq.call(ws[ws.size() - 2]) - 2.5) < 0.05, "exit wound drawn 2.5x the entry on the shirt")
+		check(float(ws[ws.size() - 1].aspect) > 1.25, "the exit wound is stretched, not round (%.2f : 1)" % float(ws[ws.size() - 1].aspect))
 	var frags := world.find_children("BoneFragment*", "RigidBody3D", true, false)
 	check(frags.size() > before_frag, "bone fragments blown out through the exit (%d)" % (frags.size() - before_frag))
 	var p0: Array = frags.map(func(f): return (f as Node3D).global_position)
