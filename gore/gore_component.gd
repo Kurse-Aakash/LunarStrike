@@ -199,7 +199,8 @@ func apply_hit(world_pos: Vector3, world_normal: Vector3, damage: float,
 		aspect = randf_range(1.3, 2.0) if exit_wound else randf_range(1.05, 1.35)
 		long_axis = normal.cross(Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1))).normalized()
 		wound_r /= sqrt(aspect)   # same area as the round wound, stretched
-	world_pos = _add_wound(world_pos, normal, bone, sev, wound_type, swing_dir, wound_r, aspect, long_axis)
+	world_pos = _add_wound(world_pos, normal, bone, sev, wound_type, swing_dir, wound_r, aspect, long_axis,
+			exit_wound and wound_type == WoundType.BULLET)
 	if wound_type != WoundType.BLUNT:
 		var blood := GoreBlood.of(self)
 		if wound_type == WoundType.SLASH:
@@ -1027,7 +1028,7 @@ func _nearest_hitbox_bone(world_pos: Vector3) -> int:
 ## Adds the wound to every mesh and returns the hit point snapped onto the outermost surface
 ## (hitboxes are capsules, so raw hit points sit a little off the skin).
 func _add_wound(world_pos: Vector3, world_normal: Vector3, bone: int, sev: float, wound_type: int, swing_dir: Vector3,
-		radius := -1.0, aspect := 1.0, long_axis := Vector3.ZERO) -> Vector3:
+		radius := -1.0, aspect := 1.0, long_axis := Vector3.ZERO, exit := false) -> Vector3:
 	var r_world: float
 	match wound_type:
 		WoundType.SLASH:
@@ -1085,7 +1086,7 @@ func _add_wound(world_pos: Vector3, world_normal: Vector3, bone: int, sev: float
 				break
 		if not merged:
 			wounds.append({"pos": p, "radius": r, "sev": sev, "type": wound_type, "time": _time,
-					"seed": seed, "drip": drip, "slash": slash, "aspect": aspect})
+					"seed": seed, "drip": drip, "slash": slash, "aspect": aspect, "exit": exit})
 			if wounds.size() > MAX_WOUNDS:
 				wounds.remove_at(0)
 		_upload_wounds(md)
@@ -1149,7 +1150,7 @@ func _upload_wounds(md: Dictionary) -> void:
 		var s: Vector3 = w.slash
 		pos[i] = Vector4(p.x, p.y, p.z, w.radius)
 		info[i] = Vector4(w.sev, float(w.type), w.time, w.seed)
-		drip[i] = Vector4(d.x, d.y, d.z, 0.0)
+		drip[i] = Vector4(d.x, d.y, d.z, 1.0 if w.get("exit", false) else 0.0)
 		slash[i] = Vector4(s.x, s.y, s.z, float(w.get("aspect", 1.0)))
 	var mat: ShaderMaterial = md.material
 	mat.set_shader_parameter("wound_count", wounds.size())

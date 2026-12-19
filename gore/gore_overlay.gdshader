@@ -21,6 +21,7 @@ group_uniforms look;
 uniform vec3 blood_color : source_color = vec3(0.36, 0.015, 0.01);
 uniform vec3 dried_color : source_color = vec3(0.13, 0.012, 0.008);
 uniform vec3 wound_core_color : source_color = vec3(0.07, 0.0, 0.0);
+uniform vec3 exit_tissue_color : source_color = vec3(0.42, 0.04, 0.035);   // exit wounds: filled with torn tissue
 uniform vec3 bruise_color : source_color = vec3(0.25, 0.08, 0.17);
 uniform float noise_scale = 45.0;
 uniform float streak_density = 90.0;
@@ -75,6 +76,8 @@ float fbm(vec3 p) {
 void fragment() {
 	float blood = 0.0;
 	float core = 0.0;
+	float tissue = 0.0;     // exit wounds are full of torn tissue, not a dark hole
+	float tissue_n = 0.5;
 	float bruise = 0.0;
 	float dry_acc = 0.0;
 	float dry_w = 0.0;
@@ -151,7 +154,14 @@ void fragment() {
 		}
 
 		blood = max(blood, b);
-		core = max(core, c);
+		if (wound_drip[i].w > 0.5) {
+			if (c > tissue) {
+				tissue_n = n;
+			}
+			tissue = max(tissue, c);
+		} else {
+			core = max(core, c);
+		}
 		bruise = max(bruise, br);
 		float w = b + c;
 		dry_acc += clamp(age / dry_time, 0.0, 1.0) * w;
@@ -166,12 +176,14 @@ void fragment() {
 	a = max(a, blood);
 	col = mix(col, wound_core_color, core);
 	a = max(a, core);
+	col = mix(col, exit_tissue_color * (0.65 + 0.7 * tissue_n), tissue);
+	a = max(a, tissue);
 	a = clamp(a, 0.0, 1.0) * overlay_opacity;
 	if (a < 0.003) {
 		discard;
 	}
 	ALBEDO = col;
 	ALPHA = a;
-	ROUGHNESS = mix(mix(0.12, 0.7, dryness), 0.85, bruise * (1.0 - blood));
+	ROUGHNESS = mix(mix(mix(0.12, 0.7, dryness), 0.85, bruise * (1.0 - blood)), 0.3, tissue);
 	SPECULAR = 0.5;
 }

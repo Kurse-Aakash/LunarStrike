@@ -37,6 +37,7 @@ static func spawn(gore: GoreComponent, bone: int, pos: Vector3, normal: Vector3,
 	mat.set_shader_parameter("skin_color", surface_color)
 	mat.set_shader_parameter("open", 0.0)
 	mat.set_shader_parameter("cloth", cloth and exit)
+	mat.set_shader_parameter("channel_dark", 0.1 if exit else 1.0)
 	mi.material_override = mat
 	var att := gore._get_attachment(bone)
 	att.add_child(mi, true)   # readable unique names (Tearout2, ...), so they can be found by name

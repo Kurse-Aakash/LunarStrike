@@ -7,7 +7,8 @@ render_mode cull_disabled;
 uniform vec4 skin_color : source_color = vec4(0.75, 0.55, 0.45, 1.0);
 uniform float open = 1.0;
 uniform float wet = 1.0;
-uniform bool cloth = false;   // torn clothing: flaps are fabric on both sides
+uniform bool cloth = false;
+uniform float channel_dark = 1.0;   // how dark the wound channel is: a puncture (entry) vs filled with tissue (exit)   // torn clothing: flaps are fabric on both sides
 
 varying float kind;
 varying float depth;
@@ -60,8 +61,9 @@ void fragment() {
 		c = mix(muscle, fat, step(0.86, noise(lp * 26.0 + 3.0)) * 0.7);
 		rough = 0.4;   // torn muscle: wet but not glassy
 	}
-	// The wound channel itself is dark.
-	c = mix(c, vec3(0.06, 0.0, 0.0), smoothstep(0.7, 1.0, depth) * step(0.25, kind));
+	// The wound channel: a dark puncture at an entry; at an exit, filled with bloody torn tissue.
+	float ch = smoothstep(0.7, 1.0, depth) * step(0.25, kind);
+	c = mix(c, mix(muscle * 0.75 + blood * 0.25, vec3(0.06, 0.0, 0.0), channel_dark), ch);
 	ALBEDO = c;
 	ROUGHNESS = mix(0.6, rough, wet);
 	SPECULAR = 0.6;
