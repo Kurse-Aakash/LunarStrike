@@ -3,7 +3,7 @@
 ##   * injuries change the gait: a leg wound or fracture -> limp on that leg (a dragging limp if it's
 ##     bad or broken), a bleeding torso -> hunched walk, paralysed legs -> crawl;
 ##   * every round that hits makes the struck part flinch (HitFlinch), and a heavy hit to the legs or
-##     body staggers a moving character (the stumble clip);
+##     body makes a moving character stumble a little (a knee gives, the hips dip, a step's pace is lost);
 ##   * unconscious, in cardiac arrest or dead: the animation stops and the ragdoll takes over.
 ## Add it as a child of the character's root (the node holding the model and the GoreComponent).
 ##
@@ -127,11 +127,9 @@ func _process(delta: float) -> void:
 	_stumble = maxf(_stumble - delta, 0.0)
 	var holder := get_parent() as Node3D
 	moving = false
-	if _stumble > 0.0:
-		# The stagger runs in place in the clip: carry the character forward at its speed.
-		var fwd := holder.global_basis.z.normalized()
-		holder.global_position += fwd * _speeds.get("stumble", 1.0) * delta
-	if patrol.size() >= 2 and _stumble <= 0.0:
+	if _stumble <= 0.0 and player.speed_scale != 1.0:
+		player.speed_scale = 1.0   # the stumble's lost pace is made up
+	if patrol.size() >= 2:
 		if _wait > 0.0:
 			_wait -= delta
 		else:
@@ -151,7 +149,7 @@ func _process(delta: float) -> void:
 				holder.global_position += to.normalized() * minf(speed * delta, to.length())
 				var want := atan2(to.x, to.z)
 				holder.rotation.y = lerp_angle(holder.rotation.y, want, minf(delta * 6.0, 1.0))
-	if not moving and _stumble <= 0.0:
+	if not moving:
 		_play(_stand_clip())
 
 
@@ -176,11 +174,13 @@ func _on_shot(entry: Vector3, dir: Vector3, damage: float, report: Dictionary) -
 	var b := gore._nearest_hitbox_bone(entry)
 	flinch.hit(b, entry, dir, clampf(damage / 60.0, 0.15, 1.0))
 	var part := String(report.get("part", ""))
-	# A heavy hit to the legs or body staggers someone on the move.
+	# A heavy hit to the legs or body makes someone on the move stumble a little: a knee gives, the
+	# hips dip, they lose a step's pace, and walk on.
 	if moving and damage >= 40.0 and (part.ends_with("leg") or part == "body") and randf() < stumble_chance:
-		_stumble = player.get_animation("cmu/stumble").length - 0.15
-		current = "cmu/stumble"
-		player.play("cmu/stumble", 0.15)
+		var side := "r" if part == "right_leg" else ("l" if part == "left_leg" else ("l" if randf() < 0.5 else "r"))
+		flinch.stumble(side, clampf(damage / 60.0, 0.4, 1.0))
+		_stumble = flinch.stumble_time
+		player.speed_scale = 0.55
 
 
 func _stop() -> void:

@@ -7,6 +7,7 @@ const COLS := 6
 var frame := 0
 var still_frames: PackedInt32Array = []
 var cam: Camera3D
+var flinches := []
 
 
 func _ready() -> void:
@@ -30,6 +31,10 @@ func _ready() -> void:
 		m.add_child(ap)
 		ap.add_animation_library("cmu", lib)
 		ap.play("cmu/" + names[i])
+		if OS.get_environment("STUMBLE") != "":
+			var fl := HitFlinch.new()
+			m.find_children("*", "Skeleton3D", true, false)[0].add_child(fl)
+			flinches.append(fl)
 		var l := Label3D.new()
 		l.text = names[i]
 		l.font_size = 48
@@ -69,6 +74,10 @@ func _ready() -> void:
 
 
 func _process(_d: float) -> void:
+	if frame == int(OS.get_environment("STUMBLE")) and OS.get_environment("STUMBLE") != "":
+		# (The first character stumbles; the others carry on, for comparison.)
+		if not flinches.is_empty():
+			flinches[0].stumble("l", 1.0)
 	if still_frames.has(frame):
 		_save.call_deferred(frame)
 	frame += 1

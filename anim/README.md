@@ -14,8 +14,7 @@ retargeted onto the MakeHuman game rig and stored as a Godot `AnimationLibrary`
 | `limp_drag_l`, `limp_drag_r` | 91_25 drag bad leg (right), and mirrored | yes |
 | `walk_hurt_stomach` | 91_26 hurt stomach walk | yes |
 | `crawl` | 111_03 crawling | yes |
-| `stumble` | 104_13 stumble walk, 0.5–1.9 s: a forward lurch, in place | no |
-| `stumble_walk`, `fall_forward`, `draw_gun` | 104_13 stumble walk; 90_16 fall on face; 139_05 pulling a gun | no |
+| `stumble`, `stumble_walk`, `fall_forward`, `draw_gun` | 91_59 small stumble; 104_13 stumble walk; 90_16 fall on face; 139_05 pulling a gun | no |
 
 Each clip keeps the travel speed it was captured at (`get_meta("speed")`, metres per second). Looping clips
 run in place, and the character is moved at that speed so the feet don't slide.
@@ -38,8 +37,13 @@ It picks the clip from what is happening to the character:
   - a bleeding torso or heavy pain gives a hunched walk;
   - paralysed legs make it crawl.
 - **Hit:** every round makes the struck body part flinch (`HitFlinch`, a spring-damped bend pushed away from the
-  shot, run as a skeleton modifier on top of the clip). A heavy round to the legs or body staggers a
-  character who is moving.
+  shot, run as a skeleton modifier on top of the clip).
+- **Heavy hit while moving:** a round to the legs or body makes the character stumble a little, on top of the walk:
+  - the hit leg's knee gives, about 24°;
+  - the hips dip a few centimetres and the body pitches forward slightly;
+  - he loses about half a step's pace for half a second, then walks on.
+
+  The `stumble` clip from the mocap is kept in the library but isn't used for this.
 - **Unconscious, in cardiac arrest or dead:** the animation stops on its current pose and the ragdoll takes
   over from there.
 

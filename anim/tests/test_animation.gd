@@ -85,28 +85,48 @@ func run() -> void:
 			lowest = minf(lowest, (sk.global_transform * sk.get_bone_global_pose(sk.find_bone("ball_" + side)).origin).y)
 	check(lowest > -0.04 and lowest < 0.08, "feet reach the ground and don't sink (lowest toe %.3f m)" % lowest)
 
-	# A heavy hit while walking: a forward stagger, not a spin.
+	# A heavy hit while walking: a small stumble (the walk carries on, a knee gives, the hips dip), no
+	# spin.
 	anim.stumble_chance = 1.0
 	while not anim.moving:
 		await create_timer(0.05).timeout
 	var yaw_of := func() -> float:
-		var pg := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("pelvis"))
 		var a := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("thigh_l")).origin
 		var b2 := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("thigh_r")).origin
 		var f := (a - b2).cross(Vector3.UP)
 		return atan2(f.x, f.z)
+	# (Read the pose as the skeleton finishes each update: that includes the modifiers' changes.)
+	var last_pel := [0.0]
+	var on_upd := func(): last_pel[0] = (sk.global_transform * sk.get_bone_global_pose(sk.find_bone("pelvis")).origin).y
+	sk.skeleton_updated.connect(on_upd)
+	var pel_y := func() -> float:
+		return last_pel[0]
+	var base_lo := INF
+	var n_s := 0
+	while n_s < 30:
+		await create_timer(0.03).timeout
+		if anim.moving:
+			base_lo = minf(base_lo, pel_y.call())
+			n_s += 1
+	while not anim.moving or anim._wait > 0.0:
+		await create_timer(0.02).timeout
 	var y0: float = yaw_of.call()
-	anim._on_shot(sk.global_transform * sk.get_bone_global_pose(sk.find_bone("spine_02")).origin, Vector3(0, 0, -1), 50.0, {"part": "body"})
-	check(anim.current == "cmu/stumble", "a heavy hit on the move staggers him")
+	var clip_before := anim.current
+	anim._on_shot(sk.global_transform * sk.get_bone_global_pose(sk.find_bone("spine_02")).origin, Vector3(0, 0, -1), 50.0, {"part": "left_leg"})
+	check(anim.flinch.stumbling() and anim.player.speed_scale < 1.0, "a heavy hit on the move: a small stumble, a step's pace lost")
 	var worst := 0.0
-	while true:
-		await create_timer(0.05).timeout
-		if anim._stumble <= 0.0 or anim.current != "cmu/stumble" or anim.player.current_animation_position < 0.03:
-			break
+	var lo := INF
+	while anim.flinch.stumbling():
+		await create_timer(0.03).timeout
 		worst = maxf(worst, absf(angle_difference(y0, yaw_of.call())))
-	check(worst < deg_to_rad(45.0), "the stagger doesn't spin him round (turns at most %.0f deg)" % rad_to_deg(worst))
+		lo = minf(lo, pel_y.call())
+	check(anim.current == clip_before, "the walk carries on (" + anim.current + ")")
+	check(base_lo - lo > 0.015 and base_lo - lo < 0.09, "the hips dip %.1f cm below the walk's lowest" % ((base_lo - lo) * 100.0))
+	check(worst < deg_to_rad(20.0), "no spin (turns at most %.0f deg)" % rad_to_deg(worst))
+	sk.skeleton_updated.disconnect(on_upd)
+	await create_timer(0.2).timeout
+	check(is_equal_approx(anim.player.speed_scale, 1.0), "back to full pace")
 	anim.stumble_chance = 0.0
-	await create_timer(1.5).timeout
 
 	# A round through the left thigh: it flinches, and from then on he limps on that leg.
 	g.medical.state_changed.disconnect(g._on_medical_state)   # (keep him up for these checks)
