@@ -32,6 +32,7 @@ Requires **Godot 4.3 or newer** (tested on 4.5.1, in both Forward+ and Compatibi
 | `gore_medical.gd`, `gore_medical_hud.gd` | `GoreMedical`: the ACE3-style medical simulation. `GoreMedicalHUD`: vitals, body diagram, treatment list, inventory, progress. |
 | `gore_inventory.gd` | `GoreInventory`: carried items with counts and a weight limit; the medical equipment table. |
 | `gore_medic.gd` | `GoreMedic`: timed treatments that need and use equipment from the medic's or the patient's inventory. |
+| `gore_debug.gd` | `GoreDebug`: the hitbox debug view (capsules, bone names, the last shot's path, cone and hits). |
 | `gore_pickup.gd` | `GorePickup`: a supply crate you take items from (F). |
 | `tests/test_medical.gd` | Self-test for the medical simulation, inventory and treatments. |
 
@@ -138,6 +139,34 @@ The overlay also draws on hair and eyelashes. Hair cards work best with **alpha 
 - The bones and most organs are real anatomical meshes (BodyParts3D) fitted to the rig. A few parts are simple stand-ins: the carpals, the first two neck vertebrae, the top of the breastbone, the small intestine and the cerebellum. Turn off `anatomical_meshes` to use the fully procedural shapes instead.
 - `anatomy.json` and `fracture.json` are read with `FileAccess`. When you export the game, add `*.json` to the export preset's non-resource files filter.
 - The rest position is stored in the mesh's `CUSTOM0` channel. If one of your meshes already uses `CUSTOM0`, you'll get a warning.
+
+## Debug view: hitboxes and shots
+
+Set `debug_show_hitboxes` on a `GoreComponent` (in the inspector or at runtime) to see its hitboxes. Every
+hitbox capsule is drawn over the character, see-through and outlined. The colour shows the region:
+- head: red;
+- neck: orange;
+- torso: yellow;
+- upper arm: green;
+- forearm: cyan;
+- hand: blue;
+- thigh: purple;
+- calf: magenta;
+- foot: pink.
+
+Each capsule is labelled with its bone. Severed limbs drop out of the view.
+
+The last shot is drawn too:
+- the direct path to the box exit (yellow);
+- the damage cone (cyan rings);
+- a cross at each bone (white), cartilage (blue) and organ (red) the path passed through.
+
+Other ways to turn it on:
+- **All characters at once:** `GoreDebug.set_all(get_tree(), true)`.
+- **In the FPS controller:** F3.
+- **From the start:** run the game with the environment variable `GORE_DEBUG=1`.
+
+`showcase/debug_demo.tscn` shows it on the range.
 
 ## The ribcage
 

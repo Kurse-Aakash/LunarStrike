@@ -141,6 +141,22 @@ func run() -> void:
 	var tq := p.inventory.count("tourniquet")
 	var loot := p.interact()
 	check(loot.get("tourniquet", 0) == 1 and p.inventory.count("tourniquet") == tq + 1, "F on a downed target: its kit taken " + str(loot))
+	# Debug view: F3 shows every character's hitboxes, and the last shot.
+	var ev := InputEventKey.new()
+	ev.physical_keycode = KEY_F3
+	ev.pressed = true
+	p._unhandled_input(ev)
+	await process_frame
+	await process_frame
+	var dbg: GoreDebug = g1._debug
+	check(t.all(func(g): return g.debug_show_hitboxes and g._debug != null), "F3: debug view on for every character")
+	check(dbg != null and dbg._boxes.size() == g1._hitbox_bodies.size() and dbg._boxes.size() >= 15,
+			"one outlined capsule per hitbox (%d)" % (dbg._boxes.size() if dbg else 0))
+	g1.shoot(g1._hitbox_bodies[g1.skeleton.find_bone("spine_03")].global_position + Vector3(0, 0, 0.3), Vector3(0, 0, -1), 40.0)
+	check(dbg._shot_im.get_surface_count() == 1, "the last shot's path and cone drawn")
+	p._unhandled_input(ev)
+	await process_frame
+	check(t.all(func(g): return not g.debug_show_hitboxes and g._debug == null), "F3 again: off")
 	# The player's own wounds: limping slows you.
 	p.take_hit("left_leg", "velocity", 0.6, 0.6)
 	check(p.medical.limping() and not p.medical.can_sprint(), "player leg wound: limping")

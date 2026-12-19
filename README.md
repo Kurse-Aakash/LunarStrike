@@ -36,7 +36,7 @@ godot --headless --path . -s res://gore/tests/test_gore.gd        # wounds, seve
 godot --headless --path . -s res://gore/tests/test_internals.gd   # organs, fracture, shots, kill cam (55)
 godot --headless --path . -s res://gore/tests/test_medical.gd     # medical, inventory, treatment (50)
 godot --headless --path . -s res://gore/tests/test_ragdoll.gd     # joint limits (34)
-godot --headless --path . -s res://fps/test_fps.gd                # FPS controller, treatment, pickups (25)
+godot --headless --path . -s res://fps/test_fps.gd                # FPS controller, treatment, pickups, debug view (29)
 ```
 
 ## Credits

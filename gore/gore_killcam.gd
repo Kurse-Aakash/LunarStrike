@@ -138,6 +138,8 @@ func play(gore: GoreComponent, muzzle: Vector3, aim: Vector3, damage: float, opt
 	# blow out through the exit.
 	var radii := gore.bullet_wound_radii(gore._nearest_hitbox_bone(_entry))
 	_cone = [_entry, _exit if _has_exit else _path[_path.size() - 1], radii.x, radii.y if _has_exit else radii.x]
+	if gore._debug:
+		gore._debug.draw_shot(_cone[0], _cone[1], _cone[2], _cone[3], shot.hits, _has_exit)
 	# Only bones the round strikes break (fragments thrown through the cone).
 	for h in shot.hits:
 		if h.kind == "bone":
@@ -472,3 +474,4 @@ func _set_xray(on: bool) -> void:
 func _update_cutaway() -> void:
 	if _xray and cutaway:
 		GoreInternals.update_cutaway(_gore, _centre, _dir, _cam.global_position)
+

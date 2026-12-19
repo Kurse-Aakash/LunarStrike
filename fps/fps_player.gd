@@ -165,6 +165,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("fps_medical"):
 		toggle_treatment()
 		return
+	if event.is_action_pressed("fps_debug"):
+		GoreDebug.set_all(get_tree(), not GoreDebug.any_on(get_tree()))
+		return
 	if event.is_action_pressed("fps_inventory"):
 		medical_hud.show_inventory = not medical_hud.show_inventory
 		return
@@ -500,7 +503,7 @@ static func _ensure_input() -> void:
 		"fps_forward": [KEY_W, KEY_UP], "fps_back": [KEY_S, KEY_DOWN], "fps_left": [KEY_A, KEY_LEFT],
 		"fps_right": [KEY_D, KEY_RIGHT], "fps_jump": [KEY_SPACE], "fps_sprint": [KEY_SHIFT],
 		"fps_crouch": [KEY_CTRL, KEY_C], "fps_medical": [KEY_E],
-		"fps_inventory": [KEY_I], "fps_interact": [KEY_F],
+		"fps_inventory": [KEY_I], "fps_interact": [KEY_F], "fps_debug": [KEY_F3],
 	}
 	for a in binds.keys():
 		if InputMap.has_action(a):

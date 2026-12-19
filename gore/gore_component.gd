@@ -58,8 +58,14 @@ const EXCLUDE_KEYWORDS := [
 ## Physics layer the hitboxes live on. Your weapon raycasts must include it; your
 ## character's movement capsule and ragdoll bones should NOT collide with it.
 @export_flags_3d_physics var hitbox_layer: int = 1 << 5
-## Show the generated hitboxes while you tune things.
-@export var debug_show_hitboxes := false
+## Debug view: draws every hitbox over the character (see-through, coloured by region, with bone
+## names) and the last shot's path, cone and hits (GoreDebug). Toggle at runtime; F3 in FPSPlayer
+## toggles all characters; GORE_DEBUG=1 starts with it on.
+@export var debug_show_hitboxes := false:
+	set(v):
+		debug_show_hitboxes = v
+		if is_inside_tree():
+			_update_debug()
 
 ## Generate an anatomical skeleton (see GoreBones): cut limbs and stumps show real bone ends.
 @export var anatomical_bones := true
@@ -160,7 +166,24 @@ static var _splat_texture: Texture2D
 
 func _ready() -> void:
 	health = max_health
+	add_to_group(&"gore_components")
+	if OS.get_environment("GORE_DEBUG") not in ["", "0"]:
+		debug_show_hitboxes = true
 	_setup.call_deferred()
+	_update_debug()
+
+
+var _debug: GoreDebug
+
+
+func _update_debug() -> void:
+	if debug_show_hitboxes and _debug == null:
+		_debug = GoreDebug.new()
+		_debug.gore = self
+		add_child(_debug)
+	elif not debug_show_hitboxes and _debug != null:
+		_debug.queue_free()
+		_debug = null
 
 
 func _process(delta: float) -> void:
@@ -893,19 +916,6 @@ func _build_hitboxes() -> void:
 		cs.shape = cap
 		cs.position = Vector3(mx, (st.ymin + st.ymax) * 0.5, mz)
 		body.add_child(cs)
-		if debug_show_hitboxes:
-			var vis := MeshInstance3D.new()
-			var cm := CapsuleMesh.new()
-			cm.radius = cap.radius
-			cm.height = cap.height
-			var vm := StandardMaterial3D.new()
-			vm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			vm.albedo_color = Color(0.2, 0.9, 0.3, 0.25)
-			vm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			cm.material = vm
-			vis.mesh = cm
-			vis.position = cs.position
-			body.add_child(vis)
 		_get_attachment(b).add_child(body)
 		_hitbox_bodies[b] = body
 		_hitbox_radius[b] = radius
@@ -1330,6 +1340,8 @@ func apply_through_shot(entry: Vector3, exit: Vector3, dir: Vector3, damage: flo
 		if nm != "" and not report.organs.has(nm) and not cone_organs.has(nm):
 			cone_organs.append(nm)
 	report["organs_cone"] = cone_organs
+	if _debug:
+		_debug.draw_shot(entry, end, radii.x, r_end, shot.hits, has_exit)
 	if has_exit:
 		apply_hit(exit, dir, damage * 0.7, WoundType.BULLET, null, Vector3.ZERO, true)
 	_medical_quiet = false
