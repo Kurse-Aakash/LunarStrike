@@ -938,8 +938,7 @@ func _build_hitboxes() -> void:
 			bx.size = Vector3(maxf(st.xmax - st.xmin, 0.01), maxf(length, 0.01), maxf(st.zmax - st.zmin, 0.01))
 			cs.shape = bx
 			cs.position = Vector3((st.xmin + st.xmax) * 0.5, (st.ymin + st.ymax) * 0.5, (st.zmin + st.zmax) * 0.5)
-			radius = minf(bx.size.x, bx.size.z) * 0.5
-			body.set_meta("capsule", [radius, maxf(length, radius * 2.0 + 0.002)])   # for the ragdoll
+			body.set_meta("capsule", [cap.radius, cap.height])   # the ragdoll keeps the capsule it had
 		body.add_child(cs)
 		_get_attachment(b).add_child(body)
 		_hitbox_bodies[b] = body
