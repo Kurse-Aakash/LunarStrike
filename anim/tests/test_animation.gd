@@ -63,6 +63,10 @@ func run() -> void:
 	anim.patrol = [Vector3(-3, 0, 0), Vector3(3, 0, 0)]
 	g.get_parent().add_child(anim)
 	await frames(5)
+	for i in 100:
+		if anim.moving and anim.speed > 0.6:
+			break
+		await create_timer(0.05).timeout
 	var sk := g.skeleton
 	var holder := g.get_parent() as Node3D
 	check(anim.current.contains("walk"), "patrolling: " + anim.current)
@@ -94,7 +98,7 @@ func run() -> void:
 		var a := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("thigh_l")).origin
 		var b2 := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("thigh_r")).origin
 		var f := (a - b2).cross(Vector3.UP)
-		return atan2(f.x, f.z)
+		return angle_difference(holder.rotation.y, atan2(f.x, f.z))   # relative to the way he's heading
 	# (Read the pose as the skeleton finishes each update: that includes the modifiers' changes.)
 	var last_pel := [0.0]
 	var on_upd := func(): last_pel[0] = (sk.global_transform * sk.get_bone_global_pose(sk.find_bone("pelvis")).origin).y
@@ -113,7 +117,9 @@ func run() -> void:
 	var y0: float = yaw_of.call()
 	var clip_before := anim.current
 	anim._on_shot(sk.global_transform * sk.get_bone_global_pose(sk.find_bone("spine_02")).origin, Vector3(0, 0, -1), 50.0, {"part": "left_leg"})
-	check(anim.flinch.stumbling() and anim.player.speed_scale < 1.0, "a heavy hit on the move: a small stumble, a step's pace lost")
+	await process_frame
+	await process_frame
+	check(anim.flinch.stumbling() and anim.pace < 1.0, "a heavy hit on the move: a small stumble, a step's pace lost (stumbling %s, pace %.2f, moving %s, speed %.2f)" % [anim.flinch.stumbling(), anim.pace, anim.moving, anim.speed])
 	var worst := 0.0
 	var lo := INF
 	while anim.flinch.stumbling():
@@ -125,7 +131,8 @@ func run() -> void:
 	check(worst < deg_to_rad(20.0), "no spin (turns at most %.0f deg)" % rad_to_deg(worst))
 	sk.skeleton_updated.disconnect(on_upd)
 	await create_timer(0.2).timeout
-	check(is_equal_approx(anim.player.speed_scale, 1.0), "back to full pace")
+	await create_timer(0.4).timeout
+	check(is_equal_approx(anim.pace, 1.0), "back to full pace")
 	anim.stumble_chance = 0.0
 
 	# A round through the left thigh: it flinches, and from then on he limps on that leg.
@@ -169,6 +176,6 @@ func run() -> void:
 	g.medical.state_changed.connect(g._on_medical_state)
 	g.medical._set_state(GoreMedical.State.UNCONSCIOUS)
 	await frames(3)
-	check(not anim.player.active and g._ragdolled, "unconscious: animation off, ragdoll on")
+	check(not anim.tree.active and g._ragdolled, "unconscious: animation off, ragdoll on")
 	print("\n%d failure(s)" % fails)
 	quit(1 if fails > 0 else 0)

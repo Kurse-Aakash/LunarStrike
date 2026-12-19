@@ -32,6 +32,7 @@ func _initialize() -> void:
 		# Drop redundant keys (~4x smaller, no visible change).
 		anim.optimize()
 		anim.set_meta("speed", c.speed)
+		anim.set_meta("phase0", c.get("phase0", 0.0))
 		anim.set_meta("source", "CMU mocap " + String(c.source))
 		lib.add_animation(c.name, anim)
 		info[c.name] = {"speed": c.speed, "loop": c.loop, "length": anim.length}

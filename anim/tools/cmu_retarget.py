@@ -280,6 +280,12 @@ for c in clips:
         mean_yaw += np.pi
     turn = R.from_euler("Y", -mean_yaw)
 
+    # Gait phase: when the left foot is furthest forward (about heel strike), as a time into the clip,
+    # so the game can switch between gaits in step.
+    phase0 = 0.0
+    if loop:
+        lf = turn.apply((pos[names["LeftFoot"]] - pos[hips])[frames])
+        phase0 = float(np.argmax(lf[:, 2])) / FPS
     # Root (pelvis) path: put the target's hip joints where the source's are (the CMU root sits well
     # above its hip joints; MakeHuman's pelvis bone is level with them).
     hipc = 0.5 * (pos[names["LeftUpLeg"]] + pos[names["RightUpLeg"]])
@@ -392,7 +398,7 @@ for c in clips:
     root_g = R.from_quat(bones[root_i]["grot"])
     root_p = np.array(bones[root_i]["gpos"])
     pelvis_local = root_g.inv().apply(hp - root_p)
-    out["clips"].append({"name": c["name"], "loop": loop, "length": dur, "source": c["file"],
+    out["clips"].append({"name": c["name"], "loop": loop, "length": dur, "source": c["file"], "phase0": phase0,
                          "speed": float(np.linalg.norm(travel) / dur) if dur > 0 else 0.0,
                          "pelvis": np.round(pelvis_local, 5).tolist(), "rot": tracks})
     pf = (world["pelvis"] * t_grot[bidx["pelvis"]].inv()).apply([0, 0, 1])

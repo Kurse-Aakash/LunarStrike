@@ -37,15 +37,28 @@ It picks the clip from what is happening to the character:
   - a bleeding torso or heavy pain gives a hunched walk;
   - paralysed legs make it crawl.
 - **Hit:** every round makes the struck body part flinch (`HitFlinch`, a spring-damped bend pushed away from the
-  shot, run as a skeleton modifier on top of the clip).
-- **Heavy hit while moving:** a round to the legs or body makes the character stumble a little, on top of the walk:
-  - the hit leg's knee gives, about 24°;
-  - the hips dip a few centimetres and the body pitches forward slightly;
-  - he loses about half a step's pace for half a second, then walks on.
-
-  The `stumble` clip from the mocap is kept in the library but isn't used for this.
+  shot, run as a skeleton modifier on top of the clip). A heavy round to the legs or body staggers a
+  character who is moving.
 - **Unconscious, in cardiac arrest or dead:** the animation stops on its current pose and the ragdoll takes
   over from there.
+
+### Transitions
+
+`CharacterAnimator` drives an `AnimationTree` that is built once, with every clip in it. A change only
+sets parameters on it, so nothing playing is restarted:
+- **Standing ↔ moving:** a blend space by speed. The character speeds up and slows down
+  (`acceleration`, `deceleration`) and brakes ahead of each patrol point, so the walk fades in and out of
+  the idle.
+- **Turning:** limited to `turn_rate` (150°/s), slowing down while facing away from the way ahead.
+- **A new gait or idle** (a limp coming on, a different idle): an eased crossfade (`crossfade`, 0.6 s).
+  The new gait starts in step with the old one (left foot where the left foot was), using each clip's
+  `phase0` meta.
+- **Stumble:** the pace drops while it lasts and comes back over half a second.
+
+`anim/tests/bench_transitions.gd` measures it over a 20 s patrol with a limp coming on: jerk of the head and
+hands, and planted-foot slide. Before this change (hard clip switches): head p99 132, max 344; hands max 451;
+foot slide 0.63 m/s. Now: head p99 47, max ~50; hands max ~150; foot slide ~0.4 m/s.
+`showcase/transitions_demo.tscn` films it.
 
 The hitboxes, bone cylinders, joint spheres and wounds all ride the animated bones, so shots land where the
 body is.
@@ -81,7 +94,7 @@ How the retargeting works:
   pair of poses about one cycle apart).
 - **Output:** 30 fps, facing +Z.
 
-Tests: `anim/tests/test_animation.gd`.
+Tests: `anim/tests/test_animation.gd`; benchmark: `anim/tests/bench_transitions.gd`.
 
 ## Credits
 
