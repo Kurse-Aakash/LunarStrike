@@ -115,6 +115,9 @@ const EXCLUDE_KEYWORDS := [
 @export var use_medical := true
 ## Scales hit damage into the medical model's trauma units (a rifle round through a limb ~ 1).
 @export var medical_damage_scale := 1.0 / 50.0
+## The medical kit this character carries (item id -> count): a medic can use it to treat them, or
+## take it once they're down (see GoreInventory, FPSPlayer.interact).
+@export var medical_loadout := {"field_dressing": 2, "tourniquet": 1, "morphine": 1}
 ## After setup, do the one-time work the first hit would otherwise pay for (loading the internals
 ## and fracture data, building collision structures, compiling effect shaders), spread over a few
 ## frames. Turn off to keep it lazy.
@@ -146,6 +149,7 @@ var _stump_nodes: Dictionary = {}           # bone -> instance ids of caps/stubs
 var _cut_points := PackedVector3Array()     # world positions of the current cut's open edge
 var _last_wound_mesh: MeshInstance3D        # outermost mesh the last wound landed on
 var medical: GoreMedical                    # the medical simulation (use_medical)
+var inventory: GoreInventory                # what the character carries (use_medical)
 var _medical_quiet := false                 # apply_hit inside a through-shot: the shot reports to medical
 var _limp := false
 var _split: Array = []                      # the current cut's _limb_split()
@@ -246,7 +250,8 @@ func apply_hit(world_pos: Vector3, world_normal: Vector3, damage: float,
 			_:
 				medical.add_wound(part, "crush" if sev > 0.7 else "contusion", sev, tdmg)
 
-	if _region_hp.has(region):
+	if _region_hp.has(region) and not (exit_wound and wound_type == WoundType.BULLET):
+		# (A bullet's exit is the same round: it counts against the limb once, at the entry.)
 		_region_hp[region] = float(_region_hp[region]) - damage * float(TYPE_LIMB_MULT[wound_type])
 		if float(_region_hp[region]) <= 0.0 and enable_dismemberment and bool(cfg.severable):
 			sever_region(region, -normal * (1.0 + damage * 0.04))
@@ -413,6 +418,10 @@ func _setup() -> void:
 		medical = GoreMedical.new()
 		add_child(medical)
 		medical.state_changed.connect(_on_medical_state)
+		inventory = GoreInventory.new()
+		inventory.name = "Inventory"
+		inventory.loadout = medical_loadout.duplicate()
+		add_child(inventory)
 	_ready_done = true
 	if OS.get_environment("GORE_PROFILE") != "":
 		printerr("GoreComponent setup: %.0f ms" % ((Time.get_ticks_usec() - _t0) / 1000.0))
@@ -2049,7 +2058,7 @@ func _build_severed_piece(bone_set: Dictionary, joint_world: Vector3, bone_dir: 
 		for e in parts:
 			var bm := MeshInstance3D.new()
 			bm.mesh = e[0]
-			bm.material_override = GoreBones.bone_material()
+			bm.material_override = GoreBones.cartilage_material() if GoreAnatomy.is_cartilage(String(e[2])) else GoreBones.bone_material()
 			body.add_child(bm)
 			var pw: Transform3D = bw * (e[1] as Transform3D)
 			bm.transform = Transform3D(pw.basis, pw.origin - centroid)

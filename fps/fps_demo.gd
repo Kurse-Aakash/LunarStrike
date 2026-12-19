@@ -1,5 +1,5 @@
 ## Shooting range for the FPS controller: a floor, some cover and three MakeHuman targets with
-## GoreComponent and ragdolls. R reloads the range.
+## GoreComponent and ragdolls, and two medical supply crates. R reloads the range.
 extends Node3D
 
 const TARGET_GLB := "res://makehuman_male.glb"
@@ -18,7 +18,13 @@ func _ready() -> void:
 	for i in TARGET_DISTANCES.size():
 		var x := (i - 1) * 3.0
 		targets.append(_spawn_target(Vector3(x, 0, -float(TARGET_DISTANCES[i]))))
-
+	# Supply crates: walk up, look at one and press F.
+	for spec in [[Vector3(2.0, 0, -3.0), {"field_dressing": 10, "packing_bandage": 6, "elastic_bandage": 6, "quikclot": 4, "tourniquet": 2}],
+			[Vector3(-2.0, 0, -3.0), {"morphine": 4, "epinephrine": 4, "adenosine": 2, "splint": 3, "blood_500": 4, "plasma_500": 2, "personal_aid_kit": 2}]]:
+		var crate := GorePickup.new()
+		crate.items = spec[1]
+		add_child(crate)
+		crate.global_position = spec[0]
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.physical_keycode == KEY_R:

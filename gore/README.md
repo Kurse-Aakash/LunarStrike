@@ -22,12 +22,18 @@ Requires **Godot 4.3 or newer** (tested on 4.5.1, in both Forward+ and Compatibi
 | `gore_killcam.gd` | `GoreKillCam`: the slow-motion x-ray kill cam (chase cam, x-ray switch, bullet path through the body, effects as it passes, then the kill). |
 | `gore_fx_animator.gd` | Plays splinters and organ wounds on unscaled time, so they stay watchable in slow motion. Created automatically. |
 | `gore_organ_damage.gdshader`, `gore_bone_cut.gdshader`, `gore_killcam_skin.gdshader` | Organ wound channels and swelling; the kill cam's cutaway; the x-ray skin. |
-| `anatomy/fracture.glb`, `anatomy/fracture.json`, `anatomy/bp3d_fracture.py` | Fracture variants for 81 bones (1,131 chunks), and the Blender script that bakes them. |
+| `anatomy/fracture.glb`, `anatomy/fracture.json`, `anatomy/bp3d_fracture.py` | Fracture variants for 82 bones (1,143 chunks), and the Blender script that bakes them. |
+| `anatomy/bp3d_costal.py` | Adds the costal cartilages, manubrium and xiphoid (from BodyParts3D 4.3) to the 3.0 mesh set, aligned so each cartilage meets its rib and the sternum. |
 | `gore_test_shooter.gd` | Attach to a `Camera3D` and click on characters to test. |
 | `demo/gore_demo.tscn` | Try it right away: open the scene and press F6. |
 | `tests/test_gore.gd` | Self-test (43 checks): `godot --headless --path . -s res://gore/tests/test_gore.gd` |
 | `tests/test_ragdoll.gd` | Ragdoll joint-limit test: kills the character, optionally hits every limb with random twists (`KICK=6`), and measures each joint's flexion, side-bend and twist. |
-| `tests/test_internals.gd` | Self-test for internal damage and the kill cam, on the MakeHuman male (35 checks). |
+| `tests/test_internals.gd` | Self-test for the ribcage, shot resolution, internal damage and the kill cam, on the MakeHuman male. |
+| `gore_medical.gd`, `gore_medical_hud.gd` | `GoreMedical`: the ACE3-style medical simulation. `GoreMedicalHUD`: vitals, body diagram, treatment list, inventory, progress. |
+| `gore_inventory.gd` | `GoreInventory`: carried items with counts and a weight limit; the medical equipment table. |
+| `gore_medic.gd` | `GoreMedic`: timed treatments that need and use equipment from the medic's or the patient's inventory. |
+| `gore_pickup.gd` | `GorePickup`: a supply crate you take items from (F). |
+| `tests/test_medical.gd` | Self-test for the medical simulation, inventory and treatments. |
 
 ## 1. Export the character from MakeHuman / Blender
 
@@ -132,6 +138,23 @@ The overlay also draws on hair and eyelashes. Hair cards work best with **alpha 
 - The bones and most organs are real anatomical meshes (BodyParts3D) fitted to the rig. A few parts are simple stand-ins: the carpals, the first two neck vertebrae, the top of the breastbone, the small intestine and the cerebellum. Turn off `anatomical_meshes` to use the fully procedural shapes instead.
 - `anatomy.json` and `fracture.json` are read with `FileAccess`. When you export the game, add `*.json` to the export preset's non-resource files filter.
 - The rest position is stored in the mesh's `CUSTOM0` channel. If one of your meshes already uses `CUSTOM0`, you'll get a warning.
+
+## The ribcage
+
+The ribs join the sternum through the **costal cartilages**, as in a real chest. Ribs 1 to 7 reach
+the sternum through their own cartilage. The cartilages of ribs 8 to 10 join the one above, and ribs 11
+and 12 float free. The breastbone is in three parts: the manubrium, the body and the xiphoid process.
+
+BodyParts3D 3.0, which the rest of the skeleton comes from, has no costal cartilages, manubrium or
+xiphoid. `anatomy/bp3d_costal.py` takes them from BodyParts3D 4.3. That body is posed slightly
+differently, so the script:
+- aligns each 4.3 rib and the 4.3 sternum onto the 3.0 ones (ICP, 0.5 to 1.8 mm rms);
+- moves each cartilage by a blend of its neighbouring bones' alignments, so it meets its rib and the
+  sternum within a fraction of a millimetre.
+
+Cartilage is drawn bluish white. Bullets punch through it: the trace and shot report list it under
+`cartilage`, and it never shatters or throws fragments. The manubrium has fracture variants like the
+body of the sternum.
 
 ## X-ray and cross-section views
 
@@ -285,6 +308,45 @@ organs on top.
 
 `GoreMedicalHUD` draws a patient's body diagram (bleeding, tourniquets, fractures), vitals and log. Tests:
 `gore/tests/test_medical.gd`.
+
+## Inventory and medical equipment
+
+Treatment needs equipment, and the equipment runs out. `GoreInventory` holds item counts under a weight
+limit, and its `ITEMS` table is ACE3's medical kit:
+- bandages: basic, field dressing, packing, elastic, QuikClot;
+- tourniquet;
+- splint;
+- autoinjectors: morphine, epinephrine, adenosine;
+- painkillers;
+- IV bags: blood 250/500/1000 mL, plasma, saline;
+- surgical kit (30 sutures);
+- personal aid kit.
+
+Add your own items with `GoreInventory.register_item`.
+
+`GoreMedic` carries out treatments (`GoreMedic.TREATMENTS`):
+- **Time:** each takes time, 3 s for pills up to 20 s for field surgery. `speed` makes a trained medic faster.
+- **Checks:** a treatment only starts if it makes sense. You can't splint an unbroken limb, bandage
+  where there's no open wound, put a tourniquet on the torso, or use a personal aid kit before the
+  bleeding is stopped. `check()` says why not.
+- **Equipment:** the item is used up when the treatment finishes. It comes from the medic's
+  inventory, then the patient's own kit (`patient_items_first` reverses that). A cancelled treatment
+  uses nothing.
+- **Reusable items:** a removed tourniquet goes back in the pouch. The surgical kit uses one suture per
+  stitched wound.
+- **Surgical kit:** *stitch* closes dressed wounds so they can't reopen; *field surgery* stops
+  internal bleeding.
+- **Personal aid kit:** treats a stable patient fully.
+
+Every `GoreComponent` character carries `medical_loadout` in `gore.inventory` (by default 2 field
+dressings, a tourniquet and morphine). `GorePickup` is a supply crate.
+
+```gdscript
+var medic := GoreMedic.new()
+medic.inventory = my_inventory
+add_child(medic)
+var why := medic.begin(target.medical, target.inventory, "left_leg", "tourniquet")   # "" = started
+```
 
 ## Ragdoll joint limits
 

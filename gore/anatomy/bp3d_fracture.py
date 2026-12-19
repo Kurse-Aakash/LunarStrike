@@ -31,7 +31,7 @@ RULES = [
     (("zygomatic", "maxilla", "mandible"), (2, 6, 1, 0.35)),
     (("scapula", "hip bone", "sacrum"), (2, 8, 2, 0.25)),
     (("rib",), (2, 4, 2, 0.18)),
-    (("body of sternum", "patella"), (2, 5, 1, 0.4)),
+    (("body of sternum", "manubrium", "patella"), (2, 5, 1, 0.4)),
     (("vertebra",), (2, 4, 1, 0.45)),
 ]
 MAX_TRIS = 1800

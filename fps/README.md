@@ -50,14 +50,20 @@ your enemies. Wounds make you bleed. A leg wound or a broken leg makes you limp 
 Pain and broken arms add sway. Pain and blood loss darken the view, and unconscious, it goes black.
 
 **E** opens the medical panel. The patient is the character under the crosshair, within `treat_range`, or
-else yourself. **Tab** picks the body part. The treatments are:
-- **1** field dressing
-- **2** tourniquet on/off
-- **3** splint
-- **4** morphine
-- **5** epinephrine
-- **6** 0.5 L blood IV
-- **7** CPR
+else yourself.
+- **Tab** picks the body part.
+- **The mouse wheel** or **↑/↓** picks a treatment, and **LMB** or **Enter** starts it. **1–9** start the
+  first nine treatments directly.
+- Each row shows how many of its items you and the patient carry. A greyed row can't be done right now,
+  and the panel says why.
+- A treatment takes a few seconds (progress bar). Moving cancels it, and nothing is used.
 
-The panel shows the body diagram, heart rate, blood pressure, SpO2, blood volume and loss, haemorrhage class,
-pain, the arrest timer and the last events.
+**I** shows the inventory: the items and their weight against the limit. You start with the `loadout`
+export: dressings and bandages, 2 tourniquets, 2 splints, morphine, epinephrine, painkillers, blood and
+saline, a surgical kit and a personal aid kit.
+
+**F** picks up a supply crate (`GorePickup`). Pressed on a downed character, it takes their medical kit.
+The range has two crates.
+
+The panel shows the body diagram (bleeding, tourniquets, fractures), heart rate, blood pressure, SpO2, blood
+volume and loss, haemorrhage class, pain, the arrest timer and the last events.

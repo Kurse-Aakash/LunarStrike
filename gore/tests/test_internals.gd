@@ -168,6 +168,55 @@ func run() -> void:
 	var r2 := GoreInternals.report(rshot.hits)
 	check(not r2.lethal and r2.organs.size() > 0, "lower abdominal shot is not instantly lethal " + str(r2.organs))
 
+	# --- ribcage: costal cartilages join the ribs to the sternum ----------------------------------
+	var pieces := GoreInternals.bone_nodes(gore)
+	var by_name := {}
+	for mi in pieces:
+		by_name[GoreInternals._piece_name(mi.get_meta("pid", ""))] = mi
+	var carts := pieces.filter(func(mi): return mi.get_meta("cartilage", false))
+	check(carts.size() == 20, "20 costal cartilages fitted (%d)" % carts.size())
+	check(by_name.has("manubrium") and by_name.has("xiphoid process") and not by_name.has("manubrium of sternum"),
+			"real manubrium and xiphoid (no stand-in)")
+	var wv := func(mi: MeshInstance3D) -> PackedVector3Array:
+		var out := PackedVector3Array()
+		var arr: Array = mi.mesh.surface_get_arrays(0)
+		for v in arr[Mesh.ARRAY_VERTEX]:
+			out.append(mi.global_transform * v)
+		return out
+	var gap := func(a: PackedVector3Array, b: PackedVector3Array) -> float:
+		var best := INF
+		for i in range(0, a.size(), 3):
+			for j in range(0, b.size(), 2):
+				best = minf(best, a[i].distance_squared_to(b[j]))
+		return sqrt(best)
+	var sternum := PackedVector3Array()
+	for nm in ["body of sternum", "manubrium", "xiphoid process"]:
+		if by_name.has(nm):
+			sternum.append_array(wv.call(by_name[nm]))
+	var worst_rib := 0.0
+	var worst_st := 0.0
+	for side in ["left", "right"]:
+		for o in ["first", "second", "third", "fourth", "fifth", "sixth", "seventh"]:
+			var c: MeshInstance3D = by_name.get("%s %s costal cartilage" % [side, o])
+			var r: MeshInstance3D = by_name.get("%s %s rib" % [side, o])
+			if c == null or r == null:
+				worst_rib = INF
+				continue
+			var cv: PackedVector3Array = wv.call(c)
+			worst_rib = maxf(worst_rib, gap.call(cv, wv.call(r)))
+			worst_st = maxf(worst_st, gap.call(cv, sternum))
+	check(worst_rib < 0.006 and worst_st < 0.006, "true ribs 1-7 reach the sternum through their cartilage (worst gap %.1f mm to a rib, %.1f mm to the sternum)" % [worst_rib * 1000.0, worst_st * 1000.0])
+	# A round through a costal cartilage punches through it: no fracture, no fragments.
+	var cc: MeshInstance3D = by_name["left sixth costal cartilage"]
+	var cvs: PackedVector3Array = wv.call(cc)
+	var ccc := cvs[0]
+	for v in cvs:
+		if absf(v.y - ccc.y) < 0.02 and v.z > ccc.z:
+			ccc = v
+	ccc += Vector3(0, 0.0005, 0)
+	var cart_hits := GoreInternals.trace_segment(gore, ccc + Vector3(0, 0, 0.2), ccc - Vector3(0, 0, 0.03))
+	check(cart_hits.any(func(h): return h.kind == "cartilage"), "trace reports cartilage: " + str(cart_hits.map(func(h): return [h.kind, h.name])))
+
 	# --- through-shot: entry / exit wounds and the cone of bone damage ---------------------------
 	var spine_b := skel.find_bone("spine_03")
 	var radii := gore.bullet_wound_radii(spine_b)

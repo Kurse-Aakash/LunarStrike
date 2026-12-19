@@ -34,6 +34,11 @@ static func load_data(glb_path: String, json_path: String) -> bool:
 
 ## Returns {"bones": {rig bone -> [[mesh, local Transform3D, piece id], ...]},
 ##          "organs": {organ -> [[mesh, local Transform3D, anchor bone], ...]}}
+## Whether a piece is cartilage (the costal cartilages) rather than bone.
+static func is_cartilage(pid: String) -> bool:
+	return _data.has("pieces") and _data.pieces.has(pid) and String(_data.pieces[pid].name).contains("cartilage")
+
+
 static func fit(gore: GoreComponent) -> Dictionary:
 	var skel := gore.skeleton
 	var out := {"bones": {}, "organs": {}}
@@ -81,7 +86,8 @@ static func fit(gore: GoreComponent) -> Dictionary:
 			b = pelvis
 		elif name.contains("cervical"):
 			b = neck
-		elif name.contains("rib") or name.contains("sternum") or name.contains("manubrium"):
+		elif name.contains("rib") or name.contains("sternum") or name.contains("manubrium") or name.contains("cartilage") \
+				or name.contains("xiphoid"):
 			b = chest_bone
 		else:
 			b = _bone_at_height(skel, chain + [neck], c.y)

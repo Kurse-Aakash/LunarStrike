@@ -52,6 +52,7 @@ static var _frac := {}          # piece id -> [{c: [x,y,z], n: chunks}]
 static var _inner_mat: StandardMaterial3D
 static var _cut_bone: ShaderMaterial
 static var _cut_inner: ShaderMaterial
+static var _cut_cart: ShaderMaterial
 static var _cut_gore: GoreComponent    # character whose cutaway is on, if any
 static var _verts := {}                # mesh instance id -> PackedVector3Array (sampled, for cone tests)
 const MAX_EJECTED := 14                # bone fragments blown out per shot
@@ -220,7 +221,7 @@ static func trace_segment(gore: GoreComponent, a: Vector3, b: Vector3) -> Array[
 		var n: Vector3 = (gx.basis.inverse().transposed() * (r_in.normal as Vector3)).normalized()
 		var organ := mi.has_meta("organ")
 		var pid: String = mi.get_meta("pid", "")
-		out.append({"kind": "organ" if organ else "bone", "node": mi,
+		out.append({"kind": "organ" if organ else ("cartilage" if mi.get_meta("cartilage", false) else "bone"), "node": mi,
 				"name": String(mi.get_meta("organ")) if organ else _piece_name(pid),
 				"pid": pid, "entry": p_in, "exit": p_out, "normal": n,
 				"t_in": a.distance_to(p_in) / len, "t_out": a.distance_to(p_out) / len, "s": 0.0, "s_out": 0.0})
@@ -263,6 +264,9 @@ static func _dense(name: String) -> bool:
 static func apply(gore: GoreComponent, hit: Dictionary, dir: Vector3) -> void:
 	if hit.kind == "bone":
 		_burst(gore, hit.entry, dir, Color(0.85, 0.8, 0.7), 18)
+	elif hit.kind == "cartilage":
+		# Cartilage doesn't shatter: the round punches a hole through it.
+		_burst(gore, hit.entry, dir, Color(0.8, 0.75, 0.78), 10)
 	else:
 		wound_organ(gore, hit.node, hit.entry, hit.exit)
 		_burst(gore, hit.entry, dir, gore.blood_color.lightened(0.15), 70)
@@ -359,7 +363,7 @@ static func wound_organ(gore: GoreComponent, mi: MeshInstance3D, entry: Vector3,
 ## Sums up a list of hits for gameplay: lethal (an instantly lethal organ was hit), damage_mult and
 ## bleed_mult (the worst organ's), and the organ and bone names hit.
 static func report(hits: Array) -> Dictionary:
-	var r := {"lethal": false, "damage_mult": 1.0, "bleed_mult": 1.0, "organs": [], "bones": []}
+	var r := {"lethal": false, "damage_mult": 1.0, "bleed_mult": 1.0, "organs": [], "bones": [], "cartilage": []}
 	for h in hits:
 		if h.kind == "organ":
 			if not r.organs.has(h.name):
@@ -368,6 +372,9 @@ static func report(hits: Array) -> Dictionary:
 			r.lethal = r.lethal or bool(e.lethal)
 			r.damage_mult = maxf(r.damage_mult, float(e.mult))
 			r.bleed_mult = maxf(r.bleed_mult, float(e.bleed))
+		elif h.kind == "cartilage":
+			if not r.cartilage.has(h.name):
+				r.cartilage.append(h.name)
 		elif not r.bones.has(h.name):
 			r.bones.append(h.name)
 	return r
@@ -387,12 +394,15 @@ static func set_cutaway(gore: GoreComponent, on: bool, radius := 0.07) -> void:
 		_cut_inner.set_shader_parameter("color", Color(0.78, 0.5, 0.4))
 		_cut_inner.set_shader_parameter("spongy", true)
 		_cut_inner.set_shader_parameter("roughness", 0.95)
+		_cut_cart = ShaderMaterial.new()
+		_cut_cart.shader = _cut_bone.shader
+		_cut_cart.set_shader_parameter("color", GoreBones.CARTILAGE_COLOR)
 	_cut_gore = gore if on else null
 	for m in _cut_materials(gore):
 		m.set_shader_parameter("cut_on", on)
 		m.set_shader_parameter("cut_r", radius)
 	for mi in bone_nodes(gore):
-		mi.material_override = _cut_bone if on else GoreBones.bone_material()
+		mi.material_override = (_cut_cart if mi.get_meta("cartilage", false) else _cut_bone) if on else GoreBones.material_for(mi)
 		var holder: Node = mi.get_meta("broken_node") if mi.has_meta("broken_node") else null
 		if holder:
 			for c in holder.get_children():
@@ -418,6 +428,7 @@ static func _cut_materials(gore: GoreComponent) -> Array[ShaderMaterial]:
 	if _cut_bone:
 		out.append(_cut_bone)
 		out.append(_cut_inner)
+		out.append(_cut_cart)
 	for mi in organ_nodes(gore):
 		var m := mi.material_override as ShaderMaterial
 		if m:

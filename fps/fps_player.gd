@@ -31,6 +31,12 @@ extends CharacterBody3D
 @export_group("Medical")
 ## How far away a character can be inspected and treated (E).
 @export var treat_range := 2.5
+## What the player carries at the start (item id -> count; see GoreInventory.ITEMS).
+@export var loadout := {
+	"field_dressing": 8, "packing_bandage": 4, "elastic_bandage": 4, "quikclot": 4, "tourniquet": 2,
+	"splint": 2, "morphine": 2, "epinephrine": 2, "painkillers": 4, "blood_500": 2, "saline_500": 1,
+	"surgical_kit": 1, "personal_aid_kit": 1,
+}
 
 @export_group("Kill cam")
 @export var killcam_enabled := true
@@ -58,6 +64,11 @@ var _busy_killcam: GoreKillCam
 ## The player's own health (ACE3-style medical simulation).
 var medical: GoreMedical
 var medical_hud: GoreMedicalHUD
+## What the player carries, and the treatment actions.
+var inventory: GoreInventory
+var medic: GoreMedic
+var _patient_gore: GoreComponent
+var _treat_pos := Vector3.ZERO
 var _hurt: ColorRect
 
 const STAND_HEIGHT := 1.75
@@ -134,9 +145,18 @@ func _build() -> void:
 	_hurt.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hurt.color = Color(0, 0, 0, 0)
 	layer.add_child(_hurt)
+	inventory = GoreInventory.new()
+	inventory.name = "Inventory"
+	inventory.loadout = loadout.duplicate()
+	add_child(inventory)
+	medic = GoreMedic.new()
+	medic.inventory = inventory
+	add_child(medic)
 	medical_hud = GoreMedicalHUD.new()
 	layer.add_child(medical_hud)
 	medical_hud.patient = medical
+	medical_hud.medic = medic
+	medical_hud.inventory = inventory
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -145,14 +165,43 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("fps_medical"):
 		toggle_treatment()
 		return
-	if medical_hud.show_treatment and event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_TAB:
-			medical_hud.next_part()
-			return
-		var n: int = event.physical_keycode - KEY_0
-		if n >= 1 and n <= 7:
-			medical_hud.treat(n)
-			return
+	if event.is_action_pressed("fps_inventory"):
+		medical_hud.show_inventory = not medical_hud.show_inventory
+		return
+	if event.is_action_pressed("fps_interact") and is_conscious():
+		interact()
+		return
+	if medical_hud.show_treatment:
+		if event is InputEventKey and event.pressed and not event.echo:
+			match event.physical_keycode:
+				KEY_TAB:
+					medical_hud.next_part()
+					return
+				KEY_UP:
+					medical_hud.select_next(-1)
+					return
+				KEY_DOWN:
+					medical_hud.select_next(1)
+					return
+				KEY_ENTER, KEY_KP_ENTER:
+					_treat()
+					return
+			var n: int = event.physical_keycode - KEY_0
+			if n >= 1 and n <= 9:
+				medical_hud.selected = n - 1
+				_treat()
+				return
+		if event is InputEventMouseButton and event.pressed:
+			match event.button_index:
+				MOUSE_BUTTON_WHEEL_UP:
+					medical_hud.select_next(-1)
+					return
+				MOUSE_BUTTON_WHEEL_DOWN:
+					medical_hud.select_next(1)
+					return
+				MOUSE_BUTTON_LEFT:
+					_treat()
+					return
 	if not is_conscious():
 		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -185,7 +234,9 @@ func _physics_process(delta: float) -> void:
 	elif Input.is_action_just_pressed("fps_jump") and not _crouched:
 		velocity.y = jump_velocity
 	var input := Input.get_vector("fps_left", "fps_right", "fps_forward", "fps_back")
-	if not is_conscious():
+	if medic.busy() and (input.length() > 0.1 or Input.is_action_just_pressed("fps_jump")):
+		medic.cancel()
+	if not is_conscious() or medic.busy():
 		input = Vector2.ZERO
 	var dir := (transform.basis * Vector3(input.x, 0, input.y)).normalized()
 	var sprint := Input.is_action_pressed("fps_sprint") and input.y < 0 and medical.can_sprint()
@@ -224,9 +275,11 @@ func _process(delta: float) -> void:
 	if sway > 0.0:
 		var t := Time.get_ticks_msec() * 0.001
 		look(Vector2(sin(t * 1.3), cos(t * 1.7)) * sway * delta * 0.02)
-	if medical_hud.show_treatment:
+	if medical_hud.show_treatment and not medic.busy():
 		_update_treatment_target()
-	if Input.is_action_pressed("fps_fire") and is_conscious() and not medical_hud.show_treatment:
+	if medic.busy() and _patient_gore and global_position.distance_to(_treat_pos) > 0.6:
+		medic.cancel()
+	if Input.is_action_pressed("fps_fire") and is_conscious() and not medical_hud.show_treatment and not medic.busy():
 		fire()
 
 
@@ -240,29 +293,94 @@ func take_hit(part: String, wound_type := "velocity", size := 0.4, trauma := 0.8
 
 
 ## Opens / closes the medical panel. With it open, the character under the crosshair (within
-## treat_range) is the patient, else yourself; Tab picks the body part, 1-7 treat.
+## treat_range) is the patient, else yourself. Tab picks the body part, the wheel or arrows pick a
+## treatment, LMB / Enter (or 1-9) starts it. Equipment comes from your inventory, then the patient's.
 func toggle_treatment() -> void:
 	medical_hud.show_treatment = not medical_hud.show_treatment
 	if medical_hud.show_treatment:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		_update_treatment_target()
 	else:
+		medic.cancel()
+		_set_patient(null)
+
+
+## Starts the selected treatment on the selected part of the current patient.
+func _treat() -> String:
+	_treat_pos = global_position
+	return medical_hud.apply_selected()
+
+
+## Starts treatment `id` on `part` of the current patient (see GoreMedic.TREATMENTS).
+func treat(id: String, part: String) -> String:
+	medical_hud.selected_part = part
+	_treat_pos = global_position
+	return medical_hud.apply_selected(id)
+
+
+func _set_patient(g: GoreComponent) -> void:
+	_patient_gore = g
+	if g and g.medical:
+		medical_hud.patient = g.medical
+		medical_hud.patient_inventory = g.inventory
+		medical_hud.patient_name = String(g.get_parent().name)
+	else:
 		medical_hud.patient = medical
+		medical_hud.patient_inventory = null
 		medical_hud.patient_name = "You"
 
 
-func _update_treatment_target() -> void:
+## The character or pickup under the crosshair, within treat_range: {gore} or {pickup} or {}.
+func look_target() -> Dictionary:
 	var from := camera.global_position
 	var to := from - camera.global_transform.basis.z * treat_range
-	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, hitbox_mask))
-	if not hit.is_empty() and hit.collider.has_meta("gore_component"):
-		var g: GoreComponent = hit.collider.get_meta("gore_component")
-		if g.medical:
-			medical_hud.patient = g.medical
-			medical_hud.patient_name = String(g.get_parent().name)
-			return
-	medical_hud.patient = medical
-	medical_hud.patient_name = "You"
+	var space := get_world_3d().direct_space_state
+	var qh := PhysicsRayQueryParameters3D.create(from, to, hitbox_mask)
+	var hh := space.intersect_ray(qh)
+	var qw := PhysicsRayQueryParameters3D.create(from, to, world_mask)
+	qw.exclude = [get_rid()]
+	var hw := space.intersect_ray(qw)
+	# A character's hitbox counts unless a wall is in the way (its own ragdoll bones don't count).
+	if not hh.is_empty() and hh.collider.has_meta("gore_component"):
+		var wall: bool = not hw.is_empty() and not (hw.collider is PhysicalBone3D) \
+				and from.distance_to(hw.position) < from.distance_to(hh.position) - 0.05
+		if not wall:
+			return {"gore": hh.collider.get_meta("gore_component")}
+	if not hw.is_empty() and hw.collider is GorePickup:
+		return {"pickup": hw.collider}
+	return {}
+
+
+## F: picks up a supply crate, or takes the medical kit off a downed character.
+func interact() -> Dictionary:
+	var t := look_target()
+	if t.has("pickup"):
+		var got: Dictionary = (t.pickup as GorePickup).take_into(inventory)
+		medical_hud.message = _got_text(got)
+		medical_hud.message_time = 3.0
+		return got
+	if t.has("gore"):
+		var g: GoreComponent = t.gore
+		if g.inventory and g.medical and g.medical.state != GoreMedical.State.OK:
+			var got := g.inventory.transfer_to(inventory, "medical")
+			medical_hud.message = _got_text(got)
+			medical_hud.message_time = 3.0
+			return got
+	return {}
+
+
+static func _got_text(got: Dictionary) -> String:
+	if got.is_empty():
+		return "nothing taken"
+	var parts := PackedStringArray()
+	for id in got.keys():
+		parts.append("%d %s" % [got[id], GoreInventory.item_name(id)])
+	return "took " + ", ".join(parts)
+
+
+func _update_treatment_target() -> void:
+	var t := look_target()
+	_set_patient(t.get("gore") if t.has("gore") and (t.gore as GoreComponent).medical else null)
 
 
 func _killcam_active() -> bool:
@@ -382,6 +500,7 @@ static func _ensure_input() -> void:
 		"fps_forward": [KEY_W, KEY_UP], "fps_back": [KEY_S, KEY_DOWN], "fps_left": [KEY_A, KEY_LEFT],
 		"fps_right": [KEY_D, KEY_RIGHT], "fps_jump": [KEY_SPACE], "fps_sprint": [KEY_SHIFT],
 		"fps_crouch": [KEY_CTRL, KEY_C], "fps_medical": [KEY_E],
+		"fps_inventory": [KEY_I], "fps_interact": [KEY_F],
 	}
 	for a in binds.keys():
 		if InputMap.has_action(a):

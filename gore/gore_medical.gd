@@ -319,6 +319,47 @@ func iv(type := "blood", litres := 1.0) -> void:
 	_note("IV %s %.1f L" % [type, litres])
 
 
+## Stitches the dressed wounds of a part shut (surgical kit): they can no longer reopen. Returns how
+## many were stitched.
+func stitch(part: String) -> int:
+	var ws: Array = wounds.get(part, [])
+	var n := 0
+	for i in range(ws.size() - 1, -1, -1):
+		if ws[i].bandaged:
+			ws.remove_at(i)
+			n += 1
+	if n > 0:
+		_note("%s: %d wound(s) stitched" % [part, n])
+	return n
+
+
+## Whether a personal aid kit can be used: no open bleeding, enough blood, a steady heart.
+func pak_allowed() -> bool:
+	_compute_bleeding()
+	return state != State.DEAD and state != State.CARDIAC_ARREST and wound_bleeding < 0.001 \
+			and blood_volume >= CLASS_2 and heart_rate > 40.0 and heart_rate < 160.0
+
+
+## Personal aid kit: treats a stable patient fully (wounds, fractures, pain, organs, medication).
+func full_heal() -> bool:
+	if not pak_allowed():
+		return false
+	for p in PARTS:
+		wounds[p] = []
+		part_damage[p] = 0.0
+		fractures[p] = 0
+		tourniquets[p] = -1.0
+	internal.clear()
+	medications.clear()
+	breathing = 1.0
+	paralysed_legs = false
+	pain = 0.0
+	blood_volume = maxf(blood_volume, CLASS_2)
+	_note("treated with a personal aid kit")
+	_compute_bleeding()
+	return true
+
+
 ## Surgery: closes internal bleeding (and reopened wounds) over time. Here: at once.
 func surgery() -> void:
 	for organ in internal.keys():

@@ -13,6 +13,8 @@ const BONE_COLOR := Color(0.89, 0.85, 0.75)
 const MARROW_COLOR := Color(0.55, 0.12, 0.1)
 
 static var _bone_mat: StandardMaterial3D
+static var _cart_mat: StandardMaterial3D
+const CARTILAGE_COLOR := Color(0.78, 0.8, 0.84)
 static var _gore: GoreComponent
 static var _stub_mat: StandardMaterial3D
 
@@ -53,10 +55,12 @@ static func build(gore: GoreComponent, visible := false) -> Dictionary:
 				var pm := MeshInstance3D.new()
 				pm.name = "Bone_%s_%s" % [skel.get_bone_name(b), e[2]]
 				pm.mesh = e[0]
-				pm.material_override = bone_material()
 				pm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				pm.transform = e[1]
 				pm.set_meta("pid", e[2])
+				if GoreAnatomy.is_cartilage(e[2]):
+					pm.set_meta("cartilage", true)
+				pm.material_override = material_for(pm)
 				cont.add_child(pm)
 			gore._get_attachment(b).add_child(cont)
 			if out.has(b):
@@ -66,6 +70,23 @@ static func build(gore: GoreComponent, visible := false) -> Dictionary:
 			else:
 				out[b] = {"node": cont, "mesh": null, "pieces": fitted.bones[b], "prox": [], "dist": []}
 	return out
+
+
+## Hyaline cartilage (the costal cartilages joining the ribs to the sternum): bluish white, smooth.
+static func cartilage_material() -> StandardMaterial3D:
+	if _cart_mat == null:
+		_cart_mat = StandardMaterial3D.new()
+		_cart_mat.albedo_color = CARTILAGE_COLOR
+		_cart_mat.roughness = 0.3
+		_cart_mat.rim_enabled = true
+		_cart_mat.rim = 0.25
+		_cart_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _cart_mat
+
+
+## The material for a skeleton piece: cartilage or bone.
+static func material_for(mi: Node) -> StandardMaterial3D:
+	return cartilage_material() if mi.get_meta("cartilage", false) else bone_material()
 
 
 static func bone_material() -> StandardMaterial3D:

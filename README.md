@@ -9,17 +9,20 @@ A Godot 4.5 gore and ballistics system for MakeHuman characters, with a basic fi
   - realistic blood sprays and pulsing arterial bleeds;
   - torn skin, clothing and tissue at entry and exit wounds;
   - dismemberment;
-  - an anatomical skeleton and organs;
+  - an anatomical skeleton (with costal cartilages joining the ribs to the sternum) and organs;
   - shot resolution per hitbox: a direct path to the box exit and a damage cone to the 2.5x exit wound,
     with bone broken and fragments thrown only when the round strikes bone;
   - organ damage and bone fracture;
   - an ACE3-style medical simulation (blood volume, heart rate, blood pressure, pain, unconsciousness,
-    cardiac arrest, fractures) with treatment: bandages, tourniquets, splints, medication, IVs, CPR;
+    cardiac arrest, fractures) with timed treatment: bandages, tourniquets, splints, medication, IVs,
+    CPR, stitching, field surgery;
+  - an inventory of medical equipment that treatments use up, supply crates, and looting a downed
+    character's kit;
   - a Sniper Elite-style x-ray kill cam;
   - a ragdoll with anatomical joint limits.
 
   See [`gore/README.md`](gore/README.md).
-- **`showcase/`:** scripted demo scenes (kill cam, wounds, shot resolution and medical, x-ray sections) and the scripts that built the
+- **`showcase/`:** scripted demo scenes (kill cam, wounds, shot resolution and medical, treatment, ribcage, x-ray sections) and the scripts that built the
   character in Blender with MPFB. See [`showcase/README.md`](showcase/README.md).
 
 ## Requirements
@@ -30,10 +33,10 @@ Godot **4.5** or newer. The project uses Jolt Physics, set in `project.godot`.
 
 ```
 godot --headless --path . -s res://gore/tests/test_gore.gd        # wounds, severing (43 checks)
-godot --headless --path . -s res://gore/tests/test_internals.gd   # organs, fracture, shots, kill cam (51)
-godot --headless --path . -s res://gore/tests/test_medical.gd     # medical simulation (27)
+godot --headless --path . -s res://gore/tests/test_internals.gd   # organs, fracture, shots, kill cam (55)
+godot --headless --path . -s res://gore/tests/test_medical.gd     # medical, inventory, treatment (50)
 godot --headless --path . -s res://gore/tests/test_ragdoll.gd     # joint limits (34)
-godot --headless --path . -s res://fps/test_fps.gd                # FPS controller, treatment (17)
+godot --headless --path . -s res://fps/test_fps.gd                # FPS controller, treatment, pickups (25)
 ```
 
 ## Credits

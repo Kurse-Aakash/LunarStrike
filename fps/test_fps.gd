@@ -93,15 +93,54 @@ func run() -> void:
 	await physics_frame
 	p.toggle_treatment()
 	check(p.medical_hud.patient == g1.medical, "E: the panel shows the target under the crosshair")
-	p.medical_hud.selected_part = "right_leg"
-	p.medical_hud.treat(2)
-	p.medical_hud.treat(1)
-	p.medical_hud.treat(1)
-	p.medical_hud.treat(2)
+	var fd0 := p.inventory.count("field_dressing")
+	check(p.treat("tourniquet", "right_leg") == "" and p.medic.busy(), "tourniquet started on the target's leg")
+	var t0m := Time.get_ticks_msec()
+	while p.medic.busy() and Time.get_ticks_msec() - t0m < 15000:
+		await process_frame
+	check(g1.medical.tourniquets.right_leg >= 0.0 and p.inventory.count("tourniquet") == 1, "tourniquet on after ~6 s, one left in the kit")
+	for k in 4:
+		if g1.medical.wounds.right_leg.any(func(w): return not w.bandaged and float(w.bleeding) > 0.0):
+			p.treat("packing_bandage" if k % 2 else "field_dressing", "right_leg")
+			p.medic.finish_now()
+	p.treat("tourniquet", "right_leg")
+	p.medic.finish_now()
 	g1.medical.step(1.0)
-	check(g1.medical.part_bleeding().right_leg == 0.0, "tourniquet and dressings stop the leg bleeding")
+	check(g1.medical.part_bleeding().right_leg == 0.0 and p.inventory.count("tourniquet") == 2,
+			"dressed, tourniquet off and back in the kit")
+	check(p.inventory.count("field_dressing") < fd0, "dressings used from the player's inventory (%d -> %d)" % [fd0, p.inventory.count("field_dressing")])
+	check(p.treat("splint", "left_arm") != "", "can't splint an arm that isn't broken: " + p.treat("splint", "left_arm"))
+	# Moving cancels a treatment.
+	p.treat("morphine", "body")
+	Input.action_press("fps_forward")
+	await physics_frame
+	await physics_frame
+	Input.action_release("fps_forward")
+	check(not p.medic.busy() and p.inventory.count("morphine") == 2, "walking away cancels the injection")
 	p.toggle_treatment()
 	check(p.medical_hud.patient == p.medical, "panel closed: back to your own vitals")
+	# Supply crate: look at it, press F.
+	var crate := GorePickup.new()
+	crate.items = {"quikclot": 3, "splint": 1}
+	scene.add_child(crate)
+	crate.global_position = p.global_position + Vector3(0, 0, -1.2)
+	aim(p, crate.global_position + Vector3(0, 0.15, 0))
+	await physics_frame
+	var q0 := p.inventory.count("quikclot")
+	var got := p.interact()
+	check(got.get("quikclot", 0) == 3 and p.inventory.count("quikclot") == q0 + 3, "F on a crate: supplies taken " + str(got))
+	await process_frame
+	check(not is_instance_valid(crate) or crate.is_queued_for_deletion(), "the empty crate goes")
+	# Loot the downed heart-shot target's kit.
+	var hb: Node3D = g0._hitbox_bodies[g0.skeleton.find_bone("spine_03")]
+	var hbc: Vector3 = (hb.get_child(0) as Node3D).global_position
+	p.global_position = Vector3(hbc.x, 0.05, hbc.z + 1.3)
+	await physics_frame
+	aim(p, hbc)
+	await physics_frame
+	var tq := p.inventory.count("tourniquet")
+	var loot := p.interact()
+	check(loot.get("tourniquet", 0) == 1 and p.inventory.count("tourniquet") == tq + 1, "F on a downed target: its kit taken " + str(loot))
 	# The player's own wounds: limping slows you.
 	p.take_hit("left_leg", "velocity", 0.6, 0.6)
 	check(p.medical.limping() and not p.medical.can_sprint(), "player leg wound: limping")

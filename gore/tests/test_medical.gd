@@ -174,3 +174,78 @@ func _run(_m0: GoreMedical) -> void:
 			arrests += 1
 		m.free()
 	check(arrests >= 7, "morphine overdose risks cardiac arrest (%d of 10)" % arrests)
+	_run_inventory()
+
+
+func _run_inventory() -> void:
+	# Inventory: counts, weight limit, transfer.
+	var inv := GoreInventory.new()
+	inv.max_weight = 1.0
+	check(inv.add("field_dressing", 5) == 5 and inv.count("field_dressing") == 5, "inventory holds 5 field dressings")
+	var fit := inv.add("blood_1000", 3)
+	check(fit == 0, "weight limit: no room for a litre of blood (%.2f kg carried)" % inv.weight())
+	check(inv.take("field_dressing", 2) and inv.count("field_dressing") == 3 and not inv.take("splint"), "take / missing item")
+	var other := GoreInventory.new()
+	var moved := inv.transfer_to(other, "medical")
+	check(moved.get("field_dressing", 0) == 3 and inv.count("field_dressing") == 0, "transfer the medical kit")
+	inv.free()
+	other.free()
+
+	# Treatments need equipment, take time, and only do what makes sense.
+	var mine := GoreInventory.new()
+	mine.add("field_dressing", 1)
+	mine.add("tourniquet", 1)
+	mine.add("surgical_kit", 1)
+	var medic := GoreMedic.new()
+	medic.inventory = mine
+	var m := fresh()
+	m.add_wound("left_leg", "velocity", 0.8, 0.4)
+	m.add_wound("left_leg", "velocity", 0.6, 0.3)
+	check(medic.check(m, null, "left_leg", "splint").contains("fracture"), "can't splint an unbroken leg")
+	check(medic.check(m, null, "left_arm", "field_dressing").contains("no open wound"), "can't bandage where there's no wound")
+	check(medic.check(m, null, "body", "tourniquet").contains("arm or leg"), "no tourniquet on the torso")
+	check(medic.check(m, null, "left_leg", "morphine").begins_with("no "), "no morphine in the kit: " + medic.check(m, null, "left_leg", "morphine"))
+	check(medic.begin(m, null, "left_leg", "field_dressing") == "" and medic.busy(), "dressing started")
+	check(m.part_bleeding().left_leg > 0.0 and mine.count("field_dressing") == 1, "nothing happens until it's done")
+	medic._process(4.5)
+	check(not medic.busy() and mine.count("field_dressing") == 0, "4 s later: dressing used")
+	var left: float = m.part_bleeding().left_leg
+	check(left > 0.0, "one field dressing doesn't close both wounds (%.3f left)" % left)
+	check(medic.begin(m, null, "left_leg", "field_dressing").begins_with("no "), "out of field dressings")
+	# The patient's own kit is used next.
+	var theirs := GoreInventory.new()
+	theirs.add("field_dressing", 2)
+	check(medic.begin(m, theirs, "left_leg", "field_dressing") == "", "uses the patient's dressing")
+	medic.finish_now()
+	check(theirs.count("field_dressing") == 1 and m.part_bleeding().left_leg == 0.0, "bleeding stopped with the patient's kit")
+	# Tourniquet on and off: it comes back.
+	medic.begin(m, null, "left_leg", "tourniquet")
+	medic.finish_now()
+	check(m.tourniquets.left_leg >= 0.0 and mine.count("tourniquet") == 0, "tourniquet applied from the kit")
+	medic.begin(m, null, "left_leg", "tourniquet")
+	medic.finish_now()
+	check(m.tourniquets.left_leg < 0.0 and mine.count("tourniquet") == 1, "removed and back in the kit")
+	# Stitching: dressed wounds can't reopen any more.
+	check(medic.begin(m, null, "left_leg", "stitch") == "", "stitching started")
+	medic.finish_now()
+	check(m.wounds.left_leg.is_empty() and mine.has("surgical_kit"), "wounds stitched; the kit has sutures left")
+	# Moving away / cancelling: nothing used.
+	mine.add("morphine", 1)
+	medic.begin(m, null, "body", "morphine")
+	medic.cancel()
+	check(not medic.busy() and mine.count("morphine") == 1, "cancelled: the injector isn't used")
+	# PAK only on a stable patient.
+	var p := fresh()
+	p.add_wound("body", "velocity", 0.5, 0.3)
+	mine.add("personal_aid_kit", 1)
+	check(medic.check(p, null, "body", "pak") != "", "PAK refused while bleeding")
+	p.bandage("body", "basic")
+	p.fracture("right_arm")
+	check(medic.begin(p, null, "body", "pak") == "", "PAK on a stable patient")
+	medic.finish_now()
+	check(p.fractures.right_arm == 0 and p.wounds.body.is_empty() and mine.count("personal_aid_kit") == 0, "PAK: fully treated")
+	m.free()
+	p.free()
+	medic.free()
+	mine.free()
+	theirs.free()

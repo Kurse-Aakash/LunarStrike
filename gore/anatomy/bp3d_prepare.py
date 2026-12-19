@@ -37,6 +37,8 @@ def budget(name):
         return 180
     if any(k in n for k in ("metacarpal", "metatarsal", "cuneiform", "cuboid", "navicular", "hyoid")):
         return 300
+    if "costal cartilage" in n or "xiphoid" in n:
+        return 400
     if "rib" in n or "vertebra" in n:
         return 600
     if any(k in n for k in ("maxilla", "sphenoid", "temporal")):
@@ -235,10 +237,11 @@ for sd, side in (("left", 1.0), ("right", -1.0)):
 
 # Torso, skull and organs are fitted as wholes, then each piece rides the nearest rig bone.
 sb = V("body of sternum")
-if sb is not None:
+if sb is not None and "manubrium" not in by_name:
     top = end_centroid(sb, UP, 0.1)
     add_ellipsoids("manubrium", "manubrium of sternum", [top + np.array([0, 0.024, -0.006])], [(0.026, 0.024, 0.008)])
-torso_bones = [n for n in by_name if ("vertebra" in n or " rib" in n or "sternum" in n or "clavicle" in n or n in ("sacrum", "left hip bone", "right hip bone", "left scapula", "right scapula"))]
+torso_bones = [n for n in by_name if ("vertebra" in n or " rib" in n or "sternum" in n or "clavicle" in n or "costal cartilage" in n
+               or n in ("sacrum", "left hip bone", "right hip bone", "left scapula", "right scapula", "manubrium", "xiphoid process"))]
 landmarks["neck_base"] = end_centroid(V("first thoracic vertebra"), UP, 0.15).tolist()
 rib_all = np.vstack([V(n) for n in by_name if " rib" in n])
 landmarks["ribcage_min"] = rib_all.min(0).tolist(); landmarks["ribcage_max"] = rib_all.max(0).tolist()
@@ -272,7 +275,7 @@ for n, (label, anchor) in ORGANS.items():
 for pid in pieces:
     pieces[pid]["centroid"] = verts_full[pid].mean(0).tolist()
 
-json.dump({"source": "BodyParts3D 3.0 (The Database Center for Life Science), converted to metres, Y up, +Z anterior",
+json.dump({"source": "BodyParts3D 3.0 (The Database Center for Life Science), costal cartilages, manubrium and xiphoid from 4.3 (bp3d_costal.py); converted to metres, Y up, +Z anterior",
            "pieces": pieces, "groups": groups, "landmarks": landmarks, "organs": organs}, open(OUT_JSON, "w"), indent=1)
 
 for ob in bpy.context.scene.objects:

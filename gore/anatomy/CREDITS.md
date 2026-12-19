@@ -24,5 +24,9 @@ official 4.0 download with `bp3d_prepare.py` (it reads the OBJ files directly), 
 
 **Stand-ins for parts missing from that release:**
 - the first two cervical vertebrae (copies of the third, reshaped);
-- the carpal bones (small ellipsoids);
-- the top of the breastbone (the manubrium).
+- the carpal bones (small ellipsoids).
+
+**Taken from BodyParts3D 4.3:** the 20 costal cartilages, the manubrium and the xiphoid process. The 3.0
+release lacks them. `bp3d_costal.py` aligned them onto the 3.0 skeleton. The 4.3 OBJ files came from the
+GitHub mirror olivercase/body_parts_3d_api, which labels the data CC BY-SA 2.1 Japan, © DBCLS. The same
+licence check applies: rebuild from the official download before shipping.
