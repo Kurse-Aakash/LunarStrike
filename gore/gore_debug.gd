@@ -99,7 +99,8 @@ func _process(_delta: float) -> void:
 			if is_instance_valid(vn) and not _vol_outlines.has(vn):
 				var om := MeshInstance3D.new()
 				om.name = "DebugVolume"
-				om.mesh = _unit_cylinder_lines(Color(1, 1, 1)) if vol.shape == "cylinder" else _unit_sphere_lines(_organ_color(vol.name))
+				om.mesh = _unit_cylinder_lines(Color(1, 1, 1)) if vol.shape == "cylinder" else \
+						_unit_sphere_lines(Color(0.35, 0.85, 1.0) if vol.kind == "joint" else _organ_color(vol.name))
 				om.material_override = _line_mat
 				om.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				vn.add_child(om)

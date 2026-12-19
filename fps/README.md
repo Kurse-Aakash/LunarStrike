@@ -73,8 +73,8 @@ The panel shows the body diagram (bleeding, tourniquets, fractures), heart rate,
 volume and loss, haemorrhage class, pain, the arrest timer and the last events.
 
 **F3** cycles the debug view on every character through three states:
-- the hitbox capsules (coloured by region and labelled by bone), with the internal volumes (bone
-  cylinders, organ ellipsoids) and the last shot's path, cone and hits;
+- the hitbox capsules (coloured by region and labelled by bone), with the internal volumes (limb
+  cylinders, joint spheres, organ ellipsoids) and the last shot's path, cone and hits;
 - the internal volumes and last shot only;
 - off. See `gore/README.md` → Debug view. To start with it on,
 run with `GORE_DEBUG=1`.

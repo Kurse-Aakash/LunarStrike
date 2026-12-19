@@ -320,6 +320,30 @@ func iv(type := "blood", litres := 1.0) -> void:
 	_note("IV %s %.1f L" % [type, litres])
 
 
+## Back to healthy: no wounds, full blood, normal vitals (a respawn).
+func reset() -> void:
+	for p in PARTS:
+		wounds[p] = []
+		part_damage[p] = 0.0
+		tourniquets[p] = -1.0
+		fractures[p] = 0
+	internal.clear()
+	medications.clear()
+	ivs.clear()
+	blood_volume = DEFAULT_BLOOD
+	heart_rate = DEFAULT_HR
+	blood_pressure = Vector2(80, 120)
+	spo2 = DEFAULT_SPO2
+	pain = 0.0
+	breathing = 1.0
+	paralysed_legs = false
+	cpr_active = false
+	cause_of_death = ""
+	wound_bleeding = 0.0
+	blood_loss_rate = 0.0
+	_set_state(State.OK)
+
+
 ## Stitches the dressed wounds of a part shut (surgical kit): they can no longer reopen. Returns how
 ## many were stitched.
 func stitch(part: String) -> int:

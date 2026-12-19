@@ -118,6 +118,10 @@ const EXCLUDE_KEYWORDS := [
 ##     and brain (GoreVolumes); the torso and skull bones are traced exactly.
 ##   ANATOMICAL: every bone piece's and organ's triangles.
 @export_enum("Simple", "Anatomical") var internal_model := 0
+## Simple model: a round through a limb joint (shoulder, elbow, wrist, hip, knee, ankle) with at least
+## this much damage severs the limb there. Bullets sever only at joints; cuts and blunt hits still wear
+## a limb down (REGION_DEFAULTS hp).
+@export var joint_sever_damage := 30.0
 
 @export_group("Medical")
 ## Simulate the character's health ACE3-style (GoreMedical): wounds bleed, blood volume, heart
@@ -278,7 +282,8 @@ func apply_hit(world_pos: Vector3, world_normal: Vector3, damage: float,
 			_:
 				medical.add_wound(part, "crush" if sev > 0.7 else "contusion", sev, tdmg)
 
-	if _region_hp.has(region) and not (exit_wound and wound_type == WoundType.BULLET):
+	var bullet_at_joints := wound_type == WoundType.BULLET and internal_model == 0 and _medical_quiet
+	if _region_hp.has(region) and not (exit_wound and wound_type == WoundType.BULLET) and not bullet_at_joints:
 		# (A bullet's exit is the same round: it counts against the limb once, at the entry.)
 		_region_hp[region] = float(_region_hp[region]) - damage * float(TYPE_LIMB_MULT[wound_type])
 		if float(_region_hp[region]) <= 0.0 and enable_dismemberment and bool(cfg.severable):
@@ -1347,6 +1352,7 @@ func apply_through_shot(entry: Vector3, exit: Vector3, dir: Vector3, damage: flo
 	_medical_quiet = false
 	health = hp
 	report["part"] = body_part(bone)
+	report["severed"] = sever_at_joints(report, damage, dir)
 	if medical:
 		_medical_shot(bone, damage, radii, report, has_exit)
 		report["medical"] = medical.summary()
@@ -1355,6 +1361,19 @@ func apply_through_shot(entry: Vector3, exit: Vector3, dir: Vector3, damage: flo
 		if report.lethal or health <= 0.0:
 			_die()
 	return report
+
+
+## Severs the limb at each joint a round passed through (simple model; joint_sever_damage). Returns the
+## regions cut off.
+func sever_at_joints(report: Dictionary, damage: float, dir: Vector3) -> Array:
+	var out := []
+	if internal_model != 0 or not enable_dismemberment or damage < joint_sever_damage:
+		return out
+	for region in report.get("joint_regions", []):
+		if _region_root.has(region) and not _is_severed(_region_root[region]):
+			sever_region(region, dir * (1.0 + damage * 0.03))
+			out.append(region)
+	return out
 
 
 ## Reports a shot's injuries to the medical model.
@@ -1373,6 +1392,12 @@ func _medical_shot(bone: int, damage: float, radii: Vector2, report: Dictionary,
 		medical.add_wound(part, "avulsion" if bone_struck else "velocity", minf(size_in * exit_wound_scale * (1.2 if bone_struck else 1.0), 1.0),
 				tdmg * 0.6)
 	medical.fracture_chance = fc
+	# A limb shot off at a joint: an amputation, bleeding hard until a tourniquet goes on above it.
+	for region in report.get("severed", []):
+		var p := body_part(int(_region_root[region]))
+		medical.add_wound(p, "avulsion", 1.0, tdmg)
+		medical.add_wound(p, "velocity", 1.0, 0.0)
+		medical.fracture(p)
 	for b in report.bones_broken:
 		var nm := String(b)
 		if nm.contains("vertebra"):

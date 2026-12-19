@@ -33,7 +33,7 @@ Requires **Godot 4.3 or newer** (tested on 4.5.1, in both Forward+ and Compatibi
 | `gore_inventory.gd` | `GoreInventory`: carried items with counts and a weight limit; the medical equipment table. |
 | `gore_medic.gd` | `GoreMedic`: timed treatments that need and use equipment from the medic's or the patient's inventory. |
 | `gore_debug.gd` | `GoreDebug`: the hitbox debug view (capsules, bone names, the last shot's path, cone and hits). |
-| `gore_volumes.gd` | `GoreVolumes`: the simple internal hit volumes (limb bone cylinders, organ ellipsoids). |
+| `gore_volumes.gd` | `GoreVolumes`: the simple internal hit volumes (a cylinder per limb segment, joint spheres that sever, organ ellipsoids). |
 | `gore_pickup.gd` | `GorePickup`: a supply crate you take items from (F). |
 | `tests/test_medical.gd` | Self-test for the medical simulation, inventory and treatments. |
 
@@ -145,23 +145,31 @@ The overlay also draws on hair and eyelashes. Hair cards work best with **alpha 
 
 `internal_model` on the `GoreComponent` sets what a round is tested against once it's inside a hitbox.
 
-**Simple** (the default) uses these volumes:
-- **Major limb bones:** a cylinder for each humerus, radius, ulna, femur, tibia and fibula. Each is fitted
-  to the real bone mesh along its shaft, with a radius of about 1.2 times the shaft's (the femur's is 2 cm),
-  and rides its bone. A shot inside the cylinder strikes the bone: the real mesh breaks and fragments are
-  thrown. A shot through the thigh but outside the cylinder is muscle only.
+**Simple** (the default) uses these volumes, all inside the outer capsule hitboxes, which stay as they
+are:
+- **Limb segments:** one cylinder each, around the segment's long bones: humerus; radius and ulna; femur;
+  tibia and fibula. Each is fitted to the real bone meshes along the shaft and rides the limb. A round
+  inside a cylinder strikes bone: the nearest real bone breaks and fragments are thrown. A round through
+  the limb but outside the cylinder is muscle only.
+- **Joints:** a sphere at each shoulder, elbow, wrist, hip, knee and ankle, 0.8 times the radius of the
+  thinner hitbox meeting there. A round through a joint with at least `joint_sever_damage` (30)
+  severs the limb at that joint. The medical model logs an amputation (heavy bleeding until a tourniquet
+  goes on, and a fracture). In this model bullets sever only at joints; cuts and blunt hits still wear
+  a limb down through its region hp.
 - **Organs:** an ellipsoid each for the left lung, right lung, heart, lower abdomen and brain, fitted to the
   organ meshes. The brain stays so head shots can still kill. The lower abdomen covers the small
-  intestine, lower colon and bladder. It reports as `abdomen`, a serious internal bleed in the medical
-  model. A hit still opens a wound channel in the real organ underneath.
+  intestine, lower colon and bladder, and reports as `abdomen`, a serious internal bleed. A hit still
+  opens a wound channel in the real organ underneath.
 - **Torso and skull bones** (ribs, cartilage, sternum, spine, pelvis, skull) are still traced exactly,
   since they have no simple shape. Hand and foot bones aren't hit.
+
+The shot report lists `joints` hit and the regions `severed`.
 
 Simple tracing is cheaper (0.3 ms a shot) and easier to read and tune.
 
 **Anatomical** traces every bone piece's and organ's triangles, as before.
 
-The volumes show in the debug view: bone cylinders in white, organs in colour.
+The volumes show in the debug view: limb cylinders in white, joint spheres in cyan, organs in colour.
 
 ## Debug view: hitboxes and shots
 

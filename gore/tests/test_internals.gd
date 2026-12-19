@@ -38,6 +38,10 @@ func organ_centre(gore: GoreComponent, nm: String) -> Vector3:
 	return box.get_center()
 
 
+func space_q(world: Node3D, a: Vector3, b: Vector3, mask: int) -> Dictionary:
+	return world.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, mask))
+
+
 func piece(gore: GoreComponent, contains: String) -> MeshInstance3D:
 	for mi in GoreInternals.bone_nodes(gore):
 		if GoreInternals._piece_name(mi.get_meta("pid")) == contains:
@@ -108,12 +112,38 @@ func run() -> void:
 	# --- simple volumes: limb bone cylinders, organ ellipsoids ------------------------------
 	var vols: Array = GoreVolumes.build(gore)
 	var cyl := vols.filter(func(v): return v.shape == "cylinder").map(func(v): return v.name)
-	var ell := vols.filter(func(v): return v.shape == "ellipsoid").map(func(v): return v.name)
-	check(cyl.size() == 12 and cyl.has("left femur") and cyl.has("right humerus") and cyl.has("left ulna"),
-			"a cylinder per major limb bone: " + str(cyl))
+	var ell := vols.filter(func(v): return v.kind == "organ").map(func(v): return v.name)
+	var jts := vols.filter(func(v): return v.kind == "joint").map(func(v): return v.name)
+	check(cyl.size() == 8 and cyl.has("left femur") and cyl.has("right humerus") and cyl.has("left radius and ulna")
+			and cyl.has("right fibula and tibia"), "one cylinder per limb segment: " + str(cyl))
+	check(jts.size() == 12 and jts.has("knee left") and jts.has("shoulder right"), "a sphere at each limb joint: " + str(jts))
 	check(ell.size() == 5 and ell.has("heart") and ell.has("lung_l") and ell.has("lung_r") and ell.has("abdomen"),
 			"ellipsoids for the lungs, heart, lower abdomen (and brain): " + str(ell))
+	check(gore._hitbox_bodies.size() >= 15, "the outer hitboxes are still there (%d)" % gore._hitbox_bodies.size())
 	var fem_vol: Node3D = vols.filter(func(v): return v.name == "left femur")[0].node
+	# A round through the left elbow joint severs the forearm. (Kept standing: no ragdoll collapse
+	# from the medical model while the rest of the tests run.)
+	gore.medical.state_changed.disconnect(gore._on_medical_state)
+	var elbow: Node3D = vols.filter(func(v): return v.name == "elbow left")[0].node
+	var ec := elbow.global_transform.origin
+	var el_hit := space_q(world, ec + Vector3(0, 0, 0.4), ec - Vector3(0, 0, 0.4), gore.hitbox_layer)
+	check(not el_hit.is_empty(), "elbow: outer hitbox struck")
+	if not el_hit.is_empty():
+		var rs := gore.shoot(el_hit.position, Vector3(0, 0, -1), 40.0, el_hit.collider)
+		check((rs.joints as Array).has("elbow left") and (rs.severed as Array).has(&"arm_lower_l") and gore._is_severed(gore._region_root[&"arm_lower_l"]),
+				"through the elbow: forearm severed %s %s" % [str(rs.joints), str(rs.severed)])
+		check(gore.medical.part_bleeding().left_arm > 0.25, "amputation bleeds hard (%.2f)" % gore.medical.part_bleeding().left_arm)
+	# A round through the mid-forearm (not a joint) doesn't sever the arm.
+	var fa: Dictionary = vols.filter(func(v): return v.name == "right radius and ulna")[0]
+	var fac: Vector3 = (fa.node as Node3D).global_transform.origin
+	var fa_hit := space_q(world, fac + Vector3(0, 0, 0.4), fac - Vector3(0, 0, 0.4), gore.hitbox_layer)
+	if not fa_hit.is_empty():
+		var rf := gore.shoot(fa_hit.position, Vector3(0, 0, -1), 40.0, fa_hit.collider)
+		check((rf.severed as Array).is_empty() and not gore._is_severed(gore._region_root[&"arm_lower_r"])
+				and (rf.bones_broken as Array).any(func(n): return n == "right radius" or n == "right ulna"),
+				"mid-forearm: bone broken %s, arm stays on" % str(rf.bones_broken))
+	gore.medical.reset()
+	gore.medical.state_changed.connect(gore._on_medical_state)
 	var fx := fem_vol.global_transform
 	var fem_c := fx.origin
 	var fside := fx.basis.y.normalized().cross(Vector3(0, 0, 1)).normalized()
@@ -339,6 +369,7 @@ func run() -> void:
 	var res := {}
 	kc.finished.connect(func(r): res.merge(r))
 	# (The target may be lying down by now, unconscious: shoot down onto the head, clear of the arms.)
+	var severed_before := gore._severed.size()
 	kc.play(gore, brain + Vector3(4, 12, 2), brain, 60.0, {"ricochet_chance": 0.0})
 	check(Engine.time_scale < 0.1, "kill cam slows time")
 	for i in 400:
@@ -348,7 +379,8 @@ func run() -> void:
 	check(not res.is_empty(), "kill cam finished")
 	check(res.get("organs", []).has("brain") and res.get("killed", false), "head shot kill: " + str(res.get("organs")))
 	check(absf(Engine.time_scale - 1.0) < 1e-4, "time scale restored")
-	check(gore.enable_dismemberment and gore._severed.is_empty(), "nothing severed during the kill cam")
+	check(gore.enable_dismemberment and gore._severed.size() == severed_before + (res.get("severed", []) as Array).size(),
+			"nothing severed during the kill cam (only at its end, at joints: %s)" % str(res.get("severed", [])))
 	check(organs.all(func(o): return not o.visible) and cam.current, "x-ray and camera restored")
 	await physics_frame
 	var neck := skel.find_bone("neck_01")

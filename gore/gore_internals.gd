@@ -302,6 +302,8 @@ static func _dense(name: String) -> bool:
 static func apply(gore: GoreComponent, hit: Dictionary, dir: Vector3) -> void:
 	if hit.kind == "bone":
 		_burst(gore, hit.entry, dir, Color(0.85, 0.8, 0.7), 18)
+	elif hit.kind == "joint":
+		_burst(gore, hit.entry, dir, Color(0.85, 0.78, 0.7), 14)
 	elif hit.kind == "cartilage":
 		# Cartilage doesn't shatter: the round punches a hole through it.
 		_burst(gore, hit.entry, dir, Color(0.8, 0.75, 0.78), 10)
@@ -401,7 +403,8 @@ static func wound_organ(gore: GoreComponent, mi: MeshInstance3D, entry: Vector3,
 ## Sums up a list of hits for gameplay: lethal (an instantly lethal organ was hit), damage_mult and
 ## bleed_mult (the worst organ's), and the organ and bone names hit.
 static func report(hits: Array) -> Dictionary:
-	var r := {"lethal": false, "damage_mult": 1.0, "bleed_mult": 1.0, "organs": [], "bones": [], "cartilage": []}
+	var r := {"lethal": false, "damage_mult": 1.0, "bleed_mult": 1.0, "organs": [], "bones": [], "cartilage": [],
+			"joints": [], "joint_regions": []}
 	for h in hits:
 		if h.kind == "organ":
 			if not r.organs.has(h.name):
@@ -413,6 +416,10 @@ static func report(hits: Array) -> Dictionary:
 		elif h.kind == "cartilage":
 			if not r.cartilage.has(h.name):
 				r.cartilage.append(h.name)
+		elif h.kind == "joint":
+			if not r.joints.has(h.name):
+				r.joints.append(h.name)
+				r.joint_regions.append(h.region)
 		elif not r.bones.has(h.name):
 			r.bones.append(h.name)
 	return r

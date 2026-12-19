@@ -1,6 +1,8 @@
-## Simple internal hit volumes (GoreComponent.internal_model = SIMPLE):
-##   * a cylinder for each major limb bone (humerus, radius, ulna, femur, tibia, fibula), fitted to the
-##     bone mesh and riding its bone;
+## Simple internal hit volumes (GoreComponent.internal_model = SIMPLE), inside the outer hitboxes:
+##   * one cylinder per limb segment around its bones (humerus; radius and ulna; femur; tibia and
+##     fibula), fitted to the bone meshes and riding the segment;
+##   * a sphere at each limb joint (shoulder, elbow, wrist, hip, knee, ankle): a round through a joint
+##     severs the limb there (GoreComponent.joint_sever_damage);
 ##   * an ellipsoid for each lung, the heart, the lower abdomen (small intestine, lower colon, bladder)
 ##     and the brain, fitted to the organ meshes.
 ## A shot is tested against these instead of the limb bones' and organs' triangles: cheaper, and easy
@@ -9,8 +11,12 @@
 class_name GoreVolumes
 extends RefCounted
 
-const LIMB_BONES := ["humerus", "radius", "ulna", "femur", "tibia", "fibula"]
+const LIMB_BONES := ["humerus", "radius", "ulna", "femur", "tibia", "fibula"]   # (patella, hands, feet: no)
 const LIMB_REGIONS := ["arm_upper", "arm_lower", "hand", "leg_upper", "leg_lower", "foot"]
+## Joint sphere radius, as a share of the thinner of the two hitboxes meeting there.
+const JOINT_RADIUS := 0.8
+const JOINT_NAMES := {"arm_upper": "shoulder", "arm_lower": "elbow", "hand": "wrist", "leg_upper": "hip",
+		"leg_lower": "knee", "foot": "ankle"}
 ## Volume name -> organ meshes it's fitted to (and wounds).
 const ORGAN_VOLUMES := {
 	"lung_l": ["lung_l"], "lung_r": ["lung_r"], "heart": ["heart"],
@@ -29,25 +35,51 @@ static func build(gore: GoreComponent) -> Array:
 		return gore.get_meta("gore_volumes")
 	var out := []
 	gore.set_meta("gore_volumes", out)   # (filled below; set first so nothing builds it twice)
-	# Limb bone cylinders.
+	# Limb bone cylinders: one per segment, around all of its long bones.
 	for b in gore._bones.keys():
 		var holder: Node = gore._bones[b].node
 		if not is_instance_valid(holder):
 			continue
+		var meshes := []
+		var names := []
 		for c in holder.get_children():
 			if not (c is MeshInstance3D and c.has_meta("pid")):
 				continue
 			var nm := GoreInternals._piece_name(c.get_meta("pid"))
-			if not LIMB_BONES.any(func(k): return nm.contains(k)):
-				continue
-			var xf := _fit_cylinder(c)
-			var n := Node3D.new()
-			n.name = "Volume_" + nm.replace(" ", "_")
-			# On the bone's attachment, beside (not inside) the bone set, which is hidden unless the
-			# x-ray is on.
-			n.transform = (holder as Node3D).transform * xf
-			holder.get_parent().add_child(n)
-			out.append({"kind": "bone", "shape": "cylinder", "name": nm, "node": n, "meshes": [c]})
+			if LIMB_BONES.any(func(k): return nm.contains(k)):
+				meshes.append(c)
+				names.append(nm)
+		if meshes.is_empty():
+			continue
+		names.sort()
+		var side := "left " if names[0].begins_with("left") else ("right " if names[0].begins_with("right") else "")
+		var label: String = names[0] if names.size() == 1 else side + " and ".join(PackedStringArray(names.map(func(n): return n.trim_prefix(side))))
+		var n := Node3D.new()
+		n.name = "Volume_" + label.replace(" ", "_")
+		# On the bone's attachment, beside (not inside) the bone set, which is hidden unless the x-ray
+		# is on.
+		n.transform = (holder as Node3D).transform * _fit_cylinder(meshes)
+		holder.get_parent().add_child(n)
+		out.append({"kind": "bone", "shape": "cylinder", "name": label, "node": n, "meshes": meshes})
+	# Joint spheres, where each limb region starts (its root bone's head).
+	for region in gore._region_root.keys():
+		var base := String(gore._region_base(region))
+		if not LIMB_REGIONS.has(base):
+			continue
+		var root: int = gore._region_root[region]
+		var parent := gore.skeleton.get_bone_parent(root)
+		var r: float = gore._hitbox_radius.get(gore._hitbox_owner[root], 0.04)
+		if parent >= 0 and not (base in ["arm_upper", "leg_upper"]):
+			r = minf(r, float(gore._hitbox_radius.get(gore._hitbox_owner[parent], r)))
+		r *= JOINT_RADIUS
+		var att: Node3D = gore._get_attachment(root)
+		var n := Node3D.new()
+		n.name = "Joint_" + String(region)
+		var head_w: Vector3 = gore.skeleton.global_transform * gore.skeleton.get_bone_global_pose(root).origin
+		n.transform = Transform3D(Basis.from_scale(Vector3.ONE * r), att.global_transform.affine_inverse() * head_w)
+		att.add_child(n)
+		out.append({"kind": "joint", "shape": "ellipsoid", "name": JOINT_NAMES.get(base, base) + " " + ("left" if String(region).ends_with("_l") else "right"),
+				"region": region, "node": n, "meshes": [], "bone": root})
 	# Organ ellipsoids.
 	var organs := GoreInternals.organ_nodes(gore)
 	for vname in ORGAN_VOLUMES.keys():
@@ -90,11 +122,12 @@ static func build(gore: GoreComponent) -> Array:
 
 ## Cylinder along the bone's long axis (principal axis of its vertices), from end to end, as wide as
 ## the shaft plus some of the joint ends.
-static func _fit_cylinder(mi: MeshInstance3D) -> Transform3D:
-	var arr: Array = mi.mesh.surface_get_arrays(0)
+static func _fit_cylinder(meshes: Array) -> Transform3D:
 	var pts := PackedVector3Array()
-	for v in arr[Mesh.ARRAY_VERTEX]:
-		pts.append(mi.transform * v)
+	for mi in meshes:
+		var arr: Array = (mi as MeshInstance3D).mesh.surface_get_arrays(0)
+		for v in arr[Mesh.ARRAY_VERTEX]:
+			pts.append((mi as MeshInstance3D).transform * v)
 	var mean := Vector3.ZERO
 	for p in pts:
 		mean += p
@@ -194,12 +227,20 @@ static func trace(gore: GoreComponent, a: Vector3, b: Vector3) -> Array[Dictiona
 		if vol.shape == "cylinder" and absf(lp.y) >= 0.999:
 			ln = Vector3(0, signf(lp.y), 0)
 		var normal := (gx.basis.inverse().transposed() * ln).normalized()
+		if vol.kind == "joint":
+			if gore._is_severed(vol.bone):
+				continue
+			out.append({"kind": "joint", "node": n, "name": vol.name, "pid": "", "region": vol.region,
+					"entry": p_in, "exit": p_out, "normal": normal, "t_in": r.x, "t_out": r.y, "s": 0.0, "s_out": 0.0,
+					"volume": n})
+			continue
 		var target := _nearest_mesh(vol.meshes, p_in)
 		if target == null or not gore.skeleton.is_ancestor_of(target):
 			continue   # (a bone carried off with a severed limb)
 		if vol.kind == "bone" and target.get_meta("broken", false):
 			continue
-		out.append({"kind": vol.kind, "node": target, "name": vol.name, "pid": String(target.get_meta("pid", "")),
+		out.append({"kind": vol.kind, "node": target, "name": GoreInternals._piece_name(target.get_meta("pid", "")) if vol.kind == "bone" else vol.name,
+				"segment": vol.name, "pid": String(target.get_meta("pid", "")),
 				"entry": p_in, "exit": p_out, "normal": normal, "t_in": r.x, "t_out": r.y, "s": 0.0, "s_out": 0.0,
 				"volume": n})
 	return out
@@ -229,6 +270,8 @@ static func cone_organs(gore: GoreComponent, a: Vector3, b: Vector3, ra: float, 
 
 ## Whether a volume is still part of the body (its bone or organ hasn't gone with a severed limb).
 static func attached(gore: GoreComponent, vol: Dictionary) -> bool:
+	if vol.kind == "joint":
+		return is_instance_valid(vol.node) and not gore._is_severed(vol.bone)
 	return is_instance_valid(vol.node) and (vol.meshes as Array).any(func(m): return is_instance_valid(m) and gore.skeleton.is_ancestor_of(m))
 
 
