@@ -43,6 +43,9 @@ extends CharacterBody3D
 @export_range(0.0, 1.0) var killcam_chance := 1.0   ## of lethal shots
 ## Share of the round's damage that carries on into the next hitbox after leaving one.
 @export_range(0.0, 1.0) var overpenetration := 0.55
+## Whether this weapon can take a limb off at a joint. A rifle round punches through a joint
+## (breaking it, bleeding hard) but doesn't sever; heavy weapons can.
+@export var severs_limbs := false
 @export var ricochet_chance := 0.25
 
 signal fired(hit: Dictionary)
@@ -156,6 +159,7 @@ func _build() -> void:
 	layer.add_child(medical_hud)
 	medical_hud.patient = medical
 	medical_hud.medic = medic
+	hit_character.connect(func(g, r): medical_hud.show_hit(g, r))
 	medical_hud.inventory = inventory
 
 
@@ -424,7 +428,8 @@ func fire() -> Dictionary:
 func _hit_gore(gore: GoreComponent, hit: Dictionary, dir: Vector3, out: Dictionary) -> void:
 	var entry: Vector3 = hit.position
 	if gore.is_dead:
-		gore.apply_hit(entry, -dir, damage, GoreComponent.WoundType.BULLET, hit.collider)
+		out.report = gore.shoot(entry, dir, damage, hit.collider, severs_limbs)
+		hit_character.emit(gore, out.report)
 		return
 	# The direct path: from the entry to where the round leaves the struck hitbox.
 	var box := hit.collider as StaticBody3D
@@ -439,11 +444,11 @@ func _hit_gore(gore: GoreComponent, hit: Dictionary, dir: Vector3, out: Dictiona
 		_busy_killcam = GoreKillCam.new()
 		get_tree().current_scene.add_child(_busy_killcam)
 		_busy_killcam.play(gore, muzzle.global_position, entry + dir * 0.05, damage,
-				{"ricochet_chance": ricochet_chance, "side": 1.0 if randf() < 0.5 else -1.0})
+				{"ricochet_chance": ricochet_chance, "side": 1.0 if randf() < 0.5 else -1.0, "sever": severs_limbs})
 		_busy_killcam.finished.connect(func(r): hit_character.emit(gore, r))
 		return
 	# Entry wound, organs and struck bones on the path, cavity cone, fragments out through the exit.
-	report = gore.shoot(entry, dir, damage, box)
+	report = gore.shoot(entry, dir, damage, box, severs_limbs)
 	out.report = report
 	hit_character.emit(gore, report)
 	# Over-penetration: what's left of the round carries on into the next hitbox it meets (an arm,
@@ -457,7 +462,7 @@ func _hit_gore(gore: GoreComponent, hit: Dictionary, dir: Vector3, out: Dictiona
 		var nxt := space.intersect_ray(q)
 		if not nxt.is_empty() and nxt.collider.has_meta("gore_component"):
 			var g2: GoreComponent = nxt.collider.get_meta("gore_component")
-			var r2 := g2.shoot(nxt.position, dir, left, nxt.collider)
+			var r2 := g2.shoot(nxt.position, dir, left, nxt.collider, severs_limbs)
 			out["report_through"] = r2
 			hit_character.emit(g2, r2)
 

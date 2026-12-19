@@ -36,9 +36,9 @@ void vertex() {
 
 void fragment() {
 	float n = noise(lp * 9.0) * 0.6 + noise(lp * 23.0) * 0.4;
-	vec3 muscle = mix(vec3(0.36, 0.03, 0.03), vec3(0.62, 0.10, 0.08), n);
-	vec3 fat = mix(vec3(0.86, 0.70, 0.42), vec3(0.95, 0.82, 0.55), n);
-	vec3 blood = vec3(0.24, 0.01, 0.01);
+	vec3 muscle = mix(vec3(0.075, 0.004, 0.004), vec3(0.16, 0.012, 0.010), n);   // linear: dark, wet muscle
+	vec3 fat = mix(vec3(0.42, 0.24, 0.09), vec3(0.58, 0.38, 0.15), n);   // yellow fat, blood-stained
+	vec3 blood = vec3(0.045, 0.001, 0.001);
 	vec3 c;
 	float rough = 0.18;
 	if (kind < 0.25 && cloth) {
@@ -63,7 +63,7 @@ void fragment() {
 	}
 	// The wound channel: a dark puncture at an entry; at an exit, filled with bloody torn tissue.
 	float ch = smoothstep(0.7, 1.0, depth) * step(0.25, kind);
-	c = mix(c, mix(muscle * 0.75 + blood * 0.25, vec3(0.06, 0.0, 0.0), channel_dark), ch);
+	c = mix(c, mix(muscle * 0.75 + blood * 0.25, vec3(0.02, 0.0, 0.0), channel_dark), ch);
 	ALBEDO = c;
 	ROUGHNESS = mix(0.6, rough, wet);
 	SPECULAR = 0.6;

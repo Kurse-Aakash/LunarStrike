@@ -15,6 +15,11 @@ var inventory: GoreInventory              # the player's (shown in the inventory
 var patient_inventory: GoreInventory      # the patient's own kit, if any
 var selected := 0                         # index into GoreMedic.ORDER
 var message := ""
+## The character last hit, and what the round did (show_hit).
+var hit_target: GoreComponent
+var hit_report := {}
+var hit_time := -1000.0
+var hit_display_seconds := 12.0
 var message_time := 0.0
 
 var _font: Font
@@ -62,15 +67,63 @@ func select_next(step := 1) -> void:
 	selected = posmod(selected + step, GoreMedic.ORDER.size())
 
 
+## Shows what a round did to a character: its vitals and the round's path, for hit_display_seconds.
+func show_hit(target: GoreComponent, report: Dictionary) -> void:
+	hit_target = target
+	hit_report = report
+	hit_time = Time.get_ticks_msec() / 1000.0
+
+
+## The last round's effect, as short lines for the panel.
+static func hit_lines(r: Dictionary) -> Array:
+	var out := []
+	var part := String(r.get("part", "")).replace("_", " ")
+	out.append("Hit: " + (part if part != "" else "?") + ("" if r.get("exit", true) else ", round lodged"))
+	var org: Array = r.get("organs", [])
+	if not org.is_empty():
+		out.append("Organs: " + ", ".join(PackedStringArray(org)))
+	var cav: Array = r.get("organs_cone", [])
+	if not cav.is_empty():
+		out.append("Cavity: " + ", ".join(PackedStringArray(cav)))
+	var bones: Array = r.get("bones_broken", r.get("bones", []))
+	if not bones.is_empty():
+		out.append("Broken: " + ", ".join(PackedStringArray(bones)))
+	var jts: Array = r.get("joints", [])
+	if not jts.is_empty():
+		out.append("Joint: " + ", ".join(PackedStringArray(jts)))
+	var sev: Array = r.get("severed", [])
+	if not sev.is_empty():
+		out.append("Severed: " + ", ".join(PackedStringArray(sev.map(func(x): return String(x)))))
+	if org.is_empty() and bones.is_empty() and jts.is_empty():
+		out.append("Soft tissue only")
+	return out
+
+
 func _draw() -> void:
-	if patient == null:
+	# The small panel: while treating, the patient; otherwise, the character you last hit and what the
+	# round did to it.
+	var m: GoreMedical = null
+	var title := ""
+	var round_lines := []
+	if show_treatment:
+		m = patient
+		title = patient_name
+	elif is_instance_valid(hit_target) and hit_target.medical and Time.get_ticks_msec() / 1000.0 - hit_time < hit_display_seconds:
+		m = hit_target.medical
+		title = "Target"
+		round_lines = hit_lines(hit_report)
+	if m == null:
+		_draw_extras()
 		return
-	var m := patient
 	var origin := Vector2(18, size.y - 250)
-	var panel := Rect2(origin - Vector2(10, 26), Vector2(205, 262))
+	var panel := Rect2(origin - Vector2(10, 26), Vector2(205 if round_lines.is_empty() else 285,
+			262 + maxi(round_lines.size() - 4, 0) * 14))
+	if not round_lines.is_empty():
+		panel.position.y -= maxi(round_lines.size() - 4, 0) * 14
+		origin.y -= maxi(round_lines.size() - 4, 0) * 14
 	draw_rect(panel, Color(0, 0, 0, 0.55))
 	var st: String = ["", "UNCONSCIOUS", "CARDIAC ARREST", "DEAD"][m.state]
-	draw_string(_font, origin + Vector2(0, -8), patient_name + ("  " + st if st != "" else ""),
+	draw_string(_font, origin + Vector2(0, -8), title + ("  " + st if st != "" else ""),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 0.35, 0.3) if st != "" else Color.WHITE)
 	# Body diagram.
 	var pb := m.part_bleeding()
@@ -109,6 +162,21 @@ func _draw() -> void:
 	for l in lines:
 		draw_string(_font, Vector2(x, y), l, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
 		y += 16
+	_draw_extras()
+	y = origin.y + 172
+	if not round_lines.is_empty():
+		y = origin.y + 182
+		for l in round_lines.slice(0, 7):
+			draw_string(_font, Vector2(origin.x, y), l, HORIZONTAL_ALIGNMENT_LEFT, 270, 11, Color(1.0, 0.85, 0.6))
+			y += 14
+		return
+	for i in range(maxi(m.log.size() - 4, 0), m.log.size()):
+		draw_string(_font, Vector2(origin.x, y), m.log[i], HORIZONTAL_ALIGNMENT_LEFT, 195, 10, Color(0.85, 0.85, 0.85))
+		y += 14
+
+
+func _draw_extras() -> void:
+	var origin := Vector2(18, size.y - 250)
 	# Treatments: what the selected part needs, with the equipment to hand.
 	if show_treatment and medic:
 		var tx := origin.x + 214
@@ -155,7 +223,4 @@ func _draw() -> void:
 		for r in rows:
 			draw_string(_font, Vector2(ix, iy), "%3d  %s" % [r[1], GoreInventory.item_name(r[0])], HORIZONTAL_ALIGNMENT_LEFT, 260, 12, Color(0.85, 0.9, 0.95))
 			iy += 15
-	y = origin.y + 172
-	for i in range(maxi(m.log.size() - 4, 0), m.log.size()):
-		draw_string(_font, Vector2(origin.x, y), m.log[i], HORIZONTAL_ALIGNMENT_LEFT, 195, 10, Color(0.85, 0.85, 0.85))
-		y += 14
+

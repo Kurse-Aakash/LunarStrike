@@ -97,7 +97,7 @@ const EXCLUDE_KEYWORDS := [
 @export var gore_scale := 1.0
 ## How long a wound keeps dripping at full severity, in seconds.
 @export var bleed_seconds := 8.0
-@export var blood_color := Color(0.33, 0.01, 0.01)
+@export var blood_color := Color(0.27, 0.008, 0.008)
 ## What floor splats and severed limbs land on.
 @export_flags_3d_physics var ground_mask: int = 1
 ## Physics layer severed limbs are put on.
@@ -1265,14 +1265,14 @@ func bullet_wound_radii(bone: int) -> Vector2:
 ## where it leaves the struck hitbox (its exit wound), and the round's damage cone opens from the
 ## entry wound to the 2.5x exit wound (see apply_through_shot). Rounds below min_exit_damage stay in.
 ## Returns the shot report (see apply_through_shot).
-func shoot(entry: Vector3, dir: Vector3, damage: float, hit_collider: Object = null) -> Dictionary:
+func shoot(entry: Vector3, dir: Vector3, damage: float, hit_collider: Object = null, can_sever := true) -> Dictionary:
 	dir = dir.normalized()
 	var body := hit_collider as StaticBody3D
 	if body == null or not body.has_meta("gore_bone"):
 		var b := _nearest_hitbox_bone(entry)
 		body = _hitbox_bodies.get(b) as StaticBody3D
 	var exit := hitbox_exit(body, entry, dir) if body else entry + dir * 0.2
-	return apply_through_shot(entry, exit, dir, damage, body, damage >= min_exit_damage)
+	return apply_through_shot(entry, exit, dir, damage, body, damage >= min_exit_damage, 0.0, can_sever)
 
 
 ## Where a ray from `from` (on or in the hitbox) along `dir` leaves the hitbox (capsule or box).
@@ -1346,7 +1346,7 @@ func body_part(bone: int) -> String:
 ## Returns GoreInternals.report() for the path plus "bones_broken", "organs_cone", "part" and
 ## "medical" (a one-line summary, if use_medical).
 func apply_through_shot(entry: Vector3, exit: Vector3, dir: Vector3, damage: float,
-		entry_collider: Object = null, has_exit := true, ricochet_chance := 0.0) -> Dictionary:
+		entry_collider: Object = null, has_exit := true, ricochet_chance := 0.0, can_sever := true) -> Dictionary:
 	dir = dir.normalized()
 	var bone := _nearest_hitbox_bone(entry)
 	if entry_collider and entry_collider.has_meta("gore_bone"):
@@ -1381,7 +1381,7 @@ func apply_through_shot(entry: Vector3, exit: Vector3, dir: Vector3, damage: flo
 	_medical_quiet = false
 	health = hp
 	report["part"] = body_part(bone)
-	report["severed"] = sever_at_joints(report, damage, dir)
+	report["severed"] = sever_at_joints(report, damage, dir) if can_sever else []
 	if medical:
 		_medical_shot(bone, damage, radii, report, has_exit)
 		report["medical"] = medical.summary()
@@ -1929,9 +1929,10 @@ func _fitted_cap_for_joint(root: int, outward: float, fallback_radius: float) ->
 		mean += r
 	mean /= bins
 	var dome: float = float(cs.dome) * outward
-	var flesh_in := Color(0.36, 0.03, 0.03)
-	var flesh_mid := Color(0.6, 0.12, 0.1)
-	var fat := Color(0.78, 0.62, 0.42)
+	# (Vertex colours are linear: dark, wet muscle and blood-stained fat.)
+	var flesh_in := Color(0.06, 0.003, 0.003)
+	var flesh_mid := Color(0.15, 0.011, 0.009)
+	var fat := Color(0.5, 0.32, 0.12)
 	# rings from the centre out: [fraction of the outline, colour]; a thin fat layer under the skin.
 	var rings := [[0.0, flesh_in], [0.45, flesh_mid], [0.86, flesh_mid], [0.9, fat], [1.0, fat]]
 	var st := SurfaceTool.new()

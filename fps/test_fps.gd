@@ -84,6 +84,20 @@ func run() -> void:
 	var r2 := p.fire()
 	check(r2.get("gore") == g1 and not g1.is_dead and g1.medical.part_bleeding().right_leg > 0.0,
 			"thigh shot wounds without killing: %s %s" % [str(g1.medical.log.slice(-3)), g1.medical.summary()])
+	check(p.medical_hud.hit_target == g1 and GoreMedicalHUD.hit_lines(r2.report).size() >= 1 and not p.medical_hud.show_treatment,
+			"the panel shows the target's vitals and what the round did: " + str(GoreMedicalHUD.hit_lines(r2.report)))
+	# The rifle punches through a joint but doesn't take the limb off.
+	var g2: GoreComponent = t[2]
+	GoreInternals.ensure(g2)
+	var knee_v: Node3D = (GoreVolumes.build(g2).filter(func(v): return v.name == "knee left")[0] as Dictionary).node
+	p.global_position = g2.get_parent().global_position + Vector3(0.2, 0, 3.0)
+	await physics_frame
+	aim(p, knee_v.global_transform.origin)
+	await physics_frame
+	p._cooldown = 0.0
+	var rk := p.fire()
+	check(rk.get("gore") == g2 and (rk.report.get("joints", []) as Array).has("knee left") and (rk.report.get("severed", []) as Array).is_empty()
+			and g2._severed.is_empty(), "rifle through the knee: joint struck %s, leg stays on" % str(rk.report.get("joints")))
 	for i in 60:
 		g1.medical.step(1.0)
 	check(g1.medical.blood_volume < 5.9 and g1.medical.heart_rate > 85.0, "the wounded target bleeds: " + g1.medical.summary())

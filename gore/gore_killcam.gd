@@ -67,6 +67,7 @@ var _prev_dismember := true
 var _settled := false
 var _cone := []              # [entry, exit, entry radius, exit radius]
 var _shot_hits: Array = []
+var _can_sever := true
 var _entry_bone := -1
 var _struck: Array = []
 var _eject_budget := [GoreInternals.MAX_EJECTED]
@@ -89,6 +90,7 @@ func play(gore: GoreComponent, muzzle: Vector3, aim: Vector3, damage: float, opt
 	if _side.length() < 0.1:
 		_side = Vector3.RIGHT
 	_side = _side.normalized() * float(opts.get("side", 1.0))
+	_can_sever = bool(opts.get("sever", true))
 	GoreInternals.ensure(gore)
 
 	# Entry / exit on the hitboxes.
@@ -297,7 +299,7 @@ func _fire(ev: Dictionary) -> void:
 
 func _settle_damage() -> void:
 	_gore.enable_dismemberment = _prev_dismember
-	report["severed"] = _gore.sever_at_joints(report, _damage, _dir)
+	report["severed"] = _gore.sever_at_joints(report, _damage, _dir) if _can_sever else []
 	if _gore.medical:
 		_gore.health = _saved_health
 		var r := report.duplicate()

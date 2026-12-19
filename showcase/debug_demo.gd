@@ -21,7 +21,7 @@ func _process(_delta: float) -> void:
 	var chest := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("spine_03")).origin + Vector3(0, 0.12, 0)
 	match frame:
 		2:
-			GoreDebug.set_all(get_tree(), true)
+			GoreDebug.set_all(get_tree(), OS.get_environment("NODEBUG") == "")
 			g.medical.state_changed.disconnect(g._on_medical_state)   # keep him standing
 			player.killcam_enabled = false
 			player.global_position = Vector3(chest.x + 0.9, 0.05, chest.z + 1.3)

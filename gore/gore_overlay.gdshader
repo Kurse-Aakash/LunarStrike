@@ -19,9 +19,9 @@ uniform float time_now = 0.0;
 
 group_uniforms look;
 uniform vec3 blood_color : source_color = vec3(0.36, 0.015, 0.01);
-uniform vec3 dried_color : source_color = vec3(0.13, 0.012, 0.008);
-uniform vec3 wound_core_color : source_color = vec3(0.07, 0.0, 0.0);
-uniform vec3 exit_tissue_color : source_color = vec3(0.42, 0.04, 0.035);   // exit wounds: filled with torn tissue
+uniform vec3 dried_color : source_color = vec3(0.10, 0.01, 0.006);
+uniform vec3 wound_core_color : source_color = vec3(0.05, 0.0, 0.0);
+uniform vec3 exit_tissue_color : source_color = vec3(0.27, 0.025, 0.02);   // exit wounds: filled with torn tissue
 uniform vec3 bruise_color : source_color = vec3(0.25, 0.08, 0.17);
 uniform float noise_scale = 45.0;
 uniform float streak_density = 90.0;

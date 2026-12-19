@@ -13,7 +13,7 @@ class_name GoreBlood
 extends Node
 
 const BLOOD := Color(0.30, 0.012, 0.01)
-const ARTERIAL := Color(0.45, 0.02, 0.02)
+const ARTERIAL := Color(0.2, 0.008, 0.007)   # (linear vertex colour)
 
 ## In slow motion, blood moves at this fraction of real speed (instead of freezing).
 var slowmo_pace := 0.08
@@ -75,7 +75,7 @@ func arterial(bone: int, pos: Vector3, normal: Vector3, sev: float, seconds: flo
 	jet.explosiveness = 0.0
 	var bright := Gradient.new()
 	bright.set_color(0, ARTERIAL)
-	bright.set_color(1, ARTERIAL.lightened(0.25))
+	bright.set_color(1, Color(0.3, 0.012, 0.01))
 	jet.color_initial_ramp = bright
 	var dribble := _drops(22, 0.9, 50.0, 0.05, 0.35, 0.8, 1.6, true)
 	dribble.one_shot = false
@@ -203,8 +203,8 @@ func _drops(amount: int, life: float, spread: float, v0: float, v1: float, s0: f
 	p.scale_amount_curve = c
 	# Each drop gets its own shade, from dark venous to bright red.
 	var col := Gradient.new()
-	col.set_color(0, Color(0.26, 0.01, 0.01))
-	col.set_color(1, Color(0.55, 0.035, 0.025))
+	col.set_color(0, Color(0.07, 0.002, 0.002))   # (linear) dark venous...
+	col.set_color(1, Color(0.2, 0.008, 0.006))    # ...to arterial red
 	p.color_initial_ramp = col
 	return p
 
@@ -259,8 +259,8 @@ func _mist(amount: int, life: float, spread: float, v0: float, v1: float, grow: 
 	c.add_point(Vector2(1.0, 0.5 + grow * 2.0))
 	p.scale_amount_curve = c
 	var col := Gradient.new()
-	col.set_color(0, Color(0.45, 0.03, 0.03, 0.7))
-	col.set_color(1, Color(0.30, 0.02, 0.02, 0.0))
+	col.set_color(0, Color(0.16, 0.006, 0.006, 0.7))
+	col.set_color(1, Color(0.09, 0.003, 0.003, 0.0))
 	p.color_ramp = col
 	return p
 
@@ -288,8 +288,8 @@ func _chunks(amount: int, life: float, spread: float, v0: float, v1: float) -> C
 	p.scale_amount_min = 0.6
 	p.scale_amount_max = 1.8
 	var col := Gradient.new()
-	col.set_color(0, Color(0.42, 0.06, 0.05))
-	col.set_color(1, Color(0.55, 0.32, 0.22))
+	col.set_color(0, Color(0.1, 0.006, 0.005))
+	col.set_color(1, Color(0.4, 0.24, 0.1))
 	p.color_ramp = col
 	p.color_initial_ramp = col
 	return p

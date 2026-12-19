@@ -157,7 +157,7 @@ capsules, plus a box around each palm (`hand_box_hitboxes`; the fingers are left
   paralyses the legs.
 - **Joints:** a sphere at each shoulder, elbow, wrist, hip, knee and ankle, 0.8 times the radius of the
   thinner hitbox meeting there. A round through a joint with at least `joint_sever_damage` (30)
-  severs the limb at that joint. The medical model logs an amputation (heavy bleeding until a tourniquet
+  severs the limb at that joint, if the weapon can sever (`shoot(..., can_sever)`; the FPS rifle can't). The medical model logs an amputation (heavy bleeding until a tourniquet
   goes on, and a fracture). In this model bullets sever only at joints; cuts and blunt hits still wear
   a limb down through its region hp.
 - **Organs:** an ellipsoid each for the left lung, right lung, heart, lower abdomen and brain, fitted to the

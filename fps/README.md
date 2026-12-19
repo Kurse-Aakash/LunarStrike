@@ -47,6 +47,21 @@ get the kill cam) and `ricochet_chance`.
 
 Self-test: `godot --headless --path . -s res://fps/test_fps.gd` (12 checks).
 
+## The target panel
+
+After you hit a character, the panel at the bottom left shows that target for 12 seconds:
+- its state;
+- a body diagram (bleeding, fractures, tourniquets);
+- heart rate, blood pressure, SpO2, blood volume and loss, pain;
+- what your last round did: the body part hit, the organs on its path, the cavity around it, the bones
+  broken, any joint it went through, and whether the round stayed in.
+
+Your own vitals show only in the medical panel (E, looking at nothing), and through the red-black
+vignette as you bleed or hurt.
+
+`severs_limbs` (off for the rifle) decides whether a weapon can take a limb off at a joint. With it off,
+a round through a knee or elbow still breaks the bone and bleeds badly, but the limb stays on.
+
 ## Medical (ACE3-style)
 
 The player has a `GoreMedical` too (`player.medical`). Call `player.take_hit(part, type, size, trauma)` from
