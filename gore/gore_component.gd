@@ -100,6 +100,11 @@ const EXCLUDE_KEYWORDS := [
 @export var max_active_bleeds := 12
 ## Torn skin, clothing and tissue at bullet wounds (GoreTearout).
 @export var show_tearout := true
+## Bullet wounds: radius of the entry wound (metres, before gore_scale). The exit wound is
+## exit_wound_scale times larger, and bones inside the cone between the two break and are blown out
+## through the exit.
+@export var bullet_entry_radius := 0.012
+@export var exit_wound_scale := 2.5
 ## After setup, do the one-time work the first hit would otherwise pay for (loading the internals
 ## and fracture data, building collision structures, compiling effect shaders), spread over a few
 ## frames. Turn off to keep it lazy.
@@ -183,7 +188,11 @@ func apply_hit(world_pos: Vector3, world_normal: Vector3, damage: float,
 	var sev := clampf(damage / 50.0, 0.25, 1.0)
 	var normal := world_normal.normalized() if world_normal.length() > 0.01 else Vector3.UP
 
-	world_pos = _add_wound(world_pos, normal, bone, sev, wound_type, swing_dir)
+	var wound_r := -1.0
+	if wound_type == WoundType.BULLET:
+		var radii := bullet_wound_radii(bone)
+		wound_r = radii.y if exit_wound else radii.x
+	world_pos = _add_wound(world_pos, normal, bone, sev, wound_type, swing_dir, wound_r)
 	if wound_type != WoundType.BLUNT:
 		var blood := GoreBlood.of(self)
 		if wound_type == WoundType.SLASH:
@@ -191,8 +200,7 @@ func apply_hit(world_pos: Vector3, world_normal: Vector3, damage: float,
 		else:
 			blood.spray(world_pos, normal, sev, "exit" if exit_wound else "entry")
 			if show_tearout:
-				var r := (0.022 + 0.03 * sev) * gore_scale if exit_wound else 0.0065 * gore_scale
-				r = minf(r, float(_hitbox_radius.get(bone, 0.1)) * 0.45)   # in proportion to the limb
+				var r := wound_r * 0.4   # the torn hole inside the wound's stain
 				var cloth := _last_wound_mesh != null and String(_last_wound_mesh.name).to_lower() != "body"
 				GoreTearout.spawn(self, bone, world_pos, normal, r, exit_wound, _surface_color(_last_wound_mesh), cloth)
 		_start_bleed(bone, world_pos, sev, bleed_seconds * sev)
@@ -389,6 +397,7 @@ func _prewarm() -> void:
 	for mi in nodes:
 		if is_instance_valid(mi) and mi.mesh:
 			GoreInternals._tri_mesh(mi.mesh)
+			GoreInternals._sample_verts(mi.mesh)
 		n += 1
 		if n % 30 == 0:
 			await tree.process_frame
@@ -1009,7 +1018,8 @@ func _nearest_hitbox_bone(world_pos: Vector3) -> int:
 
 ## Adds the wound to every mesh and returns the hit point snapped onto the outermost surface
 ## (hitboxes are capsules, so raw hit points sit a little off the skin).
-func _add_wound(world_pos: Vector3, world_normal: Vector3, bone: int, sev: float, wound_type: int, swing_dir: Vector3) -> Vector3:
+func _add_wound(world_pos: Vector3, world_normal: Vector3, bone: int, sev: float, wound_type: int, swing_dir: Vector3,
+		radius := -1.0) -> Vector3:
 	var r_world: float
 	match wound_type:
 		WoundType.SLASH:
@@ -1019,6 +1029,8 @@ func _add_wound(world_pos: Vector3, world_normal: Vector3, bone: int, sev: float
 		_:
 			r_world = 0.035 + 0.04 * sev
 	r_world *= gore_scale
+	if radius > 0.0:
+		r_world = radius
 	var seed := randf() * 100.0
 	var pose := skeleton.get_bone_global_pose(bone)
 	var cand := _neighbor_hitbox_bones(bone)
@@ -1144,6 +1156,52 @@ func _upload_wounds(md: Dictionary) -> void:
 func _fx_root() -> Node:
 	var cs := get_tree().current_scene
 	return cs if cs != null else get_tree().root
+
+
+## Entry and exit wound radii (x, y) for a bullet hitting `bone`: the exit is exit_wound_scale
+## times the entry. On a thin limb both shrink together, keeping the ratio.
+func bullet_wound_radii(bone: int) -> Vector2:
+	var e := bullet_entry_radius * gore_scale
+	var x := e * exit_wound_scale
+	var cap := float(_hitbox_radius.get(bone, 0.1)) * 0.9
+	if x > cap:
+		var f := cap / x
+		e *= f
+		x *= f
+	return Vector2(e, x)
+
+
+## A round passing through the body, from `entry` along `dir`, leaving at `exit` (pass has_exit =
+## false if it stays inside). Applies the entry wound, the organ damage along the path, the cone
+## of bone damage (bones between the entry and exit wounds break and blow out through the exit),
+## and the exit wound. Returns GoreInternals.report() for the path, plus "bones_broken".
+func apply_through_shot(entry: Vector3, exit: Vector3, dir: Vector3, damage: float,
+		entry_collider: Object = null, has_exit := true, ricochet_chance := 0.0) -> Dictionary:
+	dir = dir.normalized()
+	var bone := _nearest_hitbox_bone(entry)
+	if entry_collider and entry_collider.has_meta("gore_bone"):
+		bone = int(entry_collider.get_meta("gore_bone"))
+	var radii := bullet_wound_radii(bone)
+	var length := entry.distance_to(exit) if has_exit else 0.3
+	var shot := GoreInternals.plan_shot(self, entry - dir * 0.02, dir, length + 0.06, ricochet_chance, randi())
+	var report := GoreInternals.report(shot.hits)
+	var was_dead := is_dead
+	var hp := health
+	health = INF   # settle damage once, below
+	apply_hit(entry, -dir, damage, WoundType.BULLET, entry_collider)
+	for h in shot.hits:
+		GoreInternals.apply(self, h, dir)
+	var end := exit if has_exit else entry + dir * length
+	report["bones_broken"] = GoreInternals.break_cone(self, entry, end, radii.x, radii.y if has_exit else radii.x,
+			dir, has_exit)
+	if has_exit:
+		apply_hit(exit, dir, damage * 0.7, WoundType.BULLET, null, Vector3.ZERO, true)
+	health = hp
+	if not was_dead and not is_dead:
+		health -= damage * float(report.damage_mult)
+		if report.lethal or health <= 0.0:
+			_die()
+	return report
 
 
 ## A pulsing arterial bleed at a point on the body (e.g. when a shot cuts a major vessel inside).

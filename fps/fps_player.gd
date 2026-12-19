@@ -236,15 +236,10 @@ func _hit_gore(gore: GoreComponent, hit: Dictionary, dir: Vector3, out: Dictiona
 				{"ricochet_chance": ricochet_chance, "side": 1.0 if randf() < 0.5 else -1.0})
 		_busy_killcam.finished.connect(func(r): hit_character.emit(gore, r))
 		return
-	gore.apply_hit(entry, -dir, damage, GoreComponent.WoundType.BULLET, hit.collider)
-	for h in shot.hits:
-		GoreInternals.apply(gore, h, dir)
-	if has_exit and not shot.ricochet:
-		gore.apply_hit(back.position, dir, damage * 0.7, GoreComponent.WoundType.BULLET, back.collider, Vector3.ZERO, true)
-	if not gore.is_dead:
-		gore.health -= damage * (float(report.damage_mult) - 1.0)
-		if report.lethal or gore.health <= 0.0:
-			gore._die()
+	# Entry wound, organ damage, the cone of bone damage blown out through the exit, exit wound.
+	report = gore.apply_through_shot(entry, back.position if has_exit else entry + dir * 0.3, dir, damage,
+			hit.collider, has_exit and not shot.ricochet)
+	out.report = report
 	hit_character.emit(gore, report)
 
 

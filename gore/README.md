@@ -192,14 +192,25 @@ Engine notes, from testing on a 2-core machine with software rendering (lavapipe
 
 ## Blood, torn tissue and arterial bleeding
 
-`apply_hit()` takes an optional last argument, `exit_wound`. For a round that passes through, call it
-twice: once at the entry (normal facing the shooter), and once at the exit with the normal along the
-bullet's path and `exit_wound = true`:
+For a round that passes through, use `apply_through_shot`:
 
 ```gdscript
-gore.apply_hit(entry_pos, -shot_dir, 60.0, GoreComponent.WoundType.BULLET, entry_collider)
-gore.apply_hit(exit_pos, shot_dir, 45.0, GoreComponent.WoundType.BULLET, null, Vector3.ZERO, true)
+var report := gore.apply_through_shot(entry_pos, exit_pos, shot_dir, 60.0, entry_collider)
+# report: organs hit, lethal, damage_mult, bones_broken
 ```
+
+It applies, in order:
+- **The entry wound:** radius `bullet_entry_radius`, 1.2 cm by default.
+- **The organ damage** along the bullet's path.
+- **The cone of bone damage:** the cone runs from the entry hole to the exit hole. Every bone that reaches
+  into it breaks (pre-baked fracture). Its splinters, and any fragments lying inside the cone, are blown
+  out through the exit as debris that tumbles and lands.
+- **The exit wound:** `exit_wound_scale` times the entry, 2.5 by default. On a thin limb both wounds
+  shrink together, so the ratio holds.
+
+`apply_hit(..., exit_wound = true)` still adds a single wound by itself. The FPS controller and the kill
+cam use the through-shot; in the kill cam, each bone in the cone breaks and blows out as the bullet
+reaches it.
 
 - **Entry:** a fine back-spatter mist and small droplets thrown back towards the shooter, and a small
   puncture with a raw lip.

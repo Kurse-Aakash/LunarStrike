@@ -65,6 +65,8 @@ var _end_inside_t := 0.0
 var _died := false
 var _prev_dismember := true
 var _settled := false
+var _cone := []              # [entry, exit, entry radius, exit radius]
+var _eject_budget := [GoreInternals.MAX_EJECTED]
 
 
 func _init() -> void:
@@ -119,6 +121,12 @@ func play(gore: GoreComponent, muzzle: Vector3, aim: Vector3, damage: float, opt
 		_events.append({"s": h.s, "kind": "internal", "hit": h})
 	if _has_exit:
 		_events.append({"s": _s_of(_exit), "kind": "skin_out"})
+	# Bones inside the cone between the entry and exit wounds break as the round reaches them and
+	# blow out through the exit.
+	var radii := gore.bullet_wound_radii(gore._nearest_hitbox_bone(_entry))
+	_cone = [_entry, _exit if _has_exit else _path[_path.size() - 1], radii.x, radii.y if _has_exit else radii.x]
+	for e in GoreInternals.cone_bones(gore, _cone[0], _cone[1], _cone[2], _cone[3]):
+		_events.append({"s": _s_of(e.impact), "kind": "cone_bone", "bone": e})
 	_events.sort_custom(func(a, b): return a.s < b.s)
 	var mid_s := minf(_cum[_cum.size() - 1], _s_of(_exit) if _has_exit else _cum[_cum.size() - 1]) * 0.5
 	_centre = _pos_at(mid_s)
@@ -252,6 +260,11 @@ func _fire(ev: Dictionary) -> void:
 				_gore.bleed_arterial(_exit, _dir, 1.0, _gore.bleed_seconds)
 		"internal":
 			GoreInternals.apply(_gore, ev.hit, _dir_at(float(ev.s)))
+		"cone_bone":
+			var e: Dictionary = ev.bone
+			if is_instance_valid(e.node):
+				GoreInternals.break_bone(_gore, e.node, e.impact, _dir, _cone[0], _cone[1], _cone[2], _cone[3],
+						_has_exit, _eject_budget)
 
 
 func _settle_damage() -> void:

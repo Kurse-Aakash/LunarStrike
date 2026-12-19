@@ -53,6 +53,8 @@ static var _inner_mat: StandardMaterial3D
 static var _cut_bone: ShaderMaterial
 static var _cut_inner: ShaderMaterial
 static var _cut_gore: GoreComponent    # character whose cutaway is on, if any
+static var _verts := {}                # mesh instance id -> PackedVector3Array (sampled, for cone tests)
+const MAX_EJECTED := 14                # bone fragments blown out per shot
 
 
 ## Loads the fracture data and builds the organs (hidden) if this character has none yet.
@@ -256,10 +258,10 @@ static func _dense(name: String) -> bool:
 
 # ------------------------------------------------------------------------------ damage
 
-## Applies one hit from plan_shot: breaks the bone or opens the organ's wound channel.
+## Applies one hit from plan_shot. Organs get their wound channel; bones only a puff of bone dust,
+## since which bones break is decided by the cone between the entry and exit wounds (break_cone).
 static func apply(gore: GoreComponent, hit: Dictionary, dir: Vector3) -> void:
 	if hit.kind == "bone":
-		fracture(gore, hit.node, hit.entry, dir)
 		_burst(gore, hit.entry, dir, Color(0.85, 0.8, 0.7), 18)
 	else:
 		wound_organ(gore, hit.node, hit.entry, hit.exit)
@@ -490,3 +492,128 @@ static func _burst(gore: GoreComponent, at: Vector3, dir: Vector3, col: Color, a
 	p.global_position = at
 	p.emitting = true
 	gore._free_later(p, 2.0 * maxf(Engine.time_scale, 0.02))
+
+# ------------------------------------------------------------------------------ cone of damage
+
+## Bones that reach into the cone from `a` (radius ra, the entry wound) to `b` (radius rb, the exit
+## wound): [{node, impact, s (0..1 along the cone)}], ordered from the entry.
+static func cone_bones(gore: GoreComponent, a: Vector3, b: Vector3, ra: float, rb: float) -> Array:
+	var out := []
+	var axis := b - a
+	var length := axis.length()
+	if length < 1e-4:
+		return out
+	var d := axis / length
+	for mi in bone_nodes(gore):
+		if mi.get_meta("broken", false) or mi.mesh == null or not gore.skeleton.is_ancestor_of(mi):
+			continue
+		var gx := mi.global_transform
+		if not (gx * mi.mesh.get_aabb()).grow(rb).intersects_segment(a, b):
+			continue
+		var best := -1.0
+		var best_p := Vector3.ZERO
+		for v in _sample_verts(mi.mesh):
+			var p := gx * v
+			var t := (p - a).dot(d)
+			if t < 0.0 or t > length:
+				continue
+			var r := lerpf(ra, rb, t / length)
+			if (p - a - d * t).length() <= r and (best < 0.0 or t < best):
+				best = t
+				best_p = p
+		if best >= 0.0:
+			out.append({"node": mi, "impact": best_p, "s": best / length})
+	out.sort_custom(func(x, y): return x.s < y.s)
+	return out
+
+
+## Breaks every bone in the cone (see cone_bones). With `eject`, the fragments inside the cone are
+## blown out through the exit wound as debris. Returns the anatomical names of the bones broken.
+static func break_cone(gore: GoreComponent, a: Vector3, b: Vector3, ra: float, rb: float, dir: Vector3, eject := true) -> Array:
+	var names := []
+	var budget := [MAX_EJECTED]
+	for e in cone_bones(gore, a, b, ra, rb):
+		names.append(_piece_name(e.node.get_meta("pid", "")))
+		break_bone(gore, e.node, e.impact, dir, a, b, ra, rb, eject, budget)
+	return names
+
+
+## Breaks one bone piece at `impact` and, with `eject`, blows the fragments that lie inside the cone
+## (a..b, radii ra..rb) out along the shot as debris (up to budget[0], which is decremented).
+static func break_bone(gore: GoreComponent, mi: MeshInstance3D, impact: Vector3, dir: Vector3, a: Vector3, b: Vector3,
+		ra: float, rb: float, eject: bool, budget := [MAX_EJECTED]) -> void:
+	if fracture(gore, mi, impact, dir) == 0 and not mi.get_meta("broken", false):
+		return
+	_burst(gore, impact, dir, Color(0.85, 0.8, 0.7), 18)
+	if not eject:
+		return
+	var holder := mi.get_meta("broken_node") as Node3D
+	if holder == null:
+		return
+	var axis := b - a
+	var length := maxf(axis.length(), 1e-4)
+	var d := axis / length
+	var max_vol := 0.0
+	for c in holder.get_children():
+		var bx := (c as MeshInstance3D).mesh.get_aabb()
+		max_vol = maxf(max_vol, bx.size.x * bx.size.y * bx.size.z)
+	for c in holder.get_children():
+		if budget[0] <= 0:
+			return
+		var cmi := c as MeshInstance3D
+		if cmi == null or not cmi.visible:
+			continue
+		var bx := cmi.mesh.get_aabb()
+		var centre := cmi.global_transform * bx.get_center()
+		var t := clampf((centre - a).dot(d), 0.0, length)
+		var r := lerpf(ra, rb, t / length) * 1.3
+		# Out go the splinters shattered at the impact, and any piece lying in the cone.
+		var splinter := bx.size.x * bx.size.y * bx.size.z < max_vol * 0.3 and centre.distance_to(impact) < r * 3.0
+		if not splinter and (centre - a - d * t).length() > r:
+			continue
+		_eject(gore, cmi, centre, dir)
+		budget[0] -= 1
+
+
+## A bone fragment blown out of the body: a small rigid body in the world, visible from outside.
+static func _eject(gore: GoreComponent, cmi: MeshInstance3D, centre: Vector3, dir: Vector3) -> void:
+	var body := RigidBody3D.new()
+	body.name = "BoneFragment"
+	body.collision_layer = gore.debris_layer
+	body.collision_mask = gore.ground_mask
+	body.mass = 0.02
+	var piece := MeshInstance3D.new()
+	piece.mesh = cmi.mesh
+	for si in cmi.mesh.get_surface_count():
+		piece.set_surface_override_material(si, GoreBones.bone_material() if si == 0 else inner_material())
+	body.add_child(piece)
+	var shape := CollisionShape3D.new()
+	var sph := SphereShape3D.new()
+	var size := (cmi.global_basis * cmi.mesh.get_aabb().size).abs()
+	sph.radius = clampf(minf(size.x, minf(size.y, size.z)) * 0.5, 0.002, 0.02)
+	shape.shape = sph
+	body.add_child(shape)
+	gore._fx_root().add_child(body, true)
+	body.global_position = centre
+	piece.global_transform = cmi.global_transform
+	cmi.visible = false   # it left the body
+	var spread := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.35
+	body.linear_velocity = (dir.normalized() + spread).normalized() * randf_range(3.0, 8.0) + Vector3.UP * 0.6
+	body.angular_velocity = Vector3(randf_range(-25, 25), randf_range(-25, 25), randf_range(-25, 25))
+	if gore.debris_lifetime > 0.0:
+		gore._free_later(body, gore.debris_lifetime)
+
+
+## Up to ~300 of a mesh's vertices (enough to test whether a bone reaches into the cone).
+static func _sample_verts(m: Mesh) -> PackedVector3Array:
+	var id := m.get_instance_id()
+	if not _verts.has(id):
+		var all := PackedVector3Array()
+		for si in m.get_surface_count():
+			all.append_array(m.surface_get_arrays(si)[Mesh.ARRAY_VERTEX])
+		var step := maxi(1, all.size() / 300)
+		var out := PackedVector3Array()
+		for i in range(0, all.size(), step):
+			out.append(all[i])
+		_verts[id] = out
+	return _verts[id]
