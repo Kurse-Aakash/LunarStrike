@@ -1,0 +1,45 @@
+# MakeHuman showcase
+
+`showcase.tscn` loads `makehuman_male.glb` at runtime, adds `GoreComponent` and `GoreRagdollBuilder`,
+and plays a scripted sequence of hits, a dismemberment and a ragdoll death (about 20 seconds).
+
+## How the character was made (Blender + MPFB)
+
+`make_male.py` runs in Blender 4.2+ (or `pip install bpy`) with the MPFB extension installed:
+
+```
+python make_male.py makehuman_male.glb \
+    clothes/male_casualsuit03/male_casualsuit03.mhclo clothes/shoes02/shoes02.mhclo \
+    Hair:hair/short02/short02.mhclo Eyebrows:eyebrows/eyebrow001/eyebrow001.mhclo \
+    Eyelashes:eyelashes/eyelashes01/eyelashes01.mhclo
+```
+
+It:
+- creates the basemesh with male macros;
+- adds the `game_engine` rig and MakeHuman's eyes;
+- fits each clothing asset to the body with MPFB, carrying the rig weights over;
+- rebuilds each asset's material from its `.mhmat` (diffuse, normal, alpha);
+- bakes the body shape;
+- exports a skinned `.glb`.
+
+Set `SKIN=path/to/skin_diffuse.png` to use a skin texture, and `RENDER=preview.png` to also get a Cycles render.
+
+The clothes, hair and skin here came from MakeHuman 1.1's system assets (Ubuntu's `makehuman-data` package).
+That package stores meshes in a compiled `.npz` form; `npz2obj.py` rebuilds the `.obj` files that the `.mhclo` files expect.
+If you install MPFB's official "MakeHuman system assets" pack instead, you can skip that step and point the script at its `.mhclo` files.
+
+## Kill cam demo
+
+`killcam_demo.tscn`: a scope view, the shot, then the x-ray kill cam. Set `SHOT` to `chest`, `head` or `hip`
+(the hip shot is forced to ricochet off the femur into the bladder).
+
+```
+SHOT=head godot --path . --rendering-driver opengl3 --rendering-method gl_compatibility \
+    --write-movie out/f.png --fixed-fps 30 res://showcase/killcam_demo.tscn
+```
+
+## Wounds demo
+
+`wounds_demo.tscn` plays a through-and-through chest shot in slow motion (back-spatter, exit spray, torn
+shirt and tissue), then a thigh shot that opens the femoral artery (pulsing spurts), then close-ups of
+the exit and entry wounds.

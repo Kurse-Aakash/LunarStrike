@@ -1,0 +1,20 @@
+config_version=5
+
+[application]
+config/name="LunarStrike"
+run/main_scene="res://fps/fps_demo.tscn"
+config/features=PackedStringArray("4.5")
+
+[threading]
+
+; Godot sizes the worker pool to the CPU count; on 2-core machines shader compilation can starve it
+; (the kill cam compiles several shaders at once), so keep a few more threads.
+
+worker_pool/max_threads=6
+
+[physics]
+
+3d/physics_engine="Jolt Physics"
+; More solver steps keep the ragdoll joints within their limits.
+jolt_physics_3d/simulation/velocity_steps=24
+jolt_physics_3d/simulation/position_steps=8

@@ -1,0 +1,207 @@
+## Self-test for GoreInternals (shot tracing, fracture, organ damage, lethality) and GoreKillCam,
+## on the MakeHuman character (needs res://makehuman_male.glb).
+## Run:  godot --headless --path <project> -s res://gore/tests/test_internals.gd
+extends SceneTree
+
+const GLB := "res://makehuman_male.glb"
+
+var fails := 0
+
+
+func check(cond: bool, msg: String) -> void:
+	print(("PASS  " if cond else "FAIL  ") + msg)
+	if not cond:
+		fails += 1
+
+
+func _initialize() -> void:
+	run.call_deferred()
+
+
+func frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+
+func names(hits: Array) -> Array:
+	return hits.map(func(h): return h.name)
+
+
+func organ_centre(gore: GoreComponent, nm: String) -> Vector3:
+	var box := AABB()
+	var first := true
+	for mi in GoreInternals.organ_nodes(gore):
+		if mi.get_meta("organ", "") == nm:
+			var b := mi.global_transform * mi.mesh.get_aabb()
+			box = b if first else box.merge(b)
+			first = false
+	return box.get_center()
+
+
+func piece(gore: GoreComponent, contains: String) -> MeshInstance3D:
+	for mi in GoreInternals.bone_nodes(gore):
+		if GoreInternals._piece_name(mi.get_meta("pid")) == contains:
+			return mi
+	return null
+
+
+func run() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	current_scene = world
+	var ground := StaticBody3D.new()
+	var gs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(20, 0.2, 20)
+	gs.shape = box
+	gs.position = Vector3(0, -0.1, 0)
+	ground.add_child(gs)
+	world.add_child(ground)
+	var cam := Camera3D.new()
+	world.add_child(cam)
+	cam.current = true
+
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	check(doc.append_from_file(ProjectSettings.globalize_path(GLB), state) == OK, "character loads")
+	var model: Node3D = doc.generate_scene(state)
+	var character := Node3D.new()
+	world.add_child(character)
+	character.add_child(model)
+	var skel: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
+	var gore := GoreComponent.new()
+	gore.max_health = 200.0
+	character.add_child(gore)
+	await frames(4)
+	GoreRagdollBuilder.build(gore)
+	GoreInternals.ensure(gore)
+	await frames(3)
+
+	# --- data -----------------------------------------------------------------------------
+	check(GoreInternals._frac.size() >= 80, "fracture variants loaded for %d bones" % GoreInternals._frac.size())
+	check(GoreInternals._frac_meshes.size() >= 1000, "fracture chunks loaded (%d)" % GoreInternals._frac_meshes.size())
+	var bones := GoreInternals.bone_nodes(gore)
+	var organs := GoreInternals.organ_nodes(gore)
+	check(bones.size() > 150, "anatomical bone pieces traced (%d)" % bones.size())
+	check(organs.size() > 10 and organs.all(func(o): return (o.material_override as ShaderMaterial) != null),
+			"organs built with the damage shader (%d)" % organs.size())
+	check(organs.all(func(o): return not o.visible), "internals hidden by default")
+
+	# --- tracing --------------------------------------------------------------------------
+	var hc := organ_centre(gore, "heart")
+	var hits := GoreInternals.trace_segment(gore, hc + Vector3(-0.3, 0, 0), hc + Vector3(0.3, 0, 0))
+	var hn := names(hits)
+	check(hn.has("heart") and hn.has("lung_l") and hn.has("lung_r"), "trace through the chest: " + str(hn))
+	var sorted := true
+	for i in range(1, hits.size()):
+		sorted = sorted and hits[i].t_in >= hits[i - 1].t_in
+	check(sorted, "hits ordered along the shot")
+	check(hits.all(func(h): return h.t_out >= h.t_in), "each hit has its exit after its entry")
+	var bc := organ_centre(gore, "bladder")
+	check(names(GoreInternals.trace_segment(gore, bc + Vector3(-0.3, 0.012, 0), bc + Vector3(0.3, 0.012, 0))).has("bladder"),
+			"small-triangle organ found (bladder, off-centre line)")
+	var brc := organ_centre(gore, "brain")
+	var hh := names(GoreInternals.trace_segment(gore, brc + Vector3(0.3, 0, 0), brc + Vector3(-0.3, 0, 0)))
+	check(hh.has("brain") and hh.filter(func(n): return n.contains("parietal") or n.contains("temporal")).size() >= 2,
+			"head shot passes skull, brain, skull: " + str(hh))
+	var t0 := Time.get_ticks_usec()
+	for i in 20:
+		GoreInternals.trace_segment(gore, hc + Vector3(-0.3, 0.01 * i, 0.2), hc + Vector3(0.3, 0.01 * i, -0.2))
+	var per := (Time.get_ticks_usec() - t0) / 20000.0
+	check(per < 8.0, "trace cost %.2f ms per shot" % per)
+
+	# --- shot planning / ricochet ----------------------------------------------------------
+	var straight := GoreInternals.plan_shot(gore, hc + Vector3(-0.3, 0, 0), Vector3.RIGHT, 0.6)
+	check(not straight.ricochet and straight.path.size() == 2, "no ricochet unless asked")
+	var hip := skel.global_transform * skel.get_bone_global_pose(skel.find_bone("thigh_r")).origin
+	var rd := Vector3(0.3, 0.04, -1.0).normalized()
+	var rshot := GoreInternals.plan_shot(gore, hip - rd * 0.15, rd, 0.4, 1.0, 0, Vector3(1.0, 0.1, 0.0))
+	var femur_hits := names(rshot.hits).filter(func(n): return n == "right femur").size()
+	check(rshot.ricochet and rshot.path.size() == 3, "forced ricochet bends the path")
+	check(femur_hits == 1, "the glanced bone is hit once (%d)" % femur_hits)
+	var abdo := ["bladder", "colon", "small_intestine"]
+	check(names(rshot.hits).any(func(x): return abdo.has(x)), "deflected round reaches the lower abdomen: " + str(names(rshot.hits)))
+
+	# --- fracture ---------------------------------------------------------------------------
+	var femur := piece(gore, "left femur")
+	check(femur != null, "left femur piece found")
+	var fp: Vector3 = femur.global_transform * femur.mesh.get_aabb().get_center()
+	var n := GoreInternals.fracture(gore, femur, fp, Vector3.FORWARD)
+	var holder: Node3D = femur.get_meta("broken_node") if femur.has_meta("broken_node") else null
+	check(n >= 5, "femur breaks into %d chunks" % n)
+	check(not femur.visible and holder != null and holder.get_child_count() == n, "intact femur swapped for its chunks")
+	check(GoreInternals.fracture(gore, femur, fp, Vector3.FORWARD) == 0, "a broken bone doesn't break again")
+	var t1 := Time.get_ticks_usec()
+	var tib := piece(gore, "left tibia")
+	GoreInternals.fracture(gore, tib, tib.global_transform * tib.mesh.get_aabb().get_center(), Vector3.FORWARD)
+	check((Time.get_ticks_usec() - t1) / 1000.0 < 10.0, "fracture swap cost %.2f ms" % ((Time.get_ticks_usec() - t1) / 1000.0))
+	var before := []
+	for c in holder.get_children():
+		before.append((c as Node3D).transform.origin)
+	await frames(20)
+	var moved := 0
+	for i in holder.get_child_count():
+		if (holder.get_child(i) as Node3D).transform.origin.distance_to(before[i]) > 0.005:
+			moved += 1
+	check(moved >= 1 and moved < holder.get_child_count(), "splinters fly, the remainder stays (%d of %d moved)" % [moved, holder.get_child_count()])
+	var top := femur.global_transform * (femur.mesh.get_aabb().position + femur.mesh.get_aabb().size * Vector3(0.5, 0.95, 0.5))
+	var pid: String = femur.get_meta("pid")
+	var vars: Array = GoreInternals._frac[pid]
+	var pick := func(p: Vector3) -> int:
+		var pl: Vector3 = femur.global_transform.affine_inverse() * p
+		var best := 0
+		for k in vars.size():
+			if pl.distance_to(Vector3(vars[k].c[0], vars[k].c[1], vars[k].c[2])) < pl.distance_to(Vector3(vars[best].c[0], vars[best].c[1], vars[best].c[2])):
+				best = k
+		return best
+	check(pick.call(top) != pick.call(fp), "impact position selects a different fracture variant")
+
+	# --- organ damage -----------------------------------------------------------------------
+	var heart: MeshInstance3D = organs.filter(func(o): return o.get_meta("organ") == "heart")[0]
+	GoreInternals.wound_organ(gore, heart, hc + Vector3(-0.05, 0, 0), hc + Vector3(0.05, 0, 0))
+	var mat := heart.material_override as ShaderMaterial
+	check(int(mat.get_shader_parameter("hole_count")) == 1, "wound channel added to the heart")
+	await frames(12)
+	check((mat.get_shader_parameter("hole_a")[0] as Vector4).w > 0.005, "wound channel opened")
+	var r1 := GoreInternals.report(GoreInternals.trace_segment(gore, hc + Vector3(-0.3, 0, 0), hc + Vector3(0.3, 0, 0)))
+	check(r1.lethal and r1.damage_mult >= 8.0, "heart shot is lethal")
+	var r2 := GoreInternals.report(rshot.hits)
+	check(not r2.lethal and r2.organs.size() > 0, "lower abdominal shot is not instantly lethal " + str(r2.organs))
+
+	# --- kill cam ---------------------------------------------------------------------------
+	var kc := GoreKillCam.new()
+	kc.approach_time = 0.2
+	kc.close_time = 0.2
+	kc.inside_speed = 2.0
+	kc.hold_time = 0.1
+	kc.recover_time = 0.2
+	world.add_child(kc)
+	var brain := organ_centre(gore, "brain")
+	var res := {}
+	kc.finished.connect(func(r): res.merge(r))
+	kc.play(gore, brain + Vector3(25, 0.3, 3), brain, 60.0, {"ricochet_chance": 0.0})
+	check(Engine.time_scale < 0.1, "kill cam slows time")
+	for i in 400:
+		await process_frame
+		if not res.is_empty():
+			break
+	check(not res.is_empty(), "kill cam finished")
+	check(res.get("organs", []).has("brain") and res.get("killed", false), "head shot kill: " + str(res.get("organs")))
+	check(absf(Engine.time_scale - 1.0) < 1e-4, "time scale restored")
+	check(gore.enable_dismemberment and gore._severed.is_empty(), "nothing severed during the kill cam")
+	check(organs.all(func(o): return not o.visible) and cam.current, "x-ray and camera restored")
+	await physics_frame
+	var neck := skel.find_bone("neck_01")
+	var pel := skel.find_bone("pelvis")
+	var rest_len := skel.get_bone_global_rest(neck).origin.distance_to(skel.get_bone_global_rest(pel).origin)
+	for i in 150:
+		await physics_frame
+	var mx := 0.0
+	for pb in skel.find_children("*", "PhysicalBone3D", true, false):
+		mx = maxf(mx, (pb as PhysicalBone3D).linear_velocity.length())
+	var now_len := (skel.get_bone_global_pose(neck).origin).distance_to(skel.get_bone_global_pose(pel).origin)
+	check(mx < 10.0, "ragdoll stable after the kill (max speed %.2f m/s)" % mx)
+	check(absf(now_len - rest_len) < 0.05, "ragdoll keeps its proportions (%.3f vs %.3f m)" % [now_len, rest_len])
+
+	print("%d failure(s)" % fails)
+	quit(1 if fails > 0 else 0)

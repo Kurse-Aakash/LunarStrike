@@ -1,0 +1,243 @@
+# Gore system for Godot 4 (MakeHuman / MPFB characters)
+
+For a playable first-person controller and shooting range that use all of this, see `fps/`.
+
+Hit-location wounds, bleeding, blood spurts, floor splats and limb severing for a skinned character.
+Requires **Godot 4.3 or newer** (tested on 4.5.1, in both Forward+ and Compatibility).
+
+## What's in the folder
+
+| File | What it does |
+|---|---|
+| `gore_component.gd` | The `GoreComponent` node. Add it to a character. |
+| `gore_overlay.gdshader` | Draws the wounds, blood, drips and bruises on top of your existing materials. |
+| `gore_dismember_modifier.gd` | Hides severed limbs after animation runs. Created automatically. |
+| `gore_anatomy.gd`, `anatomy/` | Real bone and organ meshes (BodyParts3D, CC BY 4.0, see `anatomy/CREDITS.md`). They're fitted onto your rig when the game starts: limb bones joint to joint, and the torso, skull and organs scaled to the body. |
+| `gore_bones.gd` | Generates an anatomical skeleton fitted to the rig and body (skull, spine, ribcage, pelvis, limb bones, hands and feet). Cut limbs and stumps show real bone ends. |
+| `gore_organs.gd` | Generates internal organs fitted to the torso and head (brain, lungs, heart, airway, oesophagus, aorta, liver, stomach, spleen, pancreas, kidneys, intestines, bladder). `GoreOrgans.build(gore, visible)`. |
+| `gore_ragdoll_builder.gd` | Optional: builds a ragdoll from the hitboxes with one call: one body per major segment, anatomical joint limits (knees and elbows are hinges; hips, shoulders, ankles, wrists, neck and spine have their normal ranges), and body parts that collide with each other so the corpse can't fold through itself. |
+| `gore_blood.gd` | `GoreBlood`: wound sprays (entry back-spatter, exit spray with mist and tissue fragments, slash fans), pulsing arterial bleeds, and splats where droplets land. |
+| `gore_tearout.gd`, `gore_tearout.gdshader` | `GoreTearout`: torn skin or clothing and tissue at bullet wounds (flaps peeled outward around torn muscle and fat at exits, a small puncture at entries). |
+| `gore_internals.gd` | `GoreInternals`: traces a shot through the bones and organs, breaks bones with pre-baked fracture variants, opens wound channels in organs, and reports what was hit (per-organ lethality). |
+| `gore_killcam.gd` | `GoreKillCam`: the slow-motion x-ray kill cam (chase cam, x-ray switch, bullet path through the body, effects as it passes, then the kill). |
+| `gore_fx_animator.gd` | Plays splinters and organ wounds on unscaled time, so they stay watchable in slow motion. Created automatically. |
+| `gore_organ_damage.gdshader`, `gore_bone_cut.gdshader`, `gore_killcam_skin.gdshader` | Organ wound channels and swelling; the kill cam's cutaway; the x-ray skin. |
+| `anatomy/fracture.glb`, `anatomy/fracture.json`, `anatomy/bp3d_fracture.py` | Fracture variants for 81 bones (1,131 chunks), and the Blender script that bakes them. |
+| `gore_test_shooter.gd` | Attach to a `Camera3D` and click on characters to test. |
+| `demo/gore_demo.tscn` | Try it right away: open the scene and press F6. |
+| `tests/test_gore.gd` | Self-test (43 checks): `godot --headless --path . -s res://gore/tests/test_gore.gd` |
+| `tests/test_ragdoll.gd` | Ragdoll joint-limit test: kills the character, optionally hits every limb with random twists (`KICK=6`), and measures each joint's flexion, side-bend and twist. |
+| `tests/test_internals.gd` | Self-test for internal damage and the kill cam, on the MakeHuman male (35 checks). |
+
+## 1. Export the character from MakeHuman / Blender
+
+1. In MakeHuman, or in Blender with the **MPFB** add-on, give the character the **"Game engine"** skeleton.
+2. In Blender: **File → Export → glTF 2.0 (.glb)**. Under *Data → Armature*, leave *Export Deformation Bones Only* on. Include any animations you want.
+3. Drop the `.glb` into your Godot project and add it to a character scene.
+
+Hitbox placement comes from bone names, so other skeletons work too: MakeHuman's default rig (`upperarm01.L`…) and Mixamo (`mixamorig:LeftForeArm`…) are both recognised.
+
+## 2. Add the component
+
+```
+Player (CharacterBody3D)
+├── CollisionShape3D
+├── MyMakeHumanModel (imported .glb)
+│   └── Skeleton3D
+│       └── Body (MeshInstance3D) …
+└── GoreComponent          ← add this (Add Child Node → GoreComponent)
+```
+
+That's all the setup. At startup it finds the skeleton and the skinned meshes, then builds capsule hitboxes sized to fit the mesh.
+
+**Physics layers:** by default the hitboxes go on **layer 6**.
+- Weapon raycasts must include layer 6.
+- The character's movement capsule and any ragdoll bones should *not* collide with layer 6.
+
+Turn on **Debug Show Hitboxes** in the inspector to see them.
+
+## 3. Call it from your weapons
+
+```gdscript
+var hit := get_world_3d().direct_space_state.intersect_ray(query)
+if hit:
+	var gore := GoreComponent.from_collider(hit.collider)
+	if gore:
+		gore.apply_hit(hit.position, hit.normal, damage,
+				GoreComponent.WoundType.BULLET,   # or SLASH / BLUNT
+				hit.collider,                      # tells it exactly which bone was hit
+				swing_direction)                   # optional: angle of a slash, in world space
+```
+
+For melee using an `Area3D` or `ShapeCast3D`, pass the contact point, normal and collider in the same way.
+
+### Signals and other calls
+
+```gdscript
+gore.hit_registered.connect(func(region, bone, dmg, type): ...)   # e.g. "head", "arm_lower_l"
+gore.region_severed.connect(func(region): ...)
+gore.died.connect(_on_died)
+
+gore.health                          # overall health
+gore.get_region_health("leg_upper_l")
+gore.sever_region("hand_r")          # scripted dismemberment (finishers, traps…)
+gore.clear_wounds()                  # on respawn
+```
+
+## How hit location drives the effects
+
+| What it uses | Effect |
+|---|---|
+| **Bone hit** | Region damage multiplier on overall health (head ×2.5, neck ×1.8, limbs ×0.5–0.9). Each limb also has its own health, which takes raw damage. When it runs out, the limb is severed at that joint. |
+| **Exact hit point** | Where the wound is drawn. Hits land on the capsule hitboxes, so the point is first snapped onto the actual skin or clothing surface. It's stored in rest-pose space, so it stays on the body through every animation, and on the limb if that limb is later cut off. |
+| **Surface normal** | Direction of the blood spurt. |
+| **Which way was down when hit** | Direction the blood runs. Drips grow over time, then darken as they dry. |
+| **Damage** | Wound size, how long it bleeds, size of the floor splat. |
+| **Wound type** | Bullet: round entry wound with splatter. Slash: a cut along `swing_dir` that severs limbs 1.7× faster. Blunt: a bruise, no bleeding. |
+
+To change damage multipliers, limb health or which regions can be severed, edit `REGION_DEFAULTS` at the top of `gore_component.gd`.
+
+## Dismemberment
+
+When a limb is severed:
+- Its triangles are cut out of every mesh (skin and clothing) in their **current pose** and dropped as a `RigidBody3D`. The piece keeps your textures and any wounds already on it.
+- The same triangles are removed from the character, so the stump and the piece share one open seam (the vertices skinned half to the limb, half to the body).
+- Each opening gets a cap fitted to the actual open edge (the outermost layer, usually clothing) in its current pose. The cap's plane is tilted to match the cut, its outline follows the edge, and it's shrunk to 96% (`CAP_INSET`) so it sits just inside the surface. It shows muscle with a fat layer at the rim.
+- The anatomical bones (`GoreBones`) go with the limb. Their cut ends stick out of both the stump and the piece, with marrow showing in the cut face: the humerus from an elbow stump, the radius and ulna from the forearm.
+- The cut limb's root bone is held still relative to its parent, so the stump's edge doesn't move.
+- The stump bleeds.
+
+Set `show_bones = true` to see the anatomical skeleton, for example in an x-ray view.
+
+**Double-sided clothing:** game clothing is a single surface, normally drawn from the outside only, so a cut sleeve's inside would look see-through. With `double_sided` on (the default), skin and clothing materials are drawn from both sides.
+- Cutting the upper arm after the forearm is already gone still works: the new piece gets a cap at the elbow.
+
+On death, if the skeleton has a **PhysicalBoneSimulator3D**, the ragdoll starts automatically. You can create one in the editor (*Skeleton3D → Create Physical Skeleton*), or call `GoreRagdollBuilder.build(gore)` once the component has set up (after a frame). Hitboxes keep following the bones, so you can still hit the corpse.
+
+## Hair and transparent clothing
+
+The overlay also draws on hair and eyelashes. Hair cards work best with **alpha scissor** or **alpha blend + depth pre-pass**.
+
+## Renderer notes
+
+- **Forward+ / Mobile:** floor splats are real `Decal`s.
+- **Compatibility:** decals aren't supported, so a flat textured quad is used instead.
+
+## Limits to know about
+
+- Clothing meshes get wounds too: blood shows on the clothes, and on the skin underneath where the skin is exposed.
+- Up to **16 wounds per mesh**. When a 17th lands, the oldest disappears, and hits close to an existing wound enlarge it instead.
+- A drip keeps the direction that was down at the moment of the hit. It doesn't re-flow if the limb later rotates.
+- Caps are slightly domed discs fitted to the open edge, not a true boolean slice through the mesh.
+- The bones and most organs are real anatomical meshes (BodyParts3D) fitted to the rig. A few parts are simple stand-ins: the carpals, the first two neck vertebrae, the top of the breastbone, the small intestine and the cerebellum. Turn off `anatomical_meshes` to use the fully procedural shapes instead.
+- `anatomy.json` and `fracture.json` are read with `FileAccess`. When you export the game, add `*.json` to the export preset's non-resource files filter.
+- The rest position is stored in the mesh's `CUSTOM0` channel. If one of your meshes already uses `CUSTOM0`, you'll get a warning.
+
+## X-ray and cross-section views
+
+`showcase/xray_section.gdshader` is an additive x-ray shader with an optional cut: a half-space
+(cutaway) or a thin slab (CT-style slice). The showcase scene uses it when run with the `SECTION`
+environment variable set to `full`, `coronal`, `sagittal` or `axial:<height in metres>`
+(see `_apply_section()` in `showcase.gd`).
+
+## Internal damage and the x-ray kill cam
+
+```gdscript
+# Gameplay only (no cinematic): what did the round hit inside?
+var shot := GoreInternals.plan_shot(gore, entry_point, shot_dir, 0.6, 0.3)   # 30% chance to glance off dense bone
+for h in shot.hits:
+	GoreInternals.apply(gore, h, shot_dir)         # break the bone / open the organ (invisible until shown)
+var r := GoreInternals.report(shot.hits)            # {lethal, damage_mult, bleed_mult, organs, bones}
+
+# Or the full kill cam:
+var kc := GoreKillCam.new()
+add_child(kc)
+kc.play(gore, muzzle_position, aim_point, 60.0)     # options: ricochet_chance, seed, deflect_hint, side
+var report = await kc.finished
+```
+
+How it stays cheap:
+
+- **Fractures are baked offline.** `anatomy/bp3d_fracture.py` (Blender) Voronoi-fractures 81 bones into 2–3
+  variants each. Every variant has small splinter cells clustered round an impact point and a few big cells
+  for the rest of the bone. Every character shares the same chunks, placed with the same per-bone fit as
+  the intact bone.
+- **A hit is a swap.** The variant whose impact point is nearest the hit replaces the intact piece. Splinters
+  near the impact fly off kinematically, while the big pieces open slightly along the cracks. Nothing is
+  simulated. This measured 0.4 ms per bone here.
+- **The trace is cheap.** It checks each piece's bounding box, then runs a BVH segment test per candidate
+  (`TriangleMesh`, cached per mesh). This measured 0.9 ms per shot through the chest, in GDScript.
+- **Organ damage is a shader.** Up to 6 wound channels per organ (a capsule along the path) cut the surface
+  open, back faces show wet tissue, and the tissue bulges briefly (temporary cavity).
+- **Internals stay hidden** except during the kill cam, or when you show them.
+- **The kill cam** slows `Engine.time_scale` to 0.02 and drives its own camera and effects on unscaled time.
+  Health and dismemberment are held until the end. Then a lethal organ (heart, brain, aorta) kills, and the
+  corpse ragdolls as time ramps back up. `cutaway` removes tissue between the camera and the bullet path so
+  the damage behind ribs or skull can be seen.
+
+Tune lethality in `GoreInternals.ORGAN_EFFECTS` and the ricochet bones in `RICOCHET_BONES`.
+
+Engine notes, from testing on a 2-core machine with software rendering (lavapipe):
+
+- **Use Jolt physics** (Project Settings → Physics → 3D → Physics Engine), which this project sets. With
+  Godot Physics, a ragdoll that starts in some poses can blow up when time ramps back to normal speed. The
+  ragdoll now also re-checks which parts overlap at the moment of death
+  (`GoreRagdollBuilder.refresh_exceptions`), so arms resting on the thighs don't get shoved apart.
+- **Shader compilation deadlock.** On that machine, Forward+ (Vulkan) deadlocked while compiling the kill
+  cam's shaders. Raising `threading/worker_pool/max_threads` helped only sometimes. The Compatibility renderer
+  ran fine, and the demo video was rendered with it. Real GPUs with more cores weren't tested.
+- **Godot's triangle tests reject tiny triangles.** `TriangleMesh` and `Geometry3D` miss hits on
+  millimetre-sized triangles because they use a fixed epsilon. The trace therefore builds its BVH at 100×
+  scale.
+
+## Blood, torn tissue and arterial bleeding
+
+`apply_hit()` takes an optional last argument, `exit_wound`. For a round that passes through, call it
+twice: once at the entry (normal facing the shooter), and once at the exit with the normal along the
+bullet's path and `exit_wound = true`:
+
+```gdscript
+gore.apply_hit(entry_pos, -shot_dir, 60.0, GoreComponent.WoundType.BULLET, entry_collider)
+gore.apply_hit(exit_pos, shot_dir, 45.0, GoreComponent.WoundType.BULLET, null, Vector3.ZERO, true)
+```
+
+- **Entry:** a fine back-spatter mist and small droplets thrown back towards the shooter, and a small
+  puncture with a raw lip.
+- **Exit:** a cone of droplets of mixed sizes and shades, some stretched along their flight, plus mist and
+  tissue fragments. The skin, or the clothing on top of it, tears into flaps that peel outward. Skin flaps
+  show raw fat underneath; cloth flaps stay fabric but get darker and blood-soaked. In the middle is torn
+  muscle and fat, with the dark wound channel at its centre. The flaps burst open over about 0.2 s.
+- **Severe wounds in the neck, thigh or upper arm** (`ARTERIAL_REGIONS`), severed stumps, and kill-cam
+  shots through the heart or aorta get a **pulsing arterial jet**. It spurts at heart rate and weakens as
+  pressure drops, much faster once the character is dead. A dribble continues between beats.
+  `gore.bleed_arterial(pos, normal, severity, seconds)` starts one directly.
+- **Droplets that reach the ground leave small splats**, timed to when they land. The landing spots are
+  worked out ballistically, with no physics.
+- **In slow motion,** blood plays at `GoreBlood.slowmo_pace` (8%) of real speed instead of freezing.
+
+Turn the torn tissue off with `show_tearout = false`. Everything uses CPU particles, so it looks the same
+in Forward+ and Compatibility.
+
+## Ragdoll joint limits
+
+Each joint is a 6-DOF joint whose X axis is the joint's flexion axis, set from the rig in its rest pose.
+Its range is in `GoreRagdollBuilder.JOINTS`, as [extension, flexion, adduction, abduction, twist]. For
+example, knees bend 0–140° backwards only, and hips flex 110° but extend only 15°. Measured with
+`tests/test_ragdoll.gd`:
+
+- **Flexion and extension are held for every joint.** The knees stayed within 0–125° and the hips and
+  shoulders within their ranges. Under load (a straight arm or leg taking the body's weight), joints give up
+  to about 10° past the limit. That's about the same as normal elbow and knee hyperextension.
+- **Knees and elbows are true hinges.** Side-bend and twist stayed under about 4°.
+- **Side-bend and twist on hips, shoulders, wrists, ankles, neck and spine are approximate.** Jolt
+  (through Godot's joint interface) limits those two together as one symmetric cone. That cone blends them
+  when the joint is strongly flexed, and it can't do asymmetric side-bend, so abduction gets the average of
+  its two sides. With random 6 rad/s kicks to every limb, they overshot by up to about 20°. They held in
+  ordinary falls.
+- **Ankles** are limited to 20° of dorsiflexion, so with the body's weight on the feet they stop at a
+  realistic 30–35°.
+- **Build the ragdoll with the character in its rest pose.** Limits are measured from the pose it's built
+  in.
+
+This project sets Jolt's solver to 24 velocity and 8 position steps. Fewer steps let locked axes slip
+noticeably.

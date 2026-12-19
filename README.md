@@ -1,0 +1,38 @@
+# LunarStrike
+
+A Godot 4.5 gore and ballistics system for MakeHuman characters, with a basic first-person shooter controller.
+
+- **`fps/`:** first-person controller (`FPSPlayer`) and a shooting range. This is the main scene: open the
+  project and press F5. Controls are in [`fps/README.md`](fps/README.md).
+- **`gore/`:** the gore system:
+  - hit-location wounds and bleeding;
+  - realistic blood sprays and pulsing arterial bleeds;
+  - torn skin, clothing and tissue at entry and exit wounds;
+  - dismemberment;
+  - an anatomical skeleton and organs;
+  - organ damage and bone fracture;
+  - a Sniper Elite-style x-ray kill cam;
+  - a ragdoll with anatomical joint limits.
+
+  See [`gore/README.md`](gore/README.md).
+- **`showcase/`:** scripted demo scenes (kill cam, wounds, x-ray sections) and the scripts that built the
+  character in Blender with MPFB. See [`showcase/README.md`](showcase/README.md).
+
+## Requirements
+
+Godot **4.5** or newer. The project uses Jolt Physics, set in `project.godot`.
+
+## Tests
+
+```
+godot --headless --path . -s res://gore/tests/test_gore.gd        # wounds, severing (43 checks)
+godot --headless --path . -s res://gore/tests/test_internals.gd   # organs, fracture, kill cam (35)
+godot --headless --path . -s res://gore/tests/test_ragdoll.gd     # joint limits (34)
+godot --headless --path . -s res://fps/test_fps.gd                # FPS controller (12)
+```
+
+## Credits
+
+- **Character:** made with MakeHuman / MPFB. MakeHuman's system assets are CC0.
+- **Anatomy:** bone and organ meshes from BodyParts3D, © The Database Center for Life Science, CC BY 4.0.
+  See [`gore/anatomy/CREDITS.md`](gore/anatomy/CREDITS.md).

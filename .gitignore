@@ -1,0 +1,6 @@
+# Godot
+.godot/
+*.translation
+export_presets.cfg
+# Renders
+*.mp4
