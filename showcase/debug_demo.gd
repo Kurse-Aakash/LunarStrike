@@ -30,6 +30,10 @@ func _process(_delta: float) -> void:
 			player._cooldown = 0.0
 			player.fire()
 			_aim(chest + Vector3(0.0, -0.15, 0.0))
+	if frame == 10 and OS.get_environment("INNER") != "":
+		GoreDebug.show_capsules = false
+		player.global_position = Vector3(chest.x + 0.6, 0.05, chest.z + 1.0)
+		_aim(chest + Vector3(0.0, -0.25, 0.0))
 	if still_frames.has(frame):
 		_save.call_deferred(frame)
 	frame += 1

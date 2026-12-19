@@ -33,6 +33,7 @@ Requires **Godot 4.3 or newer** (tested on 4.5.1, in both Forward+ and Compatibi
 | `gore_inventory.gd` | `GoreInventory`: carried items with counts and a weight limit; the medical equipment table. |
 | `gore_medic.gd` | `GoreMedic`: timed treatments that need and use equipment from the medic's or the patient's inventory. |
 | `gore_debug.gd` | `GoreDebug`: the hitbox debug view (capsules, bone names, the last shot's path, cone and hits). |
+| `gore_volumes.gd` | `GoreVolumes`: the simple internal hit volumes (limb bone cylinders, organ ellipsoids). |
 | `gore_pickup.gd` | `GorePickup`: a supply crate you take items from (F). |
 | `tests/test_medical.gd` | Self-test for the medical simulation, inventory and treatments. |
 
@@ -140,6 +141,28 @@ The overlay also draws on hair and eyelashes. Hair cards work best with **alpha 
 - `anatomy.json` and `fracture.json` are read with `FileAccess`. When you export the game, add `*.json` to the export preset's non-resource files filter.
 - The rest position is stored in the mesh's `CUSTOM0` channel. If one of your meshes already uses `CUSTOM0`, you'll get a warning.
 
+## Internal hit volumes
+
+`internal_model` on the `GoreComponent` sets what a round is tested against once it's inside a hitbox.
+
+**Simple** (the default) uses these volumes:
+- **Major limb bones:** a cylinder for each humerus, radius, ulna, femur, tibia and fibula. Each is fitted
+  to the real bone mesh along its shaft, with a radius of about 1.2 times the shaft's (the femur's is 2 cm),
+  and rides its bone. A shot inside the cylinder strikes the bone: the real mesh breaks and fragments are
+  thrown. A shot through the thigh but outside the cylinder is muscle only.
+- **Organs:** an ellipsoid each for the left lung, right lung, heart, lower abdomen and brain, fitted to the
+  organ meshes. The brain stays so head shots can still kill. The lower abdomen covers the small
+  intestine, lower colon and bladder. It reports as `abdomen`, a serious internal bleed in the medical
+  model. A hit still opens a wound channel in the real organ underneath.
+- **Torso and skull bones** (ribs, cartilage, sternum, spine, pelvis, skull) are still traced exactly,
+  since they have no simple shape. Hand and foot bones aren't hit.
+
+Simple tracing is cheaper (0.3 ms a shot) and easier to read and tune.
+
+**Anatomical** traces every bone piece's and organ's triangles, as before.
+
+The volumes show in the debug view: bone cylinders in white, organs in colour.
+
 ## Debug view: hitboxes and shots
 
 Set `debug_show_hitboxes` on a `GoreComponent` (in the inspector or at runtime) to see its hitboxes. Every
@@ -163,7 +186,8 @@ The last shot is drawn too:
 
 Other ways to turn it on:
 - **All characters at once:** `GoreDebug.set_all(get_tree(), true)`.
-- **In the FPS controller:** F3.
+- **In the FPS controller:** F3 cycles through three states: hitboxes and internal volumes, internal
+  volumes only, off.
 - **From the start:** run the game with the environment variable `GORE_DEBUG=1`.
 
 `showcase/debug_demo.tscn` shows it on the range.

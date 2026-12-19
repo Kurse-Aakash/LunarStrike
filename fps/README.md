@@ -17,7 +17,7 @@ wired to the gore system. `fps_demo.tscn` is a shooting range with three MakeHum
 | E | Medical panel (treat the character under the crosshair, or yourself) |
 | I | Inventory |
 | F | Pick up a supply crate / take a downed character's medical kit |
-| F3 | Hitbox debug view |
+| F3 | Debug view: hitboxes + internal volumes → internal volumes only → off |
 | R | Reload the range (demo scene) |
 
 The input actions (`fps_*`) are added at startup if your project doesn't already define them, so you can
@@ -72,6 +72,9 @@ The range has two crates.
 The panel shows the body diagram (bleeding, tourniquets, fractures), heart rate, blood pressure, SpO2, blood
 volume and loss, haemorrhage class, pain, the arrest timer and the last events.
 
-**F3** toggles the hitbox debug view on every character: the capsules coloured by region and labelled by
-bone, and the last shot's path, cone and hits. See `gore/README.md` → Debug view. To start with it on,
+**F3** cycles the debug view on every character through three states:
+- the hitbox capsules (coloured by region and labelled by bone), with the internal volumes (bone
+  cylinders, organ ellipsoids) and the last shot's path, cone and hits;
+- the internal volumes and last shot only;
+- off. See `gore/README.md` → Debug view. To start with it on,
 run with `GORE_DEBUG=1`.

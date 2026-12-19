@@ -113,6 +113,11 @@ const EXCLUDE_KEYWORDS := [
 @export var exit_wound_scale := 2.5
 ## Below this damage a round stays in the body (no exit wound).
 @export var min_exit_damage := 20.0
+## What a round is tested against inside the body.
+##   SIMPLE: a cylinder per major limb bone and an ellipsoid each for the lungs, heart, lower abdomen
+##     and brain (GoreVolumes); the torso and skull bones are traced exactly.
+##   ANATOMICAL: every bone piece's and organ's triangles.
+@export_enum("Simple", "Anatomical") var internal_model := 0
 
 @export_group("Medical")
 ## Simulate the character's health ACE3-style (GoreMedical): wounds bleed, blood volume, heart
@@ -1334,12 +1339,7 @@ func apply_through_shot(entry: Vector3, exit: Vector3, dir: Vector3, damage: flo
 			GoreInternals.break_bone(self, h.node, h.entry, dir, entry, end, radii.x, r_end, has_exit, budget)
 	report["bones_broken"] = struck
 	# Organs in the cavity's reach (not on the path).
-	var cone_organs := []
-	for e in GoreInternals.cone_nodes(GoreInternals.organ_nodes(self), self, entry, end, radii.x, r_end):
-		var nm: String = e.node.get_meta("organ", "")
-		if nm != "" and not report.organs.has(nm) and not cone_organs.has(nm):
-			cone_organs.append(nm)
-	report["organs_cone"] = cone_organs
+	report["organs_cone"] = GoreInternals.cone_organs(self, entry, end, radii.x, r_end, report.organs)
 	if _debug:
 		_debug.draw_shot(entry, end, radii.x, r_end, shot.hits, has_exit)
 	if has_exit:

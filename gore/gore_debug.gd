@@ -14,6 +14,10 @@ const REGION_COLORS := {
 	"leg_upper": Color(0.7, 0.4, 1.0), "leg_lower": Color(1.0, 0.35, 0.85), "foot": Color(1.0, 0.65, 0.75),
 }
 
+## Show the outer hitbox capsules (off: only the internal volumes and the last shot). Shared by every
+## character.
+static var show_capsules := true
+
 ## Show the bone name over each hitbox.
 @export var show_labels := true
 ## Show the last shot (path, cone, what it passed through).
@@ -25,12 +29,25 @@ var _shot_mi: MeshInstance3D
 var _shot_im := ImmediateMesh.new()
 var _fill_mats := {}
 var _line_mat: StandardMaterial3D
+var _vol_outlines := {}     # volume node -> outline MeshInstance3D
 
 
 ## Turns the debug view on or off for every GoreComponent in the tree.
 static func set_all(tree: SceneTree, on: bool) -> void:
 	for g in tree.get_nodes_in_group(&"gore_components"):
 		(g as GoreComponent).debug_show_hitboxes = on
+
+
+## F3 in FPSPlayer: off -> hitboxes and internal volumes -> internal volumes only -> off.
+static func cycle(tree: SceneTree) -> void:
+	if not any_on(tree):
+		show_capsules = true
+		set_all(tree, true)
+	elif show_capsules:
+		show_capsules = false
+	else:
+		show_capsules = true
+		set_all(tree, false)
 
 
 ## Whether any character currently shows it.
@@ -70,11 +87,95 @@ func _process(_delta: float) -> void:
 			_add_box(b, body)
 	for body in _boxes.keys():
 		var lbl: Label3D = _boxes[body][2]
-		lbl.visible = show_labels
+		lbl.visible = show_labels and show_capsules
+		(_boxes[body][0] as Node3D).visible = show_capsules
+		(_boxes[body][1] as Node3D).visible = show_capsules
+	# Internal volumes (GoreVolumes): bone cylinders white, organ ellipsoids red.
+	if gore._ready_done and gore.internal_model == 0 and not gore.has_meta("gore_volumes"):
+		GoreInternals.ensure(gore)
+	if gore.has_meta("gore_volumes"):
+		for vol in gore.get_meta("gore_volumes"):
+			var vn: Node3D = vol.node
+			if is_instance_valid(vn) and not _vol_outlines.has(vn):
+				var om := MeshInstance3D.new()
+				om.name = "DebugVolume"
+				om.mesh = _unit_cylinder_lines(Color(1, 1, 1)) if vol.shape == "cylinder" else _unit_sphere_lines(_organ_color(vol.name))
+				om.material_override = _line_mat
+				om.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				vn.add_child(om)
+				_vol_outlines[vn] = om
+			if _vol_outlines.has(vn) and is_instance_valid(_vol_outlines[vn]):
+				_vol_outlines[vn].visible = GoreVolumes.attached(gore, vol)
 	_shot_mi.visible = show_last_shot
 
 
+static func _organ_color(n: String) -> Color:
+	match n:
+		"heart":
+			return Color(1.0, 0.15, 0.2)
+		"lung_l", "lung_r":
+			return Color(1.0, 0.35, 0.85)
+		"abdomen":
+			return Color(0.95, 0.6, 0.2)
+		"brain":
+			return Color(0.85, 0.5, 1.0)
+	return Color(1, 0.3, 0.3)
+
+
+static func _lines_mesh(v: PackedVector3Array, col: Color) -> ArrayMesh:
+	var c := PackedColorArray()
+	c.resize(v.size())
+	c.fill(Color(col, 0.95))
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_COLOR] = c
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arr)
+	return m
+
+
+## The unit cylinder (|y| <= 1, radius 1): end rings, a middle ring, four sides.
+static func _unit_cylinder_lines(col: Color) -> ArrayMesh:
+	var v := PackedVector3Array()
+	for y in [-1.0, 0.0, 1.0]:
+		for k in 16:
+			var a0 := TAU * k / 16.0
+			var a1 := TAU * (k + 1) / 16.0
+			v.append(Vector3(cos(a0), y, sin(a0)))
+			v.append(Vector3(cos(a1), y, sin(a1)))
+	for k in 4:
+		var a := TAU * k / 4.0
+		v.append(Vector3(cos(a), -1, sin(a)))
+		v.append(Vector3(cos(a), 1, sin(a)))
+	return _lines_mesh(v, col)
+
+
+## The unit sphere: three great circles.
+static func _unit_sphere_lines(col: Color) -> ArrayMesh:
+	var v := PackedVector3Array()
+	for ax in 3:
+		for k in 32:
+			var a0 := TAU * k / 32.0
+			var a1 := TAU * (k + 1) / 32.0
+			var p0 := Vector3(cos(a0), sin(a0), 0)
+			var p1 := Vector3(cos(a1), sin(a1), 0)
+			if ax == 1:
+				p0 = Vector3(p0.x, 0, p0.y)
+				p1 = Vector3(p1.x, 0, p1.y)
+			elif ax == 2:
+				p0 = Vector3(0, p0.x, p0.y)
+				p1 = Vector3(0, p1.x, p1.y)
+			v.append(p0)
+			v.append(p1)
+	return _lines_mesh(v, col)
+
+
 func _exit_tree() -> void:
+	for om in _vol_outlines.values():
+		if is_instance_valid(om):
+			om.queue_free()
+	_vol_outlines.clear()
 	for body in _boxes.keys():
 		for n in _boxes[body]:
 			if is_instance_valid(n):

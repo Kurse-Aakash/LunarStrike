@@ -52,7 +52,7 @@ func run() -> void:
 	var ground := StaticBody3D.new()
 	var gs := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(20, 0.2, 20)
+	box.size = Vector3(80, 0.2, 80)
 	gs.shape = box
 	gs.position = Vector3(0, -0.1, 0)
 	ground.add_child(gs)
@@ -98,8 +98,31 @@ func run() -> void:
 	check(sorted, "hits ordered along the shot")
 	check(hits.all(func(h): return h.t_out >= h.t_in), "each hit has its exit after its entry")
 	var bc := organ_centre(gore, "bladder")
+	gore.internal_model = 1   # the anatomical model: organs traced by their triangles
 	check(names(GoreInternals.trace_segment(gore, bc + Vector3(-0.3, 0.012, 0), bc + Vector3(0.3, 0.012, 0))).has("bladder"),
-			"small-triangle organ found (bladder, off-centre line)")
+			"anatomical model: small-triangle organ found (bladder, off-centre line)")
+	gore.internal_model = 0
+	check(names(GoreInternals.trace_segment(gore, bc + Vector3(-0.3, 0.012, 0), bc + Vector3(0.3, 0.012, 0))).has("abdomen"),
+			"simple model: the same line hits the lower-abdomen ellipsoid")
+
+	# --- simple volumes: limb bone cylinders, organ ellipsoids ------------------------------
+	var vols: Array = GoreVolumes.build(gore)
+	var cyl := vols.filter(func(v): return v.shape == "cylinder").map(func(v): return v.name)
+	var ell := vols.filter(func(v): return v.shape == "ellipsoid").map(func(v): return v.name)
+	check(cyl.size() == 12 and cyl.has("left femur") and cyl.has("right humerus") and cyl.has("left ulna"),
+			"a cylinder per major limb bone: " + str(cyl))
+	check(ell.size() == 5 and ell.has("heart") and ell.has("lung_l") and ell.has("lung_r") and ell.has("abdomen"),
+			"ellipsoids for the lungs, heart, lower abdomen (and brain): " + str(ell))
+	var fem_vol: Node3D = vols.filter(func(v): return v.name == "left femur")[0].node
+	var fx := fem_vol.global_transform
+	var fem_c := fx.origin
+	var fside := fx.basis.y.normalized().cross(Vector3(0, 0, 1)).normalized()
+	var fem_r := fx.basis.x.length()
+	var through_bone := GoreInternals.trace_segment(gore, fem_c + Vector3(0, 0, 0.3), fem_c - Vector3(0, 0, 0.3))
+	check(names(through_bone).has("left femur"), "a shot through the thigh's middle hits the femur cylinder")
+	var off := fem_c + fside * (fem_r + 0.012)
+	var beside := GoreInternals.trace_segment(gore, off + Vector3(0, 0, 0.3), off - Vector3(0, 0, 0.3))
+	check(not names(beside).has("left femur"), "1 cm outside the cylinder: muscle only, no bone (%.1f cm radius)" % (fem_r * 100.0))
 	var brc := organ_centre(gore, "brain")
 	var hh := names(GoreInternals.trace_segment(gore, brc + Vector3(0.3, 0, 0), brc + Vector3(-0.3, 0, 0)))
 	check(hh.has("brain") and hh.filter(func(n): return n.contains("parietal") or n.contains("temporal")).size() >= 2,
@@ -119,7 +142,7 @@ func run() -> void:
 	var femur_hits := names(rshot.hits).filter(func(n): return n == "right femur").size()
 	check(rshot.ricochet and rshot.path.size() == 3, "forced ricochet bends the path")
 	check(femur_hits == 1, "the glanced bone is hit once (%d)" % femur_hits)
-	var abdo := ["bladder", "colon", "small_intestine"]
+	var abdo := ["bladder", "colon", "small_intestine", "abdomen"]
 	check(names(rshot.hits).any(func(x): return abdo.has(x)), "deflected round reaches the lower abdomen: " + str(names(rshot.hits)))
 
 	# --- fracture ---------------------------------------------------------------------------
@@ -315,7 +338,8 @@ func run() -> void:
 	var brain := organ_centre(gore, "brain")
 	var res := {}
 	kc.finished.connect(func(r): res.merge(r))
-	kc.play(gore, brain + Vector3(25, 0.3, 3), brain, 60.0, {"ricochet_chance": 0.0})
+	# (The target may be lying down by now, unconscious: shoot down onto the head, clear of the arms.)
+	kc.play(gore, brain + Vector3(4, 12, 2), brain, 60.0, {"ricochet_chance": 0.0})
 	check(Engine.time_scale < 0.1, "kill cam slows time")
 	for i in 400:
 		await process_frame

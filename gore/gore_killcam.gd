@@ -301,12 +301,7 @@ func _settle_damage() -> void:
 		_gore.health = _saved_health
 		var r := report.duplicate()
 		r["bones_broken"] = _struck
-		var cone_organs := []
-		for e in GoreInternals.cone_nodes(GoreInternals.organ_nodes(_gore), _gore, _cone[0], _cone[1], _cone[2], _cone[3]):
-			var nm: String = e.node.get_meta("organ", "")
-			if nm != "" and not report.organs.has(nm) and not cone_organs.has(nm):
-				cone_organs.append(nm)
-		r["organs_cone"] = cone_organs
+		r["organs_cone"] = GoreInternals.cone_organs(_gore, _cone[0], _cone[1], _cone[2], _cone[3], report.organs)
 		_gore._medical_shot(_entry_bone, _damage, Vector2(_cone[2], _cone[3]), r, _has_exit)
 		report["medical"] = _gore.medical.summary()
 		report["killed"] = _gore.medical.state != GoreMedical.State.OK

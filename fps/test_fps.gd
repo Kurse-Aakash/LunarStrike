@@ -156,7 +156,10 @@ func run() -> void:
 	check(dbg._shot_im.get_surface_count() == 1, "the last shot's path and cone drawn")
 	p._unhandled_input(ev)
 	await process_frame
-	check(t.all(func(g): return not g.debug_show_hitboxes and g._debug == null), "F3 again: off")
+	check(not GoreDebug.show_capsules and g1.debug_show_hitboxes, "F3 again: internal volumes only")
+	p._unhandled_input(ev)
+	await process_frame
+	check(t.all(func(g): return not g.debug_show_hitboxes and g._debug == null), "F3 a third time: off")
 	# The player's own wounds: limping slows you.
 	p.take_hit("left_leg", "velocity", 0.6, 0.6)
 	check(p.medical.limping() and not p.medical.can_sprint(), "player leg wound: limping")

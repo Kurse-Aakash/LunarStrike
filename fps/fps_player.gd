@@ -166,7 +166,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		toggle_treatment()
 		return
 	if event.is_action_pressed("fps_debug"):
-		GoreDebug.set_all(get_tree(), not GoreDebug.any_on(get_tree()))
+		GoreDebug.cycle(get_tree())
 		return
 	if event.is_action_pressed("fps_inventory"):
 		medical_hud.show_inventory = not medical_hud.show_inventory

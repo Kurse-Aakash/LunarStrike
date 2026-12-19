@@ -33,10 +33,10 @@ Godot **4.5** or newer. The project uses Jolt Physics, set in `project.godot`.
 
 ```
 godot --headless --path . -s res://gore/tests/test_gore.gd        # wounds, severing (43 checks)
-godot --headless --path . -s res://gore/tests/test_internals.gd   # organs, fracture, shots, kill cam (55)
+godot --headless --path . -s res://gore/tests/test_internals.gd   # ribcage, volumes, organs, fracture, shots, kill cam (60)
 godot --headless --path . -s res://gore/tests/test_medical.gd     # medical, inventory, treatment (50)
 godot --headless --path . -s res://gore/tests/test_ragdoll.gd     # joint limits (34)
-godot --headless --path . -s res://fps/test_fps.gd                # FPS controller, treatment, pickups, debug view (29)
+godot --headless --path . -s res://fps/test_fps.gd                # FPS controller, treatment, pickups, debug view (30)
 ```
 
 ## Credits

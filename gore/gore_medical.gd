@@ -61,6 +61,7 @@ const ORGANS := {
 	"pancreas": {"bleeding": 0.1},
 	"stomach": {"bleeding": 0.05},
 	"small_intestine": {"bleeding": 0.05},
+	"abdomen": {"bleeding": 0.3},
 	"colon": {"bleeding": 0.05},
 	"bladder": {"bleeding": 0.03},
 	"oesophagus": {"bleeding": 0.05},

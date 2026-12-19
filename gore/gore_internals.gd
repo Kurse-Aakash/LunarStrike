@@ -27,6 +27,7 @@ const ORGAN_EFFECTS := {
 	"cerebellum": {"lethal": true, "mult": 10.0, "bleed": 1.0},
 	"heart": {"lethal": true, "mult": 8.0, "bleed": 4.0},
 	"aorta": {"lethal": true, "mult": 6.0, "bleed": 5.0},
+	"abdomen": {"lethal": false, "mult": 1.8, "bleed": 2.0},
 	"lung_l": {"lethal": false, "mult": 2.2, "bleed": 2.5},
 	"lung_r": {"lethal": false, "mult": 2.2, "bleed": 2.5},
 	"trachea": {"lethal": false, "mult": 2.0, "bleed": 1.5},
@@ -76,6 +77,8 @@ static func ensure(gore: GoreComponent) -> void:
 			nodes.append(mi)
 			_damage_material(mi)
 		gore.set_meta("gore_organ_nodes", nodes)
+	if gore.internal_model == 0 and not gore.has_meta("gore_volumes") and gore.has_meta("gore_organ_nodes"):
+		GoreVolumes.build(gore)
 	if not gore.has_meta("gore_fx"):
 		var fx := GoreFxAnimator.new()
 		gore.add_child(fx)
@@ -192,8 +195,17 @@ static func trace_segment(gore: GoreComponent, a: Vector3, b: Vector3) -> Array[
 	var len := a.distance_to(b)
 	if len < 1e-5:
 		return out
-	var cands: Array[MeshInstance3D] = bone_nodes(gore)
-	cands.append_array(organ_nodes(gore))
+	var cands: Array[MeshInstance3D] = []
+	if gore.internal_model == 0:
+		# Simple: limb bones and organs are volumes; the torso and skull are traced exactly.
+		out.append_array(GoreVolumes.trace(gore, a, b))
+		for mi in bone_nodes(gore):
+			var bone_r := String(gore._region_base(gore._bone_region.get(_owner_bone(gore, mi), &"torso")))
+			if not GoreVolumes.LIMB_REGIONS.has(bone_r):
+				cands.append(mi)
+	else:
+		cands = bone_nodes(gore)
+		cands.append_array(organ_nodes(gore))
 	for mi in cands:
 		if mi.get_meta("broken", false) or mi.mesh == null:
 			continue
@@ -226,6 +238,32 @@ static func trace_segment(gore: GoreComponent, a: Vector3, b: Vector3) -> Array[
 				"pid": pid, "entry": p_in, "exit": p_out, "normal": n,
 				"t_in": a.distance_to(p_in) / len, "t_out": a.distance_to(p_out) / len, "s": 0.0, "s_out": 0.0})
 	out.sort_custom(func(x, y): return x.t_in < y.t_in)
+	return out
+
+
+## The skeleton bone whose bone set holds a piece.
+static func _owner_bone(gore: GoreComponent, mi: Node) -> int:
+	if mi.has_meta("gore_owner_bone"):
+		return mi.get_meta("gore_owner_bone")
+	var b := -1
+	for k in gore._bones.keys():
+		if gore._bones[k].node == mi.get_parent():
+			b = k
+			break
+	mi.set_meta("gore_owner_bone", b)
+	return b
+
+
+## Organs the cavity of a shot (cone a -> b, radii ra -> rb) reaches without the path going through
+## them (names, minus `exclude`).
+static func cone_organs(gore: GoreComponent, a: Vector3, b: Vector3, ra: float, rb: float, exclude: Array) -> Array:
+	if gore.internal_model == 0:
+		return GoreVolumes.cone_organs(gore, a, b, ra, rb, exclude)
+	var out := []
+	for e in cone_nodes(organ_nodes(gore), gore, a, b, ra, rb):
+		var nm: String = e.node.get_meta("organ", "")
+		if nm != "" and not exclude.has(nm) and not out.has(nm):
+			out.append(nm)
 	return out
 
 
