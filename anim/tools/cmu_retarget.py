@@ -309,17 +309,18 @@ for c in clips:
     # its neck carries the upper-back curve; MakeHuman's spine_03 spans the whole upper chest), so
     # matching bone by bone would tip the chest forward. Instead each target spine bone takes its
     # direction from the same stretch of the source spine, by length along the back.
-    def polyline_dirs(src_pts, tgt_rest_pts, tgt_bones):
+    def polyline_dirs(src_pts, tgt_rest_pts, tgt_bones, nf=None):
         # src_pts: list of (frames, 3) arrays along the source chain; tgt_rest_pts: rest points along
         # the target chain. Returns {bone: (frames, 3) desired direction}.
         seg = [np.linalg.norm(tgt_rest_pts[k + 1] - tgt_rest_pts[k]) for k in range(len(tgt_rest_pts) - 1)]
         tcum = np.concatenate([[0.0], np.cumsum(seg)]) / max(sum(seg), 1e-9)
         sseg = [np.linalg.norm(src_pts[k + 1] - src_pts[k], axis=1) for k in range(len(src_pts) - 1)]
-        scum = np.concatenate([np.zeros((len(frames), 1)), np.cumsum(np.stack(sseg, 1), 1)], 1)
+        nfr = len(src_pts[0])
+        scum = np.concatenate([np.zeros((nfr, 1)), np.cumsum(np.stack(sseg, 1), 1)], 1)
         scum /= np.maximum(scum[:, -1:], 1e-9)
         def at(fr):
-            out_p = np.zeros((len(frames), 3))
-            for i in range(len(frames)):
+            out_p = np.zeros((nfr, 3))
+            for i in range(nfr):
                 k = int(np.clip(np.searchsorted(scum[i], fr, side="right") - 1, 0, len(src_pts) - 2))
                 a, b = scum[i, k], scum[i, k + 1]
                 u = 0.0 if b - a < 1e-9 else (fr - a) / (b - a)
@@ -339,12 +340,23 @@ for c in clips:
         src_back = [hipmid_s, P("Hips"), P("Spine")] + [P("Spine1")]
     tgt_back = [0.5 * (t_gpos[bidx["thigh_l"]] + t_gpos[bidx["thigh_r"]])] + \
         [t_gpos[bidx[b]] for b in ("spine_01", "spine_02", "spine_03", "neck_01")]
-    want = polyline_dirs(src_back, tgt_back, ["pelvis", "spine_01", "spine_02", "spine_03"])
-    want["neck_01"] = unit_rows(P("Head") - P("Spine1"))
-    for bn, dvec in want.items():
+    now = polyline_dirs(src_back, tgt_back, ["pelvis", "spine_01", "spine_02", "spine_03"])
+    now["neck_01"] = unit_rows(P("Head") - P("Spine1"))
+    # The same stretches of the source back in its rest pose: each target bone turns from its own rest
+    # direction by however much its stretch of the source back has turned from rest (so the two
+    # skeletons' different rest postures don't carry over).
+    r0, p0 = fk(joints, np.zeros((1, data.shape[1])))
+    def P0(jn):
+        return p0[names[jn]]
+    rest_back = [0.5 * (P0("LeftUpLeg") + P0("RightUpLeg")), P0("Hips"), P0("Spine"), P0("Spine1")]
+    rest = polyline_dirs(rest_back, tgt_back, ["pelvis", "spine_01", "spine_02", "spine_03"])
+    rest["neck_01"] = unit_rows(P0("Head") - P0("Spine1"))
+    for bn, dvec in now.items():
+        d0 = rest[bn][0]
+        want_dir = np.stack([arc(d0, dvec[i]).apply(target_dir(bn)) for i in range(len(frames))])
         cur = world[bn] * t_grot[bidx[bn]].inv()
         cur_dir = cur.apply(target_dir(bn))
-        fix = R.from_rotvec(np.stack([arc(cur_dir[i], dvec[i]).as_rotvec() for i in range(len(frames))]))
+        fix = R.from_rotvec(np.stack([arc(cur_dir[i], want_dir[i]).as_rotvec() for i in range(len(frames))]))
         world[bn] = fix * world[bn]
     # Local (pose) rotations: relative to the parent's animated world rotation (or rest chain).
     def world_of(i, f_world):
