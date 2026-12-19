@@ -151,6 +151,10 @@ def arc(a, b):
     return R.from_rotvec(unit(c) * np.arctan2(np.linalg.norm(c), d)) if np.linalg.norm(c) > 1e-9 else R.identity()
 
 
+def unit_rows(v):
+    return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+
+
 def target_dir(name):
     if name in TCHILD:
         return unit(t_gpos[bidx[TCHILD[name]]] - t_gpos[bidx[name]])
@@ -301,6 +305,47 @@ for c in clips:
         S = arc(target_dir(tb), sdirs[tb])
         q_s = turn * rots[names[sj]][frames]
         world[tb] = q_s * S * t_grot[bidx[tb]]
+    # The spine: CMU and MakeHuman split the back differently (CMU's chest joint has zero length and
+    # its neck carries the upper-back curve; MakeHuman's spine_03 spans the whole upper chest), so
+    # matching bone by bone would tip the chest forward. Instead each target spine bone takes its
+    # direction from the same stretch of the source spine, by length along the back.
+    def polyline_dirs(src_pts, tgt_rest_pts, tgt_bones):
+        # src_pts: list of (frames, 3) arrays along the source chain; tgt_rest_pts: rest points along
+        # the target chain. Returns {bone: (frames, 3) desired direction}.
+        seg = [np.linalg.norm(tgt_rest_pts[k + 1] - tgt_rest_pts[k]) for k in range(len(tgt_rest_pts) - 1)]
+        tcum = np.concatenate([[0.0], np.cumsum(seg)]) / max(sum(seg), 1e-9)
+        sseg = [np.linalg.norm(src_pts[k + 1] - src_pts[k], axis=1) for k in range(len(src_pts) - 1)]
+        scum = np.concatenate([np.zeros((len(frames), 1)), np.cumsum(np.stack(sseg, 1), 1)], 1)
+        scum /= np.maximum(scum[:, -1:], 1e-9)
+        def at(fr):
+            out_p = np.zeros((len(frames), 3))
+            for i in range(len(frames)):
+                k = int(np.clip(np.searchsorted(scum[i], fr, side="right") - 1, 0, len(src_pts) - 2))
+                a, b = scum[i, k], scum[i, k + 1]
+                u = 0.0 if b - a < 1e-9 else (fr - a) / (b - a)
+                out_p[i] = src_pts[k][i] * (1 - u) + src_pts[k + 1][i] * u
+            return out_p
+        res = {}
+        for k, bn in enumerate(tgt_bones):
+            d = at(tcum[k + 1]) - at(tcum[k])
+            res[bn] = d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
+        return res
+
+    def P(jn):
+        return turn.apply(pos[names[jn]][frames])
+    hipmid_s = 0.5 * (P("LeftUpLeg") + P("RightUpLeg"))
+    src_back = [hipmid_s, P("Hips"), P("Spine"), P("Spine1")]
+    if np.linalg.norm(joints[names["Spine1"]]["offset"]) < 1e-6:
+        src_back = [hipmid_s, P("Hips"), P("Spine")] + [P("Spine1")]
+    tgt_back = [0.5 * (t_gpos[bidx["thigh_l"]] + t_gpos[bidx["thigh_r"]])] + \
+        [t_gpos[bidx[b]] for b in ("spine_01", "spine_02", "spine_03", "neck_01")]
+    want = polyline_dirs(src_back, tgt_back, ["pelvis", "spine_01", "spine_02", "spine_03"])
+    want["neck_01"] = unit_rows(P("Head") - P("Spine1"))
+    for bn, dvec in want.items():
+        cur = world[bn] * t_grot[bidx[bn]].inv()
+        cur_dir = cur.apply(target_dir(bn))
+        fix = R.from_rotvec(np.stack([arc(cur_dir[i], dvec[i]).as_rotvec() for i in range(len(frames))]))
+        world[bn] = fix * world[bn]
     # Local (pose) rotations: relative to the parent's animated world rotation (or rest chain).
     def world_of(i, f_world):
         name = bones[i]["name"]
