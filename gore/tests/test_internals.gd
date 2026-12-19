@@ -183,32 +183,77 @@ func run() -> void:
 		if String((md.mi as MeshInstance3D).name).contains("casualsuit"):
 			md_body = md
 	var nw: int = md_body.wounds.size()
-	var before_frag := world.find_children("BoneFragment*", "RigidBody3D", true, false).size()
-	var rep := gore.apply_through_shot(hin.position, hout.position, sdir, 40.0, hin.collider)
-	var broken: Array = rep.bones_broken
-	check(broken.size() >= 1 and broken.any(func(n): return n.contains("rib") or n.contains("sternum") or n.contains("vertebra") or n.contains("scapula")),
-			"bones in the cone break: " + str(broken))
-	check(not broken.any(func(n): return n.contains("femur") or n.contains("skull") or n.contains("parietal")), "bones outside the cone don't")
+	var box_exit := gore.hitbox_exit(hin.collider, hin.position, sdir)
+	check(box_exit.distance_to(hin.position) > 0.12 and (box_exit - hin.position).normalized().dot(sdir) > 0.999,
+			"direct path runs to the far side of the struck hitbox (%.0f cm)" % (box_exit.distance_to(hin.position) * 100.0))
+	var path_hits := GoreInternals.trace_segment(gore, hin.position - sdir * 0.02, box_exit + sdir * 0.01)
+	var on_path: Array = path_hits.filter(func(h): return h.kind == "bone").map(func(h): return h.name)
+	var in_cone: Array = GoreInternals.cone_bones(gore, hin.position, box_exit, radii.x, radii.y).map(
+			func(e): return GoreInternals._piece_name(e.node.get_meta("pid", "")))
+	var g_frag := world.find_children("BoneFragment*", "RigidBody3D", true, false).size()
+	var rep := gore.shoot(hin.position, sdir, 40.0, hin.collider)
+	await physics_frame
+	# This line passes between the ribs: soft tissue only.
+	check(on_path.is_empty() and (rep.bones_broken as Array).is_empty()
+			and world.find_children("BoneFragment*", "RigidBody3D", true, false).size() == g_frag,
+			"between the ribs: no bone struck, none broken, no fragments (cone held %s)" % str(in_cone))
+	check(gore.medical != null and gore.medical.part_bleeding().body > 0.0 and gore.medical.internal.size() > 0,
+			"medical: wounds bleed, organs injured " + str(gore.medical.internal.keys()))
+	check((rep.organs_cone as Array).all(func(o): return not (rep.organs as Array).has(o)),
+			"cavity organs %s listed apart from the path's %s" % [str(rep.organs_cone), str(rep.organs)])
 	var ws: Array = md_body.wounds
 	if ws.size() >= nw + 2:
 		# Wounds are ovals of the same area as a circle of the nominal radius: compare that radius.
 		var eq := func(w: Dictionary) -> float: return float(w.radius) * sqrt(float(w.get("aspect", 1.0)))
 		check(absf(eq.call(ws[ws.size() - 1]) / eq.call(ws[ws.size() - 2]) - 2.5) < 0.05, "exit wound drawn 2.5x the entry on the shirt")
 		check(float(ws[ws.size() - 1].aspect) > 1.25, "the exit wound is stretched, not round (%.2f : 1)" % float(ws[ws.size() - 1].aspect))
-	var frags := world.find_children("BoneFragment*", "RigidBody3D", true, false)
-	check(frags.size() > before_frag, "bone fragments blown out through the exit (%d)" % (frags.size() - before_frag))
-	var p0: Array = frags.map(func(f): return (f as Node3D).global_position)
-	for i in 20:
-		await physics_frame
-	var outward := 0
-	for i in frags.size():
-		if ((frags[i] as Node3D).global_position - p0[i]).dot(sdir) > 0.05:
-			outward += 1
-	check(outward >= frags.size() * 0.6, "fragments fly out along the shot (%d of %d)" % [outward, frags.size()])
-	for i in 120:
-		await physics_frame
-	var resting := frags.filter(func(f): return is_instance_valid(f) and (f as Node3D).global_position.y > -0.05 and (f as Node3D).global_position.y < 2.0)
-	check(resting.size() == frags.size(), "fragments come down on the ground")
+
+	# --- a round that strikes bone: it breaks, fragments go out through the exit ---------------
+	var bin := {}
+	var bexit := Vector3.ZERO
+	var bpath: Array = []
+	for dx in [0.0, 0.03, -0.03, 0.05, -0.05, 0.08]:
+		for dy in [-0.06, -0.03, 0.0, 0.03]:
+			var c := hc + Vector3(dx, dy, 0.0)
+			var h1 := space.intersect_ray(PhysicsRayQueryParameters3D.create(c - sdir, c + sdir, gore.hitbox_layer))
+			if h1.is_empty():
+				continue
+			var ex := gore.hitbox_exit(h1.collider, h1.position, sdir)
+			var bh := GoreInternals.trace_segment(gore, h1.position - sdir * 0.02, ex + sdir * 0.01).filter(
+					func(h): return h.kind == "bone" and not h.node.get_meta("broken", false))
+			if not bh.is_empty():
+				bin = h1
+				bexit = ex
+				bpath = bh.map(func(h): return h.name)
+				break
+		if not bin.is_empty():
+			break
+	check(not bin.is_empty(), "found a line that strikes bone: " + str(bpath))
+	if not bin.is_empty():
+		var bcone: Array = GoreInternals.cone_bones(gore, bin.position, bexit, radii.x, radii.y).map(
+				func(e): return GoreInternals._piece_name(e.node.get_meta("pid", "")))
+		var before_frag := world.find_children("BoneFragment*", "RigidBody3D", true, false).size()
+		var rb := gore.shoot(bin.position, sdir, 40.0, bin.collider)
+		var broken: Array = rb.bones_broken
+		check(broken.size() >= 1 and broken.all(func(n): return bpath.has(n)), "the struck bones break, only those: %s of path %s" % [str(broken), str(bpath)])
+		var spared := bcone.filter(func(n): return not bpath.has(n))
+		check(spared.all(func(n): return not broken.has(n)), "bones only inside the cone stay whole: " + str(spared))
+		check(not broken.any(func(n): return n.contains("femur") or n.contains("skull") or n.contains("parietal")), "bones outside the cone don't")
+		var frags := world.find_children("BoneFragment*", "RigidBody3D", true, false).slice(before_frag)
+		check(frags.size() > 0, "bone fragments blown out through the exit (%d)" % frags.size())
+		var p0: Array = frags.map(func(f): return (f as Node3D).global_position)
+		for i in 20:
+			await physics_frame
+		var outward := 0
+		for i in frags.size():
+			if ((frags[i] as Node3D).global_position - p0[i]).dot(sdir) > 0.05:
+				outward += 1
+		check(outward >= frags.size() * 0.6, "fragments fly out along the shot (%d of %d)" % [outward, frags.size()])
+		for i in 120:
+			await physics_frame
+		var resting := frags.filter(func(f): return is_instance_valid(f) and (f as Node3D).global_position.y > -0.05 and (f as Node3D).global_position.y < 2.0)
+		check(resting.size() == frags.size(), "fragments come down on the ground " + str(frags.map(func(f): return (f as Node3D).global_position if is_instance_valid(f) else null)))
+		check(gore.medical.internal.size() > 0, "medical after both shots: " + gore.medical.summary())
 
 	# --- kill cam ---------------------------------------------------------------------------
 	var kc := GoreKillCam.new()

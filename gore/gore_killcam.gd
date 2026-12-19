@@ -66,6 +66,9 @@ var _died := false
 var _prev_dismember := true
 var _settled := false
 var _cone := []              # [entry, exit, entry radius, exit radius]
+var _shot_hits: Array = []
+var _entry_bone := -1
+var _struck: Array = []
 var _eject_budget := [GoreInternals.MAX_EJECTED]
 
 
@@ -94,23 +97,33 @@ func play(gore: GoreComponent, muzzle: Vector3, aim: Vector3, damage: float, opt
 	var hit: Dictionary = space.intersect_ray(q)
 	_entry = hit.position if not hit.is_empty() else aim
 	_entry_collider = hit.get("collider")
-	var far := _entry + _dir * 1.2
-	var back: Dictionary = space.intersect_ray(PhysicsRayQueryParameters3D.create(far, _entry, gore.hitbox_layer))
-	var through := (back.position as Vector3).distance_to(_entry) if not back.is_empty() else 0.45
-	var shot := GoreInternals.plan_shot(gore, _entry - _dir * 0.03, _dir, through + 0.12,
+	# The direct path runs to where the round leaves the struck hitbox (its exit wound).
+	var hb := _entry_collider as StaticBody3D
+	if hb == null or not hb.has_meta("gore_bone"):
+		hb = gore._hitbox_bodies.get(gore._nearest_hitbox_bone(_entry)) as StaticBody3D
+	var box_exit: Vector3 = gore.hitbox_exit(hb, _entry, _dir) if hb else _entry + _dir * 0.3
+	var through := _entry.distance_to(box_exit)
+	var exits: bool = _damage >= gore.min_exit_damage
+	var shot := GoreInternals.plan_shot(gore, _entry - _dir * 0.03, _dir, (through if exits else minf(through, 0.3)) + 0.03,
 			float(opts.get("ricochet_chance", ricochet_chance)), int(opts.get("seed", 0)),
 			opts.get("deflect_hint", Vector3.ZERO))
 	_path = shot.path
 	_cum = PackedFloat32Array([0.0])
 	for i in range(1, _path.size()):
 		_cum.append(_cum[i - 1] + _path[i - 1].distance_to(_path[i]))
-	# Exit: where the last leg leaves the body, if it does.
-	var n := _path.size()
-	var ld := (_path[n - 1] - _path[n - 2]).normalized()
-	var ex: Dictionary = space.intersect_ray(PhysicsRayQueryParameters3D.create(_path[n - 1] + ld * 0.6, _path[n - 2], gore.hitbox_layer))
-	if not ex.is_empty() and (ex.position as Vector3).distance_to(_path[n - 2]) <= _path[n - 2].distance_to(_path[n - 1]) + 0.01:
-		_has_exit = true
-		_exit = ex.position
+	# Exit: the box exit for a straight shot; a deflected round leaves where its last leg leaves the box.
+	_has_exit = exits
+	_exit = box_exit
+	if exits and shot.ricochet:
+		var n := _path.size()
+		var ld := (_path[n - 1] - _path[n - 2]).normalized()
+		_exit = gore.hitbox_exit(hb, _path[n - 2], ld) if hb else _path[n - 1]
+		if _path[n - 2].distance_to(_exit) > _path[n - 2].distance_to(_path[n - 1]) + 0.01:
+			_has_exit = false
+	if _has_exit:
+		# The path ends at the exit wound.
+		_path[_path.size() - 1] = _exit
+		_cum[_cum.size() - 1] = _cum[_cum.size() - 2] + _path[_path.size() - 2].distance_to(_exit)
 	report = GoreInternals.report(shot.hits)
 	report["ricochet"] = shot.ricochet
 	report["exit"] = _has_exit
@@ -125,8 +138,14 @@ func play(gore: GoreComponent, muzzle: Vector3, aim: Vector3, damage: float, opt
 	# blow out through the exit.
 	var radii := gore.bullet_wound_radii(gore._nearest_hitbox_bone(_entry))
 	_cone = [_entry, _exit if _has_exit else _path[_path.size() - 1], radii.x, radii.y if _has_exit else radii.x]
-	for e in GoreInternals.cone_bones(gore, _cone[0], _cone[1], _cone[2], _cone[3]):
-		_events.append({"s": _s_of(e.impact), "kind": "cone_bone", "bone": e})
+	# Only bones the round strikes break (fragments thrown through the cone).
+	for h in shot.hits:
+		if h.kind == "bone":
+			_events.append({"s": h.s, "kind": "cone_bone", "bone": {"node": h.node, "impact": h.entry}})
+	_shot_hits = shot.hits
+	_entry_bone = gore._nearest_hitbox_bone(_entry)
+	if _entry_collider and _entry_collider.has_meta("gore_bone"):
+		_entry_bone = int(_entry_collider.get_meta("gore_bone"))
 	_events.sort_custom(func(a, b): return a.s < b.s)
 	var mid_s := minf(_cum[_cum.size() - 1], _s_of(_exit) if _has_exit else _cum[_cum.size() - 1]) * 0.5
 	_centre = _pos_at(mid_s)
@@ -252,9 +271,13 @@ func _recover(t: float) -> void:
 func _fire(ev: Dictionary) -> void:
 	match ev.kind:
 		"skin_in":
+			_gore._medical_quiet = true
 			_gore.apply_hit(_entry, -_dir, _damage, GoreComponent.WoundType.BULLET, _entry_collider)
+			_gore._medical_quiet = false
 		"skin_out":
+			_gore._medical_quiet = true
 			_gore.apply_hit(_exit, _dir, _damage * 0.7, GoreComponent.WoundType.BULLET, null, Vector3.ZERO, true)
+			_gore._medical_quiet = false
 			# A cut heart or aorta empties through the exit wound in spurts.
 			if report.organs.has("heart") or report.organs.has("aorta"):
 				_gore.bleed_arterial(_exit, _dir, 1.0, _gore.bleed_seconds)
@@ -263,12 +286,30 @@ func _fire(ev: Dictionary) -> void:
 		"cone_bone":
 			var e: Dictionary = ev.bone
 			if is_instance_valid(e.node):
+				var nm := GoreInternals._piece_name(e.node.get_meta("pid", ""))
+				if not _struck.has(nm):
+					_struck.append(nm)
 				GoreInternals.break_bone(_gore, e.node, e.impact, _dir, _cone[0], _cone[1], _cone[2], _cone[3],
 						_has_exit, _eject_budget)
 
 
 func _settle_damage() -> void:
 	_gore.enable_dismemberment = _prev_dismember
+	if _gore.medical:
+		_gore.health = _saved_health
+		var r := report.duplicate()
+		r["bones_broken"] = _struck
+		var cone_organs := []
+		for e in GoreInternals.cone_nodes(GoreInternals.organ_nodes(_gore), _gore, _cone[0], _cone[1], _cone[2], _cone[3]):
+			var nm: String = e.node.get_meta("organ", "")
+			if nm != "" and not report.organs.has(nm) and not cone_organs.has(nm):
+				cone_organs.append(nm)
+		r["organs_cone"] = cone_organs
+		_gore._medical_shot(_entry_bone, _damage, Vector2(_cone[2], _cone[3]), r, _has_exit)
+		report["medical"] = _gore.medical.summary()
+		report["killed"] = _gore.medical.state != GoreMedical.State.OK
+		_died = _gore.is_dead
+		return
 	_gore.health = _saved_health - _damage * float(report.damage_mult) * (1.0 if not _has_exit else 1.3)
 	if (report.lethal or _gore.health <= 0.0) and not _gore.is_dead:
 		_died = true

@@ -10,12 +10,16 @@ A Godot 4.5 gore and ballistics system for MakeHuman characters, with a basic fi
   - torn skin, clothing and tissue at entry and exit wounds;
   - dismemberment;
   - an anatomical skeleton and organs;
+  - shot resolution per hitbox: a direct path to the box exit and a damage cone to the 2.5x exit wound,
+    with bone broken and fragments thrown only when the round strikes bone;
   - organ damage and bone fracture;
+  - an ACE3-style medical simulation (blood volume, heart rate, blood pressure, pain, unconsciousness,
+    cardiac arrest, fractures) with treatment: bandages, tourniquets, splints, medication, IVs, CPR;
   - a Sniper Elite-style x-ray kill cam;
   - a ragdoll with anatomical joint limits.
 
   See [`gore/README.md`](gore/README.md).
-- **`showcase/`:** scripted demo scenes (kill cam, wounds, x-ray sections) and the scripts that built the
+- **`showcase/`:** scripted demo scenes (kill cam, wounds, shot resolution and medical, x-ray sections) and the scripts that built the
   character in Blender with MPFB. See [`showcase/README.md`](showcase/README.md).
 
 ## Requirements
@@ -26,9 +30,10 @@ Godot **4.5** or newer. The project uses Jolt Physics, set in `project.godot`.
 
 ```
 godot --headless --path . -s res://gore/tests/test_gore.gd        # wounds, severing (43 checks)
-godot --headless --path . -s res://gore/tests/test_internals.gd   # organs, fracture, kill cam (35)
+godot --headless --path . -s res://gore/tests/test_internals.gd   # organs, fracture, shots, kill cam (51)
+godot --headless --path . -s res://gore/tests/test_medical.gd     # medical simulation (27)
 godot --headless --path . -s res://gore/tests/test_ragdoll.gd     # joint limits (34)
-godot --headless --path . -s res://fps/test_fps.gd                # FPS controller (12)
+godot --headless --path . -s res://fps/test_fps.gd                # FPS controller, treatment (17)
 ```
 
 ## Credits
@@ -36,3 +41,5 @@ godot --headless --path . -s res://fps/test_fps.gd                # FPS controll
 - **Character:** made with MakeHuman / MPFB. MakeHuman's system assets are CC0.
 - **Anatomy:** bone and organ meshes from BodyParts3D, © The Database Center for Life Science, CC BY 4.0.
   See [`gore/anatomy/CREDITS.md`](gore/anatomy/CREDITS.md).
+- **Medical model:** inspired by ACE3's medical system for Arma 3 (https://ace3.acemod.org). It is our own
+  implementation of ACE3's documented mechanics and values; no ACE3 code is used.

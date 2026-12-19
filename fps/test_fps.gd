@@ -69,7 +69,8 @@ func run() -> void:
 	var t0 := Time.get_ticks_msec()
 	while p._killcam_active() and Time.get_ticks_msec() - t0 < 40000:
 		await process_frame
-	check(not p._killcam_active() and g0.is_dead, "kill cam finished and the target is dead")
+	check(not p._killcam_active() and g0.medical.state >= GoreMedical.State.CARDIAC_ARREST and g0._ragdolled,
+			"kill cam finished, target down: " + g0.medical.summary())
 	check(p.camera.current and absf(Engine.time_scale - 1.0) < 1e-4, "player camera and time restored")
 
 	# Leg shot on the second target, no kill cam: wounds and damage applied directly.
@@ -80,9 +81,30 @@ func run() -> void:
 	var thigh := sk.global_transform * (sk.get_bone_global_pose(sk.find_bone("thigh_r")) * Vector3(0, 0.2, 0))
 	aim(p, thigh)
 	await physics_frame
-	var h0 := g1.health
 	var r2 := p.fire()
-	check(r2.get("gore") == g1 and not g1.is_dead and g1.health < h0, "thigh shot wounds without killing (%.0f -> %.0f)" % [h0, g1.health])
+	check(r2.get("gore") == g1 and not g1.is_dead and g1.medical.part_bleeding().right_leg > 0.0,
+			"thigh shot wounds without killing: %s %s" % [str(g1.medical.log.slice(-3)), g1.medical.summary()])
+	for i in 60:
+		g1.medical.step(1.0)
+	check(g1.medical.blood_volume < 5.9 and g1.medical.heart_rate > 85.0, "the wounded target bleeds: " + g1.medical.summary())
+	# Medical panel: treat the wounded target.
+	p.global_position = g1.get_parent().global_position + Vector3(0, 0, 1.6)
+	aim(p, sk.global_transform * (sk.get_bone_global_pose(sk.find_bone("spine_03")).origin))
+	await physics_frame
+	p.toggle_treatment()
+	check(p.medical_hud.patient == g1.medical, "E: the panel shows the target under the crosshair")
+	p.medical_hud.selected_part = "right_leg"
+	p.medical_hud.treat(2)
+	p.medical_hud.treat(1)
+	p.medical_hud.treat(1)
+	p.medical_hud.treat(2)
+	g1.medical.step(1.0)
+	check(g1.medical.part_bleeding().right_leg == 0.0, "tourniquet and dressings stop the leg bleeding")
+	p.toggle_treatment()
+	check(p.medical_hud.patient == p.medical, "panel closed: back to your own vitals")
+	# The player's own wounds: limping slows you.
+	p.take_hit("left_leg", "velocity", 0.6, 0.6)
+	check(p.medical.limping() and not p.medical.can_sprint(), "player leg wound: limping")
 	var torn := scene.find_children("*", "MeshInstance3D", true, false).filter(func(m): return String(m.name).contains("Tearout"))
 	check(torn.size() >= 1, "torn tissue at the wounds")
 

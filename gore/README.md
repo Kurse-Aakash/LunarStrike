@@ -192,25 +192,32 @@ Engine notes, from testing on a 2-core machine with software rendering (lavapipe
 
 ## Blood, torn tissue and arterial bleeding
 
-For a round that passes through, use `apply_through_shot`:
+For a bullet, use `shoot` with the hitbox the round struck:
 
 ```gdscript
-var report := gore.apply_through_shot(entry_pos, exit_pos, shot_dir, 60.0, entry_collider)
-# report: organs hit, lethal, damage_mult, bones_broken
+var report := gore.shoot(hit.position, shot_dir, 60.0, hit.collider)
+# report: organs (on the path), organs_cone (in the cavity), lethal, damage_mult,
+#         bones_broken, part, medical (a one-line vitals summary)
 ```
 
-It applies, in order:
-- **The entry wound:** radius `bullet_entry_radius`, 1.2 cm by default.
-- **The organ damage** along the bullet's path.
-- **The cone of bone damage:** the cone runs from the entry hole to the exit hole. Every bone that reaches
-  into it breaks (pre-baked fracture). Its splinters, and any fragments lying inside the cone, are blown
-  out through the exit as debris that tumbles and lands.
-- **The exit wound:** `exit_wound_scale` times the entry, 2.5 by default. On a thin limb both wounds
-  shrink together, so the ratio holds.
+How the shot is resolved:
+- **The direct path** runs from the entry point to where the ray leaves the struck hitbox capsule
+  (`hitbox_exit`), so the exit wound is on the far side of that box. Below `min_exit_damage` the round
+  stays in the body (no exit wound, a shorter path).
+- **The damage cone** opens from the entry wound (`bullet_entry_radius`, 1.2 cm) to the exit wound
+  (`exit_wound_scale` × the entry, 2.5 by default). On a thin limb both wounds shrink together, so the
+  ratio holds.
+- **Organs** the direct path passes through are hit in full (wound channel, organ damage). Organs only
+  inside the cone take a cavity injury (a lesser internal bleed in the medical model).
+- **Bones break only when the direct path strikes them.** A bone that only reaches into the cone stays
+  whole. A struck bone swaps to its pre-baked fracture, and its splinters, with any of its fragments that
+  lie inside the cone, are blown out through the exit as debris that tumbles and lands. A round between
+  the ribs throws no fragments.
+- **The wounds:** the entry, then the exit (an avulsion in the medical model when bone was struck).
 
-`apply_hit(..., exit_wound = true)` still adds a single wound by itself. The FPS controller and the kill
-cam use the through-shot; in the kill cam, each bone in the cone breaks and blows out as the bullet
-reaches it.
+`apply_through_shot(entry, exit, dir, damage, collider, has_exit)` does the same with an exit point you
+choose. `apply_hit(..., exit_wound = true)` still adds a single wound by itself. The FPS controller and the
+kill cam both resolve shots this way; in the kill cam each struck bone breaks as the bullet reaches it.
 
 - **Entry:** a fine back-spatter mist and small droplets thrown back towards the shooter, and a small
   puncture with a raw lip.
@@ -228,6 +235,56 @@ reaches it.
 
 Turn the torn tissue off with `show_tearout = false`. Everything uses CPU particles, so it looks the same
 in Forward+ and Compatibility.
+
+## Medical simulation (ACE3-style)
+
+With `use_medical` on (the default), each character gets a `GoreMedical` node (`gore.medical`). The model
+follows ACE3's medical system for Arma 3 (https://ace3.acemod.org/wiki/feature/medical-system). It is our
+own implementation of ACE3's documented mechanics and numbers; no ACE3 code is used. It adds internal
+organs on top.
+
+- **Body parts:** head, body, left and right arm, left and right leg. Each holds its wounds, a tourniquet
+  (limbs), and a fracture (limbs; can be splinted).
+- **Wounds:** abrasion, avulsion, contusion, crush, cut, laceration, velocity, puncture. Each has a
+  bleeding rate and pain that scale with its size. Bullets make velocity wounds, slow rounds that stay in
+  make punctures, and an exit through struck bone is an avulsion.
+- **Vitals, once a second:**
+  - Blood volume starts at 6 L. Class II, III and IV haemorrhage begin below 5.1, 4.2 and 3.6 L, and
+    death comes below 3 L.
+  - Cardiac output is 95 mL × heart rate, and falls once blood volume is low.
+  - Blood loss is the bleeding of the wounds (capped per body part) × cardiac output × 100 / peripheral
+    resistance. It never exceeds what the heart pumps.
+  - Blood pressure is cardiac output × resistance.
+  - Heart rate rises with pain, low oxygen and blood loss, and moves with medication.
+  - SpO2 follows breathing and circulation.
+- **States:**
+  - **Unconscious:** caused by heavy bleeding, low blood volume, low oxygen or severe pain. A stable patient
+    wakes with a 5% chance every 15 s.
+  - **Cardiac arrest:** caused by class IV haemorrhage, a heart rate outside 20–220, collapsed pressure,
+    hypoxia, a heart wound or an overdose. Death follows after 300 s unless CPR restores a rhythm (40% per
+    round).
+  - **Dead:** below 3 L of blood, a brain or cervical-spine hit, or overwhelming trauma.
+- **Organs:**
+  - Heart → arrest.
+  - Brain → dead.
+  - Lungs or trachea → oxygen falls.
+  - Aorta, liver, spleen, kidneys and others → internal bleeding that bandages can't stop (`surgery()` can).
+  - Thoracic or lumbar spine → legs paralysed.
+- **Gameplay hooks:** `limping()`, `can_sprint()`, `aim_sway()`, `is_conscious()`, and the signals
+  `state_changed`, `wounded`, `fractured` and `died`. Unconscious or in arrest, the character goes limp
+  (ragdoll). It dies when the simulation says so, not from `health`.
+- **Treatment:**
+  - `bandage(part, "field_dressing" | "basic" | "packing" | "elastic" | "quikclot")`; dressed wounds may
+    reopen.
+  - `apply_tourniquet(part)` and `remove_tourniquet(part)`; it starts to hurt after 2 minutes.
+  - `splint(part)`.
+  - `give("morphine" | "epinephrine" | "adenosine" | "painkillers")`; overdoses risk arrest.
+  - `iv("blood" | "plasma" | "saline", litres)`.
+  - `set_cpr(true)`.
+  - `surgery()`.
+
+`GoreMedicalHUD` draws a patient's body diagram (bleeding, tourniquets, fractures), vitals and log. Tests:
+`gore/tests/test_medical.gd`.
 
 ## Ragdoll joint limits
 

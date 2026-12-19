@@ -498,14 +498,21 @@ static func _burst(gore: GoreComponent, at: Vector3, dir: Vector3, col: Color, a
 ## Bones that reach into the cone from `a` (radius ra, the entry wound) to `b` (radius rb, the exit
 ## wound): [{node, impact, s (0..1 along the cone)}], ordered from the entry.
 static func cone_bones(gore: GoreComponent, a: Vector3, b: Vector3, ra: float, rb: float) -> Array:
+	var nodes := bone_nodes(gore).filter(func(m): return not m.get_meta("broken", false))
+	return cone_nodes(nodes, gore, a, b, ra, rb)
+
+
+## Which of `nodes` (bone pieces or organs) reach into the cone a (radius ra) -> b (radius rb):
+## [{node, impact, s}], ordered from a.
+static func cone_nodes(nodes: Array, gore: GoreComponent, a: Vector3, b: Vector3, ra: float, rb: float) -> Array:
 	var out := []
 	var axis := b - a
 	var length := axis.length()
 	if length < 1e-4:
 		return out
 	var d := axis / length
-	for mi in bone_nodes(gore):
-		if mi.get_meta("broken", false) or mi.mesh == null or not gore.skeleton.is_ancestor_of(mi):
+	for mi: MeshInstance3D in nodes:
+		if mi.mesh == null or not gore.skeleton.is_ancestor_of(mi):
 			continue
 		var gx := mi.global_transform
 		if not (gx * mi.mesh.get_aabb()).grow(rb).intersects_segment(a, b):

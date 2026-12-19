@@ -28,9 +28,15 @@ extends CharacterBody3D
 @export var recoil := 0.018              ## radians of kick per shot
 @export var ads_fov := 30.0
 
+@export_group("Medical")
+## How far away a character can be inspected and treated (E).
+@export var treat_range := 2.5
+
 @export_group("Kill cam")
 @export var killcam_enabled := true
 @export_range(0.0, 1.0) var killcam_chance := 1.0   ## of lethal shots
+## Share of the round's damage that carries on into the next hitbox after leaving one.
+@export_range(0.0, 1.0) var overpenetration := 0.55
 @export var ricochet_chance := 0.25
 
 signal fired(hit: Dictionary)
@@ -49,6 +55,10 @@ var _gun: Node3D
 var _flash: OmniLight3D
 var _crosshair: Control
 var _busy_killcam: GoreKillCam
+## The player's own health (ACE3-style medical simulation).
+var medical: GoreMedical
+var medical_hud: GoreMedicalHUD
+var _hurt: ColorRect
 
 const STAND_HEIGHT := 1.75
 const CROUCH_HEIGHT := 1.1
@@ -116,10 +126,34 @@ func _build() -> void:
 		for d in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
 			_crosshair.draw_line(c + d * gap, c + d * (gap + 8.0), col, 2.0)
 		_crosshair.draw_circle(c, 1.5, col))
+	# Medical: own vitals, a pain / blood-loss vignette, and the treatment panel.
+	medical = GoreMedical.new()
+	add_child(medical)
+	_hurt = ColorRect.new()
+	_hurt.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hurt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hurt.color = Color(0, 0, 0, 0)
+	layer.add_child(_hurt)
+	medical_hud = GoreMedicalHUD.new()
+	layer.add_child(medical_hud)
+	medical_hud.patient = medical
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if _killcam_active():
+		return
+	if event.is_action_pressed("fps_medical"):
+		toggle_treatment()
+		return
+	if medical_hud.show_treatment and event is InputEventKey and event.pressed and not event.echo:
+		if event.physical_keycode == KEY_TAB:
+			medical_hud.next_part()
+			return
+		var n: int = event.physical_keycode - KEY_0
+		if n >= 1 and n <= 7:
+			medical_hud.treat(n)
+			return
+	if not is_conscious():
 		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		look(event.relative * mouse_sensitivity * (ads_fov / _base_fov if Input.is_action_pressed("fps_aim") else 1.0))
@@ -151,8 +185,13 @@ func _physics_process(delta: float) -> void:
 	elif Input.is_action_just_pressed("fps_jump") and not _crouched:
 		velocity.y = jump_velocity
 	var input := Input.get_vector("fps_left", "fps_right", "fps_forward", "fps_back")
+	if not is_conscious():
+		input = Vector2.ZERO
 	var dir := (transform.basis * Vector3(input.x, 0, input.y)).normalized()
-	var speed := crouch_speed if _crouched else (sprint_speed if Input.is_action_pressed("fps_sprint") and input.y < 0 else walk_speed)
+	var sprint := Input.is_action_pressed("fps_sprint") and input.y < 0 and medical.can_sprint()
+	var speed := crouch_speed if _crouched else (sprint_speed if sprint else walk_speed)
+	if medical.limping():
+		speed *= 0.55
 	var k := acceleration * (1.0 if is_on_floor() else air_control) * delta
 	velocity.x = lerpf(velocity.x, dir.x * speed, minf(k, 1.0))
 	velocity.z = lerpf(velocity.z, dir.z * speed, minf(k, 1.0))
@@ -175,8 +214,55 @@ func _process(delta: float) -> void:
 	_gun.position.z += _recoil_kick * 2.0
 	_crosshair.visible = not aiming
 	_crosshair.queue_redraw()
-	if Input.is_action_pressed("fps_fire"):
+	# Pain and blood loss darken the view; unconscious, it goes black.
+	var dim := 0.0 if is_conscious() else 0.97
+	dim = maxf(dim, clampf((GoreMedical.DEFAULT_BLOOD - medical.blood_volume) / 2.4, 0.0, 0.75))
+	dim = maxf(dim, medical.perceived_pain() * 0.35)
+	_hurt.color = Color(0.12 * (1.0 - dim), 0, 0, dim)
+	# Sway from pain and broken arms.
+	var sway := medical.aim_sway()
+	if sway > 0.0:
+		var t := Time.get_ticks_msec() * 0.001
+		look(Vector2(sin(t * 1.3), cos(t * 1.7)) * sway * delta * 0.02)
+	if medical_hud.show_treatment:
+		_update_treatment_target()
+	if Input.is_action_pressed("fps_fire") and is_conscious() and not medical_hud.show_treatment:
 		fire()
+
+
+func is_conscious() -> bool:
+	return medical == null or medical.is_conscious()
+
+
+## The player is hit: `part` is one of GoreMedical.PARTS. size 0..1, damage in trauma units.
+func take_hit(part: String, wound_type := "velocity", size := 0.4, trauma := 0.8) -> void:
+	medical.add_wound(part, wound_type, size, trauma)
+
+
+## Opens / closes the medical panel. With it open, the character under the crosshair (within
+## treat_range) is the patient, else yourself; Tab picks the body part, 1-7 treat.
+func toggle_treatment() -> void:
+	medical_hud.show_treatment = not medical_hud.show_treatment
+	if medical_hud.show_treatment:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		_update_treatment_target()
+	else:
+		medical_hud.patient = medical
+		medical_hud.patient_name = "You"
+
+
+func _update_treatment_target() -> void:
+	var from := camera.global_position
+	var to := from - camera.global_transform.basis.z * treat_range
+	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, hitbox_mask))
+	if not hit.is_empty() and hit.collider.has_meta("gore_component"):
+		var g: GoreComponent = hit.collider.get_meta("gore_component")
+		if g.medical:
+			medical_hud.patient = g.medical
+			medical_hud.patient_name = String(g.get_parent().name)
+			return
+	medical_hud.patient = medical
+	medical_hud.patient_name = "You"
 
 
 func _killcam_active() -> bool:
@@ -219,16 +305,15 @@ func _hit_gore(gore: GoreComponent, hit: Dictionary, dir: Vector3, out: Dictiona
 	if gore.is_dead:
 		gore.apply_hit(entry, -dir, damage, GoreComponent.WoundType.BULLET, hit.collider)
 		return
-	# Through the body: the exit is where a ray from beyond comes back in.
-	var space := get_world_3d().direct_space_state
-	var back := space.intersect_ray(PhysicsRayQueryParameters3D.create(entry + dir * 1.2, entry + dir * 0.01, hitbox_mask))
-	var has_exit: bool = not back.is_empty() and back.collider.has_meta("gore_component") and back.collider.get_meta("gore_component") == gore
-	var through: float = entry.distance_to(back.position) if has_exit else 0.3
-	var shot := GoreInternals.plan_shot(gore, entry - dir * 0.02, dir, through + 0.08, ricochet_chance, randi())
+	# The direct path: from the entry to where the round leaves the struck hitbox.
+	var box := hit.collider as StaticBody3D
+	var box_exit := gore.hitbox_exit(box, entry, dir)
+	var exits := damage >= gore.min_exit_damage
+	var length := entry.distance_to(box_exit) if exits else minf(entry.distance_to(box_exit), 0.3)
+	var shot := GoreInternals.plan_shot(gore, entry - dir * 0.02, dir, length + 0.03, 0.0, 0)
 	var report := GoreInternals.report(shot.hits)
 	out.report = report
-	var lethal: bool = report.lethal or gore.health - damage * float(report.damage_mult) <= 0.0
-	if lethal and killcam_enabled and randf() < killcam_chance:
+	if report.lethal and killcam_enabled and randf() < killcam_chance:
 		out.killcam = true
 		_busy_killcam = GoreKillCam.new()
 		get_tree().current_scene.add_child(_busy_killcam)
@@ -236,11 +321,24 @@ func _hit_gore(gore: GoreComponent, hit: Dictionary, dir: Vector3, out: Dictiona
 				{"ricochet_chance": ricochet_chance, "side": 1.0 if randf() < 0.5 else -1.0})
 		_busy_killcam.finished.connect(func(r): hit_character.emit(gore, r))
 		return
-	# Entry wound, organ damage, the cone of bone damage blown out through the exit, exit wound.
-	report = gore.apply_through_shot(entry, back.position if has_exit else entry + dir * 0.3, dir, damage,
-			hit.collider, has_exit and not shot.ricochet)
+	# Entry wound, organs and struck bones on the path, cavity cone, fragments out through the exit.
+	report = gore.shoot(entry, dir, damage, box)
 	out.report = report
 	hit_character.emit(gore, report)
+	# Over-penetration: what's left of the round carries on into the next hitbox it meets (an arm,
+	# then the chest).
+	var left := damage * overpenetration
+	if exits and left >= gore.min_exit_damage * 0.5:
+		var from := box_exit + dir * 0.005
+		var space := get_world_3d().direct_space_state
+		var q := PhysicsRayQueryParameters3D.create(from, from + dir * 0.6, hitbox_mask)
+		q.exclude = [box.get_rid()]
+		var nxt := space.intersect_ray(q)
+		if not nxt.is_empty() and nxt.collider.has_meta("gore_component"):
+			var g2: GoreComponent = nxt.collider.get_meta("gore_component")
+			var r2 := g2.shoot(nxt.position, dir, left, nxt.collider)
+			out["report_through"] = r2
+			hit_character.emit(g2, r2)
 
 
 ## Bullet hole and a puff of dust on scenery.
@@ -283,7 +381,7 @@ static func _ensure_input() -> void:
 	var binds := {
 		"fps_forward": [KEY_W, KEY_UP], "fps_back": [KEY_S, KEY_DOWN], "fps_left": [KEY_A, KEY_LEFT],
 		"fps_right": [KEY_D, KEY_RIGHT], "fps_jump": [KEY_SPACE], "fps_sprint": [KEY_SHIFT],
-		"fps_crouch": [KEY_CTRL, KEY_C],
+		"fps_crouch": [KEY_CTRL, KEY_C], "fps_medical": [KEY_E],
 	}
 	for a in binds.keys():
 		if InputMap.has_action(a):

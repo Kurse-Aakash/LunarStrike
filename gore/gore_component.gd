@@ -105,6 +105,16 @@ const EXCLUDE_KEYWORDS := [
 ## through the exit.
 @export var bullet_entry_radius := 0.012
 @export var exit_wound_scale := 2.5
+## Below this damage a round stays in the body (no exit wound).
+@export var min_exit_damage := 20.0
+
+@export_group("Medical")
+## Simulate the character's health ACE3-style (GoreMedical): wounds bleed, blood volume, heart
+## rate, blood pressure, pain, unconsciousness, cardiac arrest, fractures, treatment. When on, the
+## character dies when the simulation says so (not from `health`).
+@export var use_medical := true
+## Scales hit damage into the medical model's trauma units (a rifle round through a limb ~ 1).
+@export var medical_damage_scale := 1.0 / 50.0
 ## After setup, do the one-time work the first hit would otherwise pay for (loading the internals
 ## and fracture data, building collision structures, compiling effect shaders), spread over a few
 ## frames. Turn off to keep it lazy.
@@ -135,6 +145,9 @@ var _bones: Dictionary = {}                 # bone -> GoreBones info
 var _stump_nodes: Dictionary = {}           # bone -> instance ids of caps/stubs attached to it
 var _cut_points := PackedVector3Array()     # world positions of the current cut's open edge
 var _last_wound_mesh: MeshInstance3D        # outermost mesh the last wound landed on
+var medical: GoreMedical                    # the medical simulation (use_medical)
+var _medical_quiet := false                 # apply_hit inside a through-shot: the shot reports to medical
+var _limp := false
 var _split: Array = []                      # the current cut's _limb_split()
 var _surface_colors := {}                   # material instance id -> average colour
 
@@ -221,13 +234,24 @@ func apply_hit(world_pos: Vector3, world_normal: Vector3, damage: float,
 
 	if not is_dead:
 		health -= dmg
+	if medical and not _medical_quiet:
+		var part := body_part(bone)
+		var tdmg := damage * float(cfg.mult) * medical_damage_scale
+		match wound_type:
+			WoundType.BULLET:
+				medical.add_wound(part, "velocity" if damage >= min_exit_damage else "puncture",
+						clampf(wound_r / 0.05, 0.1, 1.0) if wound_r > 0.0 else sev, tdmg)
+			WoundType.SLASH:
+				medical.add_wound(part, "laceration" if sev > 0.5 else "cut", sev, tdmg)
+			_:
+				medical.add_wound(part, "crush" if sev > 0.7 else "contusion", sev, tdmg)
 
 	if _region_hp.has(region):
 		_region_hp[region] = float(_region_hp[region]) - damage * float(TYPE_LIMB_MULT[wound_type])
 		if float(_region_hp[region]) <= 0.0 and enable_dismemberment and bool(cfg.severable):
 			sever_region(region, -normal * (1.0 + damage * 0.04))
 
-	if health <= 0.0 and not is_dead:
+	if health <= 0.0 and not is_dead and medical == null:
 		_die()
 
 
@@ -385,6 +409,10 @@ func _setup() -> void:
 
 	if _splat_texture == null:
 		_splat_texture = _make_splat_texture()
+	if use_medical and medical == null:
+		medical = GoreMedical.new()
+		add_child(medical)
+		medical.state_changed.connect(_on_medical_state)
 	_ready_done = true
 	if OS.get_environment("GORE_PROFILE") != "":
 		printerr("GoreComponent setup: %.0f ms" % ((Time.get_ticks_usec() - _t0) / 1000.0))
@@ -1182,10 +1210,83 @@ func bullet_wound_radii(bone: int) -> Vector2:
 	return Vector2(e, x)
 
 
-## A round passing through the body, from `entry` along `dir`, leaving at `exit` (pass has_exit =
-## false if it stays inside). Applies the entry wound, the organ damage along the path, the cone
-## of bone damage (bones between the entry and exit wounds break and blow out through the exit),
-## and the exit wound. Returns GoreInternals.report() for the path, plus "bones_broken".
+## A round hitting the body at `entry` (on a hitbox) travelling along `dir`. The direct path runs to
+## where it leaves the struck hitbox (its exit wound), and the round's damage cone opens from the
+## entry wound to the 2.5x exit wound (see apply_through_shot). Rounds below min_exit_damage stay in.
+## Returns the shot report (see apply_through_shot).
+func shoot(entry: Vector3, dir: Vector3, damage: float, hit_collider: Object = null) -> Dictionary:
+	dir = dir.normalized()
+	var body := hit_collider as StaticBody3D
+	if body == null or not body.has_meta("gore_bone"):
+		var b := _nearest_hitbox_bone(entry)
+		body = _hitbox_bodies.get(b) as StaticBody3D
+	var exit := hitbox_exit(body, entry, dir) if body else entry + dir * 0.2
+	return apply_through_shot(entry, exit, dir, damage, body, damage >= min_exit_damage)
+
+
+## Where a ray from `from` (on or in the hitbox) along `dir` leaves the hitbox's capsule.
+func hitbox_exit(body: StaticBody3D, from: Vector3, dir: Vector3) -> Vector3:
+	var cs := body.get_child(0) as CollisionShape3D
+	var cap := cs.shape as CapsuleShape3D
+	var xf := cs.global_transform
+	var inv := xf.affine_inverse()
+	var o := inv * from
+	var d := (inv.basis * dir).normalized()
+	var half := maxf(cap.height * 0.5 - cap.radius, 0.0)
+	var r := cap.radius
+	var t := -1.0
+	# The cylinder's far side...
+	var a := d.x * d.x + d.z * d.z
+	if a > 1e-9:
+		var bq := 2.0 * (o.x * d.x + o.z * d.z)
+		var c := o.x * o.x + o.z * o.z - r * r
+		var disc := bq * bq - 4.0 * a * c
+		if disc >= 0.0:
+			var t1 := (-bq + sqrt(disc)) / (2.0 * a)
+			if absf(o.y + d.y * t1) <= half:
+				t = t1
+	# ...or one of the rounded ends.
+	if t < 0.0:
+		for cy in [half, -half]:
+			var oc := o - Vector3(0, cy, 0)
+			var bb := oc.dot(d)
+			var cc := oc.dot(oc) - r * r
+			var disc2 := bb * bb - cc
+			if disc2 >= 0.0:
+				var tf := -bb + sqrt(disc2)
+				var py := o.y + d.y * tf
+				if (cy > 0.0 and py >= half - 1e-4) or (cy < 0.0 and py <= -half + 1e-4) or half == 0.0:
+					t = maxf(t, tf)
+	if t <= 0.0:
+		t = r
+	return xf * (o + d * t)
+
+
+## The medical body part (head, body, left/right arm, left/right leg) a skeleton bone belongs to.
+func body_part(bone: int) -> String:
+	var region := String(_bone_region.get(bone, "torso"))
+	var base := _region_base(region)
+	if base == "head" or base == "neck":
+		return "head"
+	if base == "torso":
+		return "body"
+	var side := "left" if region.ends_with("_l") else "right"
+	if base.begins_with("arm") or base == "hand":
+		return side + "_arm"
+	return side + "_leg"
+
+
+## A round passing through the body, from `entry` along `dir`, leaving at `exit` (has_exit = false
+## if it stays inside).
+##   * Direct path: organs it passes through are hit in full; a bone it strikes breaks, and its
+##     fragments are driven out through the exit inside the damage cone.
+##   * Damage cone: from the entry wound (radius bullet_entry_radius) to the exit wound
+##     (exit_wound_scale x): organs inside it but off the path are bruised by the cavity. Bones that
+##     aren't struck aren't broken.
+##   * Wounds: entry and exit (torn tissue, spray), and the medical model gets the wounds, any
+##     fracture, organ and spinal injuries.
+## Returns GoreInternals.report() for the path plus "bones_broken", "organs_cone", "part" and
+## "medical" (a one-line summary, if use_medical).
 func apply_through_shot(entry: Vector3, exit: Vector3, dir: Vector3, damage: float,
 		entry_collider: Object = null, has_exit := true, ricochet_chance := 0.0) -> Dictionary:
 	dir = dir.normalized()
@@ -1193,26 +1294,88 @@ func apply_through_shot(entry: Vector3, exit: Vector3, dir: Vector3, damage: flo
 	if entry_collider and entry_collider.has_meta("gore_bone"):
 		bone = int(entry_collider.get_meta("gore_bone"))
 	var radii := bullet_wound_radii(bone)
-	var length := entry.distance_to(exit) if has_exit else 0.3
-	var shot := GoreInternals.plan_shot(self, entry - dir * 0.02, dir, length + 0.06, ricochet_chance, randi())
+	var length := entry.distance_to(exit) if has_exit else minf(0.3, entry.distance_to(exit))
+	var shot := GoreInternals.plan_shot(self, entry - dir * 0.02, dir, length + 0.03, ricochet_chance, randi())
 	var report := GoreInternals.report(shot.hits)
+	var end := exit if has_exit else entry + dir * length
+	var r_end := radii.y if has_exit else radii.x
 	var was_dead := is_dead
 	var hp := health
 	health = INF   # settle damage once, below
+	_medical_quiet = true
 	apply_hit(entry, -dir, damage, WoundType.BULLET, entry_collider)
 	for h in shot.hits:
 		GoreInternals.apply(self, h, dir)
-	var end := exit if has_exit else entry + dir * length
-	report["bones_broken"] = GoreInternals.break_cone(self, entry, end, radii.x, radii.y if has_exit else radii.x,
-			dir, has_exit)
+	# Bones the round actually strikes break; their fragments go out through the cone.
+	var struck := []
+	var budget := [GoreInternals.MAX_EJECTED]
+	for h in shot.hits:
+		if h.kind == "bone" and not struck.has(h.name):
+			struck.append(h.name)
+			GoreInternals.break_bone(self, h.node, h.entry, dir, entry, end, radii.x, r_end, has_exit, budget)
+	report["bones_broken"] = struck
+	# Organs in the cavity's reach (not on the path).
+	var cone_organs := []
+	for e in GoreInternals.cone_nodes(GoreInternals.organ_nodes(self), self, entry, end, radii.x, r_end):
+		var nm: String = e.node.get_meta("organ", "")
+		if nm != "" and not report.organs.has(nm) and not cone_organs.has(nm):
+			cone_organs.append(nm)
+	report["organs_cone"] = cone_organs
 	if has_exit:
 		apply_hit(exit, dir, damage * 0.7, WoundType.BULLET, null, Vector3.ZERO, true)
+	_medical_quiet = false
 	health = hp
-	if not was_dead and not is_dead:
+	report["part"] = body_part(bone)
+	if medical:
+		_medical_shot(bone, damage, radii, report, has_exit)
+		report["medical"] = medical.summary()
+	elif not was_dead and not is_dead:
 		health -= damage * float(report.damage_mult)
 		if report.lethal or health <= 0.0:
 			_die()
 	return report
+
+
+## Reports a shot's injuries to the medical model.
+func _medical_shot(bone: int, damage: float, radii: Vector2, report: Dictionary, has_exit: bool) -> void:
+	var part := body_part(bone)
+	var cfg: Dictionary = REGION_DEFAULTS[_region_base(_bone_region.get(bone, &"torso"))]
+	var tdmg := damage * float(cfg.mult) * medical_damage_scale
+	var size_in := clampf(radii.x / 0.05, 0.1, 1.0)
+	var bone_struck: bool = not (report.bones_broken as Array).is_empty()
+	# Fractures come from the bones the round actually struck, not chance.
+	var fc := medical.fracture_chance
+	medical.fracture_chance = 0.0
+	medical.add_wound(part, "velocity" if damage >= min_exit_damage else "puncture", size_in, tdmg * (0.4 if has_exit else 1.0))
+	if has_exit:
+		# The exit: 2.5x the entry, torn wider by bone fragments when a bone was struck.
+		medical.add_wound(part, "avulsion" if bone_struck else "velocity", minf(size_in * exit_wound_scale * (1.2 if bone_struck else 1.0), 1.0),
+				tdmg * 0.6)
+	medical.fracture_chance = fc
+	for b in report.bones_broken:
+		var nm := String(b)
+		if nm.contains("vertebra"):
+			var spine := "spine_lumbar"
+			if nm.contains("cervical") or nm.contains("C1") or nm.contains("C2") or nm.contains("atlas") or nm.contains("axis"):
+				spine = "spine_cervical"
+			elif nm.contains("thoracic"):
+				spine = "spine_thoracic"
+			medical.add_internal(spine, 1.0)
+		elif part != "body" and part != "head":
+			medical.fracture(part)
+	for organ in report.organs:
+		medical.add_internal(organ, 1.0)
+	for organ in report.organs_cone:
+		medical.add_internal(organ, 0.25)
+
+
+func _on_medical_state(s: int) -> void:
+	match s:
+		GoreMedical.State.UNCONSCIOUS, GoreMedical.State.CARDIAC_ARREST:
+			start_ragdoll()
+		GoreMedical.State.DEAD:
+			if not is_dead:
+				_die()
 
 
 ## A pulsing arterial bleed at a point on the body (e.g. when a shot cuts a major vessel inside).
@@ -1919,8 +2082,22 @@ func _build_severed_piece(bone_set: Dictionary, joint_world: Vector3, bone_dir: 
 func _die() -> void:
 	is_dead = true
 	health = 0.0
+	if medical and medical.state != GoreMedical.State.DEAD:
+		medical.die("killed")
 	died.emit()
-	if ragdoll_on_death and skeleton:
+	if ragdoll_on_death:
+		start_ragdoll()
+
+
+var _ragdolled := false
+
+
+## Goes limp (unconscious, cardiac arrest or dead): starts the ragdoll if one was built.
+func start_ragdoll() -> void:
+	if _ragdolled or not skeleton:
+		return
+	_ragdolled = true
+	if true:
 		for sim in skeleton.find_children("*", "PhysicalBoneSimulator3D", true, false):
 			if sim.find_children("*", "PhysicalBone3D", true, false).size() > 0:
 				GoreRagdollBuilder.refresh_exceptions(sim, skeleton)
