@@ -644,14 +644,21 @@ static func break_bone(gore: GoreComponent, mi: MeshInstance3D, impact: Vector3,
 		budget[0] -= 1
 
 
+const FRAGMENT_FALL_TIME := 3.0   # seconds a fragment falling through the floor lives
+
+
 ## A bone fragment blown out of the body: a small rigid body in the world, visible from outside.
 static func _eject(gore: GoreComponent, cmi: MeshInstance3D, centre: Vector3, dir: Vector3) -> void:
 	var body := RigidBody3D.new()
 	body.name = "BoneFragment"
-	body.collision_layer = gore.debris_layer
-	body.collision_mask = gore.ground_mask
 	body.mass = 0.02
-	body.continuous_cd = true   # small and fast: don't tunnel through thin floors
+	if gore.bone_fragments_land:
+		body.collision_layer = gore.debris_layer
+		body.collision_mask = gore.ground_mask
+		body.continuous_cd = true   # small and fast: don't tunnel through thin floors
+	else:
+		body.collision_layer = 0    # out through the exit and on down through the floor
+		body.collision_mask = 0
 	var piece := MeshInstance3D.new()
 	piece.mesh = cmi.mesh
 	for si in cmi.mesh.get_surface_count():
@@ -670,7 +677,9 @@ static func _eject(gore: GoreComponent, cmi: MeshInstance3D, centre: Vector3, di
 	var spread := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.35
 	body.linear_velocity = (dir.normalized() + spread).normalized() * randf_range(3.0, 8.0) + Vector3.UP * 0.6
 	body.angular_velocity = Vector3(randf_range(-25, 25), randf_range(-25, 25), randf_range(-25, 25))
-	if gore.debris_lifetime > 0.0:
+	if not gore.bone_fragments_land:
+		gore._free_later(body, FRAGMENT_FALL_TIME)   # well below the floor by then
+	elif gore.debris_lifetime > 0.0:
 		gore._free_later(body, gore.debris_lifetime)
 
 

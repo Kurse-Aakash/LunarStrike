@@ -108,6 +108,9 @@ const EXCLUDE_KEYWORDS := [
 @export var max_floor_splats := 40
 @export var floor_splat_lifetime := 90.0
 @export var debris_lifetime := 120.0
+## Bone fragments blown out of the body collide with the ground and lie there (true), or pass through
+## it and are freed a few seconds later (false: nothing piles up, and they cost no physics contacts).
+@export var bone_fragments_land := false
 @export var max_active_bleeds := 12
 ## Torn skin, clothing and tissue at bullet wounds (GoreTearout).
 @export var show_tearout := true

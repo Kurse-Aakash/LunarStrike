@@ -301,8 +301,9 @@ How the shot is resolved:
   inside the cone take a cavity injury (a lesser internal bleed in the medical model).
 - **Bones break only when the direct path strikes them.** A bone that only reaches into the cone stays
   whole. A struck bone swaps to its pre-baked fracture, and its splinters, with any of its fragments that
-  lie inside the cone, are blown out through the exit as debris that tumbles and lands. A round between
-  the ribs throws no fragments.
+  lie inside the cone, are blown out through the exit as debris that tumbles out and falls on through
+  the floor, freed 3 s later (`bone_fragments_land = true` on the GoreComponent makes them land and lie
+  there instead, for `debris_lifetime`). A round between the ribs throws no fragments.
 - **The wounds:** the entry, then the exit (an avulsion in the medical model when bone was struck).
 
 `apply_through_shot(entry, exit, dir, damage, collider, has_exit)` does the same with an exit point you

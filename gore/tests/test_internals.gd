@@ -378,8 +378,10 @@ func run() -> void:
 		check(outward >= frags.size() * 0.6, "fragments fly out along the shot (%d of %d)" % [outward, frags.size()])
 		for i in 120:
 			await physics_frame
-		var resting := frags.filter(func(f): return is_instance_valid(f) and (f as Node3D).global_position.y > -0.05 and (f as Node3D).global_position.y < 2.0)
-		check(resting.size() == frags.size(), "fragments come down on the ground " + str(frags.map(func(f): return (f as Node3D).global_position if is_instance_valid(f) else null)))
+		var below := frags.filter(func(f): return is_instance_valid(f) and (f as Node3D).global_position.y < -0.5)
+		check(below.size() == frags.size(), "fragments fall on through the floor " + str(frags.map(func(f): return (f as Node3D).global_position if is_instance_valid(f) else null)))
+		await create_timer(GoreInternals.FRAGMENT_FALL_TIME).timeout
+		check(frags.all(func(f): return not is_instance_valid(f)), "and are freed after %.0f s" % GoreInternals.FRAGMENT_FALL_TIME)
 		check(gore.medical.internal.size() > 0, "medical after both shots: " + gore.medical.summary())
 
 	# --- kill cam ---------------------------------------------------------------------------
