@@ -2,7 +2,7 @@
 
 The characters are animated with motion capture from the **CMU Graphics Lab Motion Capture Database**. It is
 retargeted onto the MakeHuman game rig and stored as a Godot `AnimationLibrary`
-(`anim/cmu_library.res`, 20 clips).
+(`anim/cmu_library.res`, 28 clips: 26 captured, 2 hand-authored).
 
 | Clip | CMU take | Loop |
 |---|---|---|
@@ -14,6 +14,10 @@ retargeted onto the MakeHuman game rig and stored as a Godot `AnimationLibrary`
 | `limp_drag_l`, `limp_drag_r` | 91_25 drag bad leg (right), 15.5-24 s, and mirrored | yes |
 | `walk_hurt_stomach` | 91_26 hurt stomach walk | yes |
 | `crawl` | 111_03 crawling | yes |
+| `prone`, `prone_up` | 140_01 lying face down; getting up (played backwards, it is going prone) | yes; no |
+| `jump_takeoff`, `jump_air`, `land_soft` | 13_39 jump: push-off, airborne (soles held at the floor: physics lifts the character), landing | no |
+| `land_hard` | 82_02 jump off a ledge: the landing | no |
+| `slide`, `prone_crawl` | hand-authored (`anim/tools/author_clips.py`): a sprint slide; a belly crawl on the captured prone pose | no; yes |
 | `stumble`, `stumble_walk`, `fall_forward`, `draw_gun` | 104_13 forward lurch, 0.5-1.9 s; 104_13 stumble walk, to 3.3 s; 90_16 fall on face; 139_05 pulling a gun | no |
 
 Each clip keeps the travel speed it was captured at (`get_meta("speed")`, metres per second). Looping clips
@@ -41,6 +45,49 @@ It picks the clip from what is happening to the character:
   character who is moving.
 - **Unconscious, in cardiac arrest or dead:** the animation stops on its current pose and the ragdoll takes
   over from there.
+
+### The shooter state map
+
+The states of a typical shooter character, all built (`showcase/states_demo.tscn` plays through them with a
+live overlay of the map):
+
+| Layer | States | How |
+|---|---|---|
+| Locomotion, grounded | idle, walk, sprint; crouch idle, crouch walk, slide; prone, crawl | mocap clips, blended by speed; the slide and belly crawl hand-authored |
+| Locomotion, airborne | jump, falling, land (soft; hard from over 1.1 m) | takeoff and landing clips; a ballistic arc in between; a floor raycast finds ledges |
+| Upper body (`WeaponRig`) | hip ready, aiming, firing, reload, swap weapon, melee / grenade | procedural: the weapon placed for the state, the arms on it by two-bone IK |
+| Overrides | hit flinch, stagger, downed, death | `HitFlinch`; a spinal hit makes it crawl; the ragdoll |
+
+Driving it as a player or AI controller would:
+
+```gdscript
+var anim := CharacterAnimator.new()
+anim.drive = true             # instead of a patrol
+anim.armed = true             # a rifle, and a pistol in a thigh holster
+character_root.add_child(anim)
+# each frame / on input:
+anim.move_input = Vector3(0, 0, 1)    # world direction, length 0..1 of the gait's speed
+anim.sprint = true
+anim.set_stance("crouch")             # "stand", "crouch", "prone" (going prone and getting up play their transitions)
+anim.jump()
+anim.slide()                          # from a sprint; ends crouched
+anim.weapon.aim(true)
+anim.weapon.fire()
+anim.weapon.reload()                  # the old magazine drops; a fresh one comes from the left hip pouch
+anim.weapon.swap()                    # rifle <-> pistol (the rifle slings on the back)
+anim.weapon.melee()                   # a rifle jab
+anim.weapon.throw_grenade()           # emits grenade_thrown(body)
+# read: anim.loco_state, anim.override_state, anim.weapon.state
+```
+
+The weapon layer is a skeleton modifier after the hit flinch: the weapon's placement comes first (carried
+by the chest at hip ready and when sprinting, its sight 7 cm in front of the right eye when aiming, lying
+forward at eye level when prone), then the right hand goes to the grip and the left to the handguard by
+two-bone IK (elbows out and down, the collarbone rolling forward near the end of reach, the fingers curled
+round), and the weapon is drawn where the right hand holds it. Recoil is additive on the placement; firing
+also makes a muzzle flash, a tracer and an ejected case.
+
+Tests: `anim/tests/test_states.gd` (every state, the hands on the grips, the aim along the sight line).
 
 ### Transitions
 
@@ -83,6 +130,7 @@ shot (collapse). `showcase/anim_preview.tscn` plays every clip in a grid.
    - `keep_heading_by_hips` for clips that stand still (face the way the hips face, not the drift);
    - `foot_ik: false` where the body is on the ground (crawl, fall);
    - `audit_facing`: how far (degrees) the actor's hips face off the line of travel, for the audit;
+   - `air`: an airborne clip (the lower sole held at the floor; the game lifts the character);
    - `head_pitch_fix`: degrees to turn the head up, for a subject whose head markers sit tipped (subject
      77 and the 139 takes made with it: 30; their face never comes within 17-34° of level in any take,
      standing included, where every other subject's reaches level).
@@ -91,6 +139,7 @@ shot (collapse). `showcase/anim_preview.tscn` plays every clip in a grid.
    godot --headless --path . -s res://anim/tools/dump_rig.gd -- rig.json
    AUDIT_DIR=/tmp/aud python anim/tools/cmu_retarget.py rig.json anim/tools/cmu_clips.json cmu/data clips.json
    python anim/tools/audit_retarget.py rig.json clips.json /tmp/aud anim/tools/cmu_clips.json   # must pass
+   python anim/tools/author_clips.py rig.json clips.json      # adds the hand-authored slide and belly crawl
    godot --headless --path . -s res://anim/tools/build_library.gd -- clips.json
    ```
    (numpy and scipy.) The audit checks every clip, bone by bone, against its CMU source; see below.

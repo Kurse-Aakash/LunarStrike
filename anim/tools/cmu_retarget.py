@@ -507,6 +507,11 @@ for c in clips:
         ball = gpos_of(bidx["ball_" + side], cache)
         return np.minimum(heel[:, 1], ball[:, 1] - t_gpos[bidx["ball_" + side]][1])
 
+    if c.get("air", False):
+        # Airborne clips: the lower sole held at the floor each frame (the game lifts the character by
+        # physics, so the actor's own jump height must not add to it).
+        cache = {}
+        hp[:, 1] -= np.minimum(contact("l", cache), contact("r", cache))
     if c.get("foot_ik", True):
         weight = {}
         for side, sd in (("l", "Left"), ("r", "Right")):

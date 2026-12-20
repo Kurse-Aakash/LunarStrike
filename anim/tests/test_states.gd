@@ -1,0 +1,237 @@
+## Self-test for the shooter state map: the movement states (stances, prone and getting up, crawl,
+## sprint, slide, jump, falling off a ledge, landings), the weapon layer (hip ready, aiming, firing,
+## reload, swap, melee, grenade, hands on the weapon) and the overrides (downed, death).
+##   godot --headless --path . --fixed-fps 30 -s res://anim/tests/test_states.gd
+extends SceneTree
+
+var failures := 0
+var world: Node3D
+var g: GoreComponent
+var anim: CharacterAnimator
+var holder: Node3D
+
+
+func check(cond: bool, msg: String) -> void:
+	print(("PASS  " if cond else "FAIL  ") + msg)
+	if not cond:
+		failures += 1
+
+
+func _initialize() -> void:
+	run.call_deferred()
+
+
+func frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+
+func secs(s: float) -> void:
+	await frames(int(s * 30))
+
+
+func _block(pos: Vector3, size: Vector3) -> void:
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = size
+	cs.shape = bs
+	body.add_child(cs)
+	body.position = pos
+	world.add_child(body)
+
+
+func run() -> void:
+	world = Node3D.new()
+	root.add_child(world)
+	current_scene = world
+	_block(Vector3(0, -0.1, 0), Vector3(80, 0.2, 80))
+	_block(Vector3(20, 0.8, 0), Vector3(4, 1.6, 4))        # a 1.6 m ledge, away from the rest
+	var model: Node3D = (load("res://makehuman_male.glb") as PackedScene).instantiate()
+	holder = Node3D.new()
+	world.add_child(holder)
+	holder.add_child(model)
+	g = GoreComponent.new()
+	holder.add_child(g)
+	while not g._ready_done:
+		await process_frame
+	g.medical.pain_unconscious_chance = 0.0
+	GoreRagdollBuilder.build(g)
+	anim = CharacterAnimator.new()
+	anim.drive = true
+	anim.armed = true
+	holder.add_child(anim)
+	await secs(0.5)
+	check(anim.loco_state == "idle" and anim.weapon.state == "hip ready", "standing: idle, hip ready (%s, %s)" % [anim.loco_state, anim.weapon.state])
+	await _hands_on("rifle at hip ready")
+
+	# --- stances
+	anim.set_stance("crouch")
+	await secs(0.8)
+	check(anim.loco_state == "crouch idle" and anim.current == "cmu/idle_crouch", "crouch idle (%s)" % anim.current)
+	anim.move_input = Vector3(0, 0, 1)
+	await secs(1.0)
+	check(anim.loco_state == "crouch walk" and anim.current == "cmu/crouch_walk", "crouch walk (%s)" % anim.current)
+	anim.move_input = Vector3.ZERO
+	await secs(0.8)
+	anim.set_stance("prone")
+	await secs(0.3)
+	check(anim.mode == "prone_down" and anim.loco_state == "prone", "going prone plays the transition (%s)" % anim.mode)
+	await secs(2.0)
+	check(anim.mode == "ground" and anim.current == "cmu/prone", "lying prone (%s)" % anim.current)
+	var hips_y := _bone_y("pelvis")
+	check(hips_y < 0.3, "prone: the hips are near the floor (%.2f m)" % hips_y)
+	var z0 := holder.global_position.z
+	anim.move_input = Vector3(0, 0, 1)
+	await secs(1.5)
+	check(anim.loco_state == "crawl" and holder.global_position.z - z0 > 0.2, "belly crawl moves (%.2f m)" % (holder.global_position.z - z0))
+	anim.move_input = Vector3.ZERO
+	await secs(0.5)
+	anim.set_stance("stand")
+	await secs(0.3)
+	check(anim.loco_detail == "getting up", "getting up plays the transition")
+	await secs(2.0)
+	check(anim.mode == "ground" and anim.loco_state == "idle" and _bone_y("head") > 1.5, "standing again (head at %.2f m)" % _bone_y("head"))
+
+	# --- jump
+	anim.jump()
+	await frames(3)
+	check(anim.loco_state == "jump", "jump: takeoff")
+	var peak := 0.0
+	var seen := {}
+	for i in 90:
+		await process_frame
+		peak = maxf(peak, holder.global_position.y)
+		seen[anim.loco_state] = true
+	check(seen.has("falling") and seen.has("land"), "jump: takeoff, falling, land (%s)" % [seen.keys()])
+	check(peak > 0.35 and peak < 0.7, "jump height %.2f m" % peak)
+	check(absf(holder.global_position.y) < 0.01, "back on the floor")
+
+	# --- sprint and slide
+	anim.sprint = true
+	anim.move_input = Vector3(0, 0, 1)
+	await secs(1.6)
+	check(anim.loco_state == "sprint" and anim.speed > 3.0, "sprint (%.1f m/s)" % anim.speed)
+	check(anim.weapon.state == "hip ready", "sprinting: the weapon carried (no aiming)")
+	anim.slide()
+	anim.sprint = false
+	await frames(3)
+	check(anim.loco_state == "slide", "slide")
+	await secs(1.8)
+	check(anim.stance_mode == "crouch" and anim.loco_state in ["crouch walk", "crouch idle"], "the slide ends crouched (%s)" % anim.loco_state)
+	anim.move_input = Vector3.ZERO
+	anim.set_stance("stand")
+	await secs(1.0)
+
+	# --- off a ledge: falling, a hard landing
+	holder.global_position = Vector3(20, 1.6, 0.5)
+	holder.rotation.y = 0.0
+	await secs(0.5)
+	check(absf(holder.global_position.y - 1.6) < 0.01, "standing on the ledge")
+	anim.move_input = Vector3(0, 0, 1)
+	seen = {}
+	var land := ""
+	for i in 150:
+		await process_frame
+		seen[anim.loco_state] = true
+		if anim.mode.begins_with("land"):
+			land = anim.mode
+	check(seen.has("falling") and land == "land_hard", "walked off: falling, then a hard landing (%s)" % land)
+	check(absf(holder.global_position.y) < 0.01, "down on the floor")
+	anim.move_input = Vector3.ZERO
+	await secs(1.0)
+
+	# --- the weapon layer
+	var w := anim.weapon
+	w.aim(true)
+	await secs(0.6)
+	check(w.state == "aiming", "aiming")
+	await _hands_on("rifle aimed")
+	var rf := anim.weapon.rifle.global_basis.z.normalized()
+	var sk := g.skeleton
+	var eyes := []
+	var grab := func():
+		# the eye on the final (modified) head pose: its turn from rest carries the eye offset
+		var hb := sk.get_bone_global_pose(sk.find_bone("head"))
+		var turn := hb.basis.orthonormalized() * sk.get_bone_global_rest(sk.find_bone("head")).basis.orthonormalized().inverse()
+		eyes.append([sk.global_transform * (hb.origin + turn * Vector3(-0.034, 0.075, 0.095)), anim.weapon.rifle.global_transform * WeaponRig.RIFLE_SIGHT])
+	sk.skeleton_updated.connect(grab)
+	await frames(2)
+	sk.skeleton_updated.disconnect(grab)
+	var eye: Vector3 = eyes[eyes.size() - 1][0]
+	var sight: Vector3 = eyes[eyes.size() - 1][1]
+	var ahead := (sight - eye).dot(holder.global_basis.z)
+	var off := ((sight - eye) - holder.global_basis.z * ahead).length()
+	check(rf.dot(holder.global_basis.z) > cos(deg_to_rad(6.0)) and ahead > 0.0 and ahead < 0.2 and off < 0.06,
+			"aimed: the rifle points ahead (%.1f deg off), its sight %.0f cm in front of the eye, %.1f cm off the line" % [rad_to_deg(acos(clampf(rf.dot(holder.global_basis.z), -1, 1))), ahead * 100, off * 100])
+	w.fire()
+	await frames(2)
+	check(w.state == "firing", "firing")
+	w.aim(false)
+	await secs(0.6)
+	w.reload()
+	await secs(0.8)
+	check(w.state == "reload" and w._mag_at == "hand", "reload: the magazine in the left hand")
+	await secs(2.0)
+	check(w.state == "hip ready" and w._mag_at == "rifle", "reload done, magazine back in the rifle")
+	w.swap()
+	await secs(1.4)
+	check(w.weapon == "pistol" and w._rifle_at == "sling", "swapped to the pistol, the rifle slung")
+	await _hands_on("pistol at the ready")
+	w.swap()
+	await secs(1.4)
+	check(w.weapon == "rifle" and w._pistol_at == "holster", "swapped back to the rifle, the pistol holstered")
+	w.melee()
+	await frames(4)
+	check(w.state == "melee / grenade", "melee")
+	await secs(1.0)
+	var thrown := []
+	w.grenade_thrown.connect(func(b): thrown.append(b))
+	w.throw_grenade()
+	await secs(1.3)
+	check(thrown.size() == 1 and (thrown[0] as RigidBody3D).linear_velocity.length() > 2.0, "grenade thrown")
+
+	# --- overrides
+	g.medical.add_internal("spine_lumbar", 0.8)
+	anim.move_input = Vector3(0, 0, 1)
+	await secs(1.0)
+	check(anim.override_state == "downed" and anim.current == "cmu/crawl" and anim.loco_state == "crawl", "spine hit: downed, crawling (%s)" % anim.current)
+	check(w.state == "", "downed: no weapon state")
+	g.medical.add_internal("heart", 0.9)
+	await secs(0.5)
+	check(anim.override_state == "death", "heart: death (%s)" % anim.override_state)
+	await secs(1.5)
+	var head_y := -1.0
+	for pb in holder.find_children("*", "PhysicalBone3D", true, false):
+		if (pb as PhysicalBone3D).bone_name == "head":
+			head_y = (pb as PhysicalBone3D).global_position.y
+	check(head_y >= 0.0 and head_y < 0.45, "the ragdoll slumps (head at %.2f m)" % head_y)
+	print("%d failure(s)" % failures)
+	quit(1 if failures else 0)
+
+
+func _bone_y(b: String) -> float:
+	var sk := g.skeleton
+	return (sk.global_transform * sk.get_bone_global_pose(sk.find_bone(b)).origin).y
+
+
+## Both hands where the weapon's grips are (read after the modifiers have run).
+func _hands_on(what: String) -> void:
+	var sk := g.skeleton
+	var res := []
+	var cb := func():
+		var w := anim.weapon
+		var held := w.rifle if w.weapon == "rifle" else w.pistol
+		var gr: Array = WeaponRig.RIFLE_GRIP_R if w.weapon == "rifle" else WeaponRig.PISTOL_GRIP_R
+		var gl: Array = WeaponRig.RIFLE_FORE_L if w.weapon == "rifle" else WeaponRig.PISTOL_SUPPORT_L
+		var want_r := held.global_transform * (gr[0] as Vector3)
+		var want_l := held.global_transform * (gl[0] as Vector3)
+		var hr := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("hand_r")).origin
+		var hl := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("hand_l")).origin
+		res.append([hr.distance_to(want_r), hl.distance_to(want_l)])
+	sk.skeleton_updated.connect(cb)
+	await frames(3)
+	sk.skeleton_updated.disconnect(cb)
+	var d: Array = res[res.size() - 1]
+	check(d[0] < 0.03 and d[1] < 0.04, "%s: hands on the grips (right %.1f cm, left %.1f cm off)" % [what, d[0] * 100, d[1] * 100])

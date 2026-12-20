@@ -15,6 +15,15 @@
 ##   * changing gait or stance (a limp coming on, a new idle): an eased crossfade, with the new gait
 ##     started in step with the old one (left foot where the left foot was). The tree is built once
 ##     with every clip in it, so a change never restarts what is playing.
+## Movement states (the shooter state map; `loco_state` names the current one):
+##   standing: idle, walk, sprint; crouched: crouch idle, crouch walk; prone: prone, crawl (belly);
+##   slide (from a sprint, into a crouch); airborne: jump (takeoff), falling, land (soft, or hard from a
+##   height). Going prone and getting up play full-body transitions. A floor raycast (collision mask 1)
+##   finds ledges: walking off one falls.
+## Overrides (`override_state`): hit flinch, stagger, downed (legs paralysed: crawls), death (ragdoll).
+## Two ways to drive it: a patrol (the exports below), or set `drive` and feed `move_input` (world
+## direction, length 0..1 of the gait's speed), `sprint`, `set_stance()`, `jump()`, `slide()` each
+## frame, as a player or AI controller would.
 ## Add it as a child of the character's root (the node holding the model and the GoreComponent).
 ##
 ##   var anim := CharacterAnimator.new()
@@ -41,6 +50,8 @@ const IDLES := ["idle", "idle_wait"]
 @export var deceleration := 2.2
 ## Turning rate, degrees per second.
 @export var turn_rate := 150.0
+## Carry a rifle (and a holstered pistol): the upper-body weapon layer (WeaponRig, `weapon`).
+@export var armed := false
 ## Chance that a heavy hit to the legs or body staggers someone on the move.
 @export_range(0.0, 1.0) var stumble_chance := 0.6
 
@@ -48,6 +59,7 @@ var gore: GoreComponent
 var player: AnimationPlayer
 var tree: AnimationTree
 var flinch: HitFlinch
+var weapon: WeaponRig
 var model: Node3D
 ## The clip showing: the gait's while moving, else the stance's ("cmu/<name>").
 var current := ""
@@ -66,6 +78,34 @@ var _stopped := false
 var _speeds := {}
 var _phase0 := {}
 var _lengths := {}
+
+## Driven mode: a controller sets these instead of a patrol.
+var drive := false
+var move_input := Vector3.ZERO     # world direction to move, length 0..1 (fraction of the gait's speed)
+var face_input := Vector3.ZERO     # world direction to face when not moving (zero: keep facing)
+var sprint := false
+## "stand", "crouch" or "prone" (change it with set_stance: prone plays the transition).
+var stance_mode := "stand"
+## Movement state for the state map: idle, walk, sprint, crouch idle, crouch walk, slide, prone, crawl,
+## jump, falling, land. `loco_detail` adds what's behind it (an injured gait, getting up...).
+var loco_state := "idle"
+var loco_detail := ""
+## Full-body override: "" or hit flinch, stagger, downed, death.
+var override_state := ""
+## ground, takeoff, air, land_soft, land_hard, slide, prone_down, prone_up
+var mode := "ground"
+var _mode_t := 0.0
+var _vy := 0.0
+var _peak_y := 0.0
+var _last_hit := -10.0
+var _clock := 0.0
+const JUMP_SPEED := 3.1           # m/s up at takeoff: about 0.5 m
+const GRAVITY := 9.8
+const HARD_LANDING := 1.1         # a fall from higher than this lands hard
+const SLIDE_FRICTION := 3.2       # m/s² while sliding
+const PRONE_RATE := 2.0           # getting up / going down, times the captured speed
+const FULL := {"takeoff": "jump_takeoff", "air": "jump_air", "land_soft": "land_soft", "land_hard": "land_hard",
+		"slide": "slide", "prone_down": "prone_up", "prone_up": "prone_up"}
 
 
 func _ready() -> void:
@@ -100,9 +140,17 @@ func _ready() -> void:
 	tree.set("parameters/loco/0/stand/transition_request", _stand)
 	tree.set("parameters/loco/1/go/transition_request", _go)
 	tree.set("parameters/pace/scale", 1.0)
+	tree.set("parameters/full/transition_request", "loco")
+	for k in FULL.keys():
+		tree.set("parameters/%s_scale/scale" % k, PRONE_RATE if k.begins_with("prone") else 1.0)
 	flinch = HitFlinch.new()
 	flinch.name = "HitFlinch"
 	sk.add_child(flinch)
+	if armed:
+		weapon = WeaponRig.new()
+		weapon.name = "WeaponRig"
+		weapon.animator = self
+		sk.add_child(weapon)
 	# The gore system's own modifier must stay last (it hides severed parts after everything else).
 	if gore and gore._modifier:
 		sk.move_child(gore._modifier, -1)
@@ -112,15 +160,18 @@ func _ready() -> void:
 	current = "cmu/" + _stand
 
 
-const STANDS := ["idle", "idle_wait", "idle_head_down", "idle_crouch", "alert_look"]
+const STANDS := ["idle", "idle_wait", "idle_head_down", "idle_crouch", "alert_look", "prone"]
 const GAITS := ["walk", "run", "walk_careful", "creep", "crouch_walk", "limp_l", "limp_r", "limp_drag_l",
-		"limp_drag_r", "walk_hurt_stomach", "crawl"]
+		"limp_drag_r", "walk_hurt_stomach", "crawl", "prone_crawl"]
 
 
 ## The tree (built once; switching only sets parameters, so nothing restarts):
 ##   loco: a blend space from standing (0) to moving (1), by speed
 ##     0: "stand", an eased crossfade between the standing clips
 ##     1: "go", an eased crossfade between the gaits, each behind a seek (to start it in step)
+##   full: an eased crossfade (0.18 s) between all that ("loco") and the full-body one-shots (jump
+##     takeoff, airborne, landings, slide, going prone, getting up), each behind a seek (to start it
+##     from the top) and a time scale (going prone is getting up played backwards, both sped up)
 ##   pace: a time scale on top (the stumble's lost pace).
 func _build_tree() -> AnimationNodeBlendTree:
 	var curve := Curve.new()
@@ -161,8 +212,28 @@ func _build_tree() -> AnimationNodeBlendTree:
 	loco.add_blend_point(go_bt, 1.0)
 	var bt := AnimationNodeBlendTree.new()
 	bt.add_node("loco", loco, Vector2(0, 0))
-	bt.add_node("pace", AnimationNodeTimeScale.new(), Vector2(300, 0))
-	bt.connect_node("pace", 0, "loco")
+	var full := AnimationNodeTransition.new()
+	full.xfade_time = 0.18
+	full.xfade_curve = curve
+	full.add_input("loco")
+	var keys := FULL.keys()
+	for k in keys:
+		full.add_input(k)
+		var an := AnimationNodeAnimation.new()
+		an.animation = "cmu/" + FULL[k]
+		if k == "prone_down":
+			an.play_mode = AnimationNodeAnimation.PLAY_MODE_BACKWARD
+		bt.add_node(k + "_anim", an, Vector2(0, 200))
+		bt.add_node(k + "_seek", AnimationNodeTimeSeek.new(), Vector2(200, 200))
+		bt.add_node(k + "_scale", AnimationNodeTimeScale.new(), Vector2(400, 200))
+		bt.connect_node(k + "_seek", 0, k + "_anim")
+		bt.connect_node(k + "_scale", 0, k + "_seek")
+	bt.add_node("full", full, Vector2(600, 0))
+	bt.connect_node("full", 0, "loco")
+	for i in keys.size():
+		bt.connect_node("full", i + 1, keys[i] + "_scale")
+	bt.add_node("pace", AnimationNodeTimeScale.new(), Vector2(800, 0))
+	bt.connect_node("pace", 0, "full")
 	bt.connect_node("output", 0, "pace")
 	return bt
 
@@ -184,6 +255,10 @@ func _switch(stand: String, go: String) -> void:
 
 ## The clip to stand with.
 func _stand_clip() -> String:
+	if stance_mode == "crouch":
+		return "idle_crouch"
+	if stance_mode == "prone":
+		return "prone"
 	if stance == "idle":
 		return IDLES[_idle_i]
 	return stance
@@ -192,9 +267,13 @@ func _stand_clip() -> String:
 ## The clip to move with, given injuries.
 func _move_clip() -> String:
 	var m := gore.medical if gore else null
+	if m and m.paralysed_legs:
+		return "crawl"
+	if stance_mode == "prone":
+		return "prone_crawl"
+	if stance_mode == "crouch":
+		return "crouch_walk"
 	if m:
-		if m.paralysed_legs:
-			return "crawl"
 		var bad := _worst_leg(m)
 		if bad != "":
 			var broken: bool = m.fractures[bad] == 1
@@ -202,7 +281,63 @@ func _move_clip() -> String:
 			return ("limp_drag_" if severe else "limp_") + ("l" if bad == "left_leg" else "r")
 		if m.part_bleeding().body > 0.15 or m.perceived_pain() > 0.7:
 			return "walk_hurt_stomach"
+	if drive:
+		return "run" if sprint else "walk"
 	return gait
+
+
+## Jump (from standing or crouched, on the ground).
+func jump() -> void:
+	if mode == "ground" and stance_mode != "prone" and not _crawling():
+		_enter("takeoff")
+
+
+## Slide (sprinting only): carries on at the sprint's speed, slowing, and ends crouched.
+func slide() -> void:
+	if mode == "ground" and stance_mode == "stand" and _go == "run" and speed > 2.5:
+		_enter("slide")
+
+
+## "stand", "crouch" or "prone". Going prone and getting up play their transitions.
+func set_stance(s: String) -> void:
+	if mode != "ground" or s == stance_mode or _crawling():
+		return
+	if s == "prone":
+		stance_mode = "prone"
+		_enter("prone_down")
+	elif stance_mode == "prone":
+		stance_mode = s
+		_enter("prone_up")
+	else:
+		stance_mode = s
+
+
+func _crawling() -> bool:
+	return gore != null and gore.medical != null and gore.medical.paralysed_legs
+
+
+func _enter(m: String) -> void:
+	mode = m
+	_mode_t = 0.0
+	if m == "ground":
+		tree.set("parameters/full/transition_request", "loco")
+		return
+	var t0 := 0.0
+	if m == "prone_down":
+		t0 = float(_lengths.get("prone_up", 1.0))
+	tree.set("parameters/%s_seek/seek_request" % m, t0)
+	tree.set("parameters/full/transition_request", m)
+	if m == "air":
+		_peak_y = (get_parent() as Node3D).global_position.y
+
+
+## The floor under a point (collision mask 1), or null.
+func _floor_at(p: Vector3) -> Variant:
+	var holder := get_parent() as Node3D
+	var space := holder.get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 0.6, p + Vector3.DOWN * 60.0, 1)
+	var hit := space.intersect_ray(q)
+	return hit.position.y if not hit.is_empty() else null
 
 
 ## The more hurt leg, if either is ("" if neither).
@@ -217,6 +352,11 @@ static func _worst_leg(m: GoreMedical) -> String:
 
 func _process(delta: float) -> void:
 	if _stopped:
+		_update_states()
+		if override_state in ["", "hit flinch", "stagger"]:
+			override_state = "downed"
+		loco_state = ""           # the ragdoll has the body
+		loco_detail = "ragdoll"
 		return
 	# Down: hand over to the ragdoll.
 	if gore and (gore.is_dead or gore._ragdolled or (gore.medical and not gore.medical.is_conscious())):
@@ -226,11 +366,19 @@ func _process(delta: float) -> void:
 	pace = 0.55 if _stumble > 0.0 else move_toward(pace, 1.0, delta * 2.0)
 	tree.set("parameters/pace/scale", pace)
 	var holder := get_parent() as Node3D
+	_clock += delta
+	_mode_t += delta
 	var go_clip := _move_clip()
 	var top_speed: float = maxf(float(_speeds.get(go_clip, 1.0)), 0.05)
 	# Where to go, how fast, and facing which way.
 	var want_speed := 0.0
-	if patrol.size() >= 2:
+	var want_dir := Vector3.ZERO
+	if drive:
+		want_dir = Vector3(move_input.x, 0, move_input.z)
+		want_speed = top_speed * clampf(want_dir.length(), 0.0, 1.0)
+		if want_dir.length() < 0.01 and face_input.length() > 0.01:
+			want_dir = Vector3(face_input.x, 0, face_input.z)
+	elif patrol.size() >= 2:
 		if _wait > 0.0:
 			_wait -= delta
 		else:
@@ -241,35 +389,123 @@ func _process(delta: float) -> void:
 				_target = (_target + 1) % patrol.size()
 				_wait = patrol_pause
 			else:
+				want_dir = to
+				# Brake in time to stop at the point.
+				want_speed = minf(top_speed, sqrt(2.0 * deceleration * maxf(dist - 0.05, 0.0)))
+	match mode:
+		"ground":
+			if want_dir.length() > 0.01:
 				# Turn toward it at a limited rate; hold back speed while facing well off.
-				var want_yaw := atan2(to.x, to.z)
-				var diff := angle_difference(holder.rotation.y, want_yaw)
+				var diff := angle_difference(holder.rotation.y, atan2(want_dir.x, want_dir.z))
 				var step := deg_to_rad(turn_rate) * delta
 				holder.rotation.y += clampf(diff, -step, step)
 				var facing := clampf(cos(diff), 0.0, 1.0)
-				# Brake in time to stop at the point.
-				var brake := sqrt(2.0 * deceleration * maxf(dist - 0.05, 0.0))
-				want_speed = minf(top_speed, brake) * facing * facing
-	var rate := acceleration if want_speed > speed else deceleration
-	speed = move_toward(speed, want_speed, rate * delta)
+				want_speed *= facing * facing
+			var rate := acceleration if want_speed > speed else deceleration
+			if go_clip == "run":
+				rate *= 2.5            # a sprint gets going faster than a stroll
+			speed = move_toward(speed, want_speed, rate * delta)
+		"takeoff":
+			speed = move_toward(speed, minf(speed, 3.5), delta)
+			if _mode_t >= float(_lengths.get("jump_takeoff", 0.4)) - 0.02:
+				_vy = JUMP_SPEED
+				_enter("air")
+		"air":
+			_vy -= GRAVITY * delta
+			holder.global_position.y += _vy * delta
+			_peak_y = maxf(_peak_y, holder.global_position.y)
+		"land_soft", "land_hard":
+			speed = move_toward(speed, 0.0 if mode == "land_hard" else want_speed, 6.0 * delta)
+			var hold := float(_lengths.get(mode, 1.0)) * (0.85 if mode == "land_hard" else 0.6)
+			if _mode_t >= hold:
+				_enter("ground")
+		"slide":
+			speed = maxf(speed - SLIDE_FRICTION * delta, 0.0)
+			if speed < 1.3 and _mode_t > 0.4:
+				stance_mode = "crouch"
+				_enter("ground")
+		"prone_down", "prone_up":
+			speed = move_toward(speed, 0.0, 4.0 * delta)
+			if _mode_t >= float(_lengths.get("prone_up", 2.0)) / PRONE_RATE - 0.1:
+				_enter("ground")
 	if speed > 0.0:
 		holder.global_position += holder.global_basis.z.normalized() * speed * pace * delta
+	# The floor: stay on it, fall off ledges, land.
+	var fl: Variant = _floor_at(holder.global_position)
+	if fl != null:
+		var floor_y: float = fl
+		if mode == "air":
+			if holder.global_position.y <= floor_y and _vy < 0.0:
+				holder.global_position.y = floor_y
+				_enter("land_hard" if _peak_y - floor_y > HARD_LANDING else "land_soft")
+		elif holder.global_position.y - floor_y > 0.25 and mode in ["ground", "slide"]:
+			_vy = 0.0
+			stance_mode = "stand" if stance_mode == "prone" else stance_mode
+			_enter("air")                 # walked off a ledge
+		elif mode != "takeoff":
+			holder.global_position.y = floor_y
 	moving = speed > 0.05
 	# The pose: standing to the gait by the actual speed (the feet keep pace with the ground).
 	tree.set("parameters/loco/blend_position", clampf(speed / top_speed, 0.0, 1.0))
 	_go_time = fposmod(_go_time + delta * pace, maxf(float(_lengths.get(_go, 1.0)), 0.01))
-	# Change the gait (an injury) or the idle: crossfade.
+	# Change the gait (an injury, the stance) or the idle: crossfade.
 	_idle_left -= delta
-	var stand := _stand
-	if stance != "idle":
-		stand = stance
-	elif not moving and _idle_left <= 0.0:
+	var stand := _stand_clip() if (stance != "idle" or stance_mode != "stand") else _stand
+	if stance == "idle" and stance_mode == "stand" and not moving and _idle_left <= 0.0:
 		_idle_i = (_idle_i + 1) % IDLES.size()
 		_idle_left = float(_lengths.get(IDLES[_idle_i], 5.0)) * (1 + randi() % 2)
 		stand = IDLES[_idle_i]
+	elif stance == "idle" and stance_mode == "stand" and not IDLES.has(stand):
+		stand = IDLES[_idle_i]
 	if go_clip != _go or stand != _stand:
 		_switch(stand, go_clip)
-	current = "cmu/" + (_go if moving else _stand)
+	current = "cmu/" + (FULL[mode] if mode != "ground" else (_go if moving else _stand))
+	_update_states()
+
+
+## The state-map names for what's playing.
+func _update_states() -> void:
+	loco_detail = ""
+	match mode:
+		"takeoff":
+			loco_state = "jump"
+		"air":
+			loco_state = "falling"
+		"land_soft", "land_hard":
+			loco_state = "land"
+			loco_detail = "hard" if mode == "land_hard" else "soft"
+		"slide":
+			loco_state = "slide"
+		"prone_down":
+			loco_state = "prone"
+			loco_detail = "going down"
+		"prone_up":
+			loco_state = "crouch idle" if stance_mode == "crouch" else "idle"
+			loco_detail = "getting up"
+		_:
+			if _crawling():
+				loco_state = "crawl" if moving else "prone"
+				loco_detail = "on hands and knees"
+			elif stance_mode == "prone":
+				loco_state = "crawl" if moving else "prone"
+			elif stance_mode == "crouch":
+				loco_state = "crouch walk" if moving else "crouch idle"
+			elif moving:
+				loco_state = "sprint" if _go == "run" else "walk"
+			else:
+				loco_state = "idle"
+			if moving and not (_go in ["walk", "run", "crouch_walk", "prone_crawl"]):
+				loco_detail = _go.replace("_", " ")
+	if gore and (gore.is_dead or (gore.medical and gore.medical.state == GoreMedical.State.CARDIAC_ARREST)):
+		override_state = "death"
+	elif _crawling() or (gore and gore.medical and not gore.medical.is_conscious()):
+		override_state = "downed"
+	elif flinch and flinch.stumbling():
+		override_state = "stagger"
+	elif _clock - _last_hit < 0.45:
+		override_state = "hit flinch"
+	else:
+		override_state = ""
 
 
 func _on_shot(entry: Vector3, dir: Vector3, damage: float, report: Dictionary) -> void:
@@ -277,6 +513,7 @@ func _on_shot(entry: Vector3, dir: Vector3, damage: float, report: Dictionary) -
 		return
 	var b := gore._nearest_hitbox_bone(entry)
 	flinch.hit(b, entry, dir, clampf(damage / 60.0, 0.15, 1.0))
+	_last_hit = _clock
 	var part := String(report.get("part", ""))
 	# A heavy hit to the legs or body makes someone on the move stumble a little: a knee gives, the
 	# hips dip, they lose a step's pace, and walk on.
@@ -288,5 +525,22 @@ func _on_shot(entry: Vector3, dir: Vector3, damage: float, report: Dictionary) -
 
 func _stop() -> void:
 	_stopped = true
+	_update_states()
+	if override_state in ["", "hit flinch", "stagger"]:
+		override_state = "downed"
 	tree.active = false   # the skeleton keeps its last pose: the ragdoll starts from it
 	flinch.active = false
+	if weapon:
+		weapon.drop()
+	# The ragdoll starts at rest; give it the body's momentum and let the upper body go (no muscle
+	# tone), so a propped-up pose (on hands and knees, kneeling) slumps instead of holding.
+	var holder := get_parent() as Node3D
+	var v := holder.global_basis.z.normalized() * speed * pace
+	get_tree().create_timer(0.05).timeout.connect(func():
+		if not is_instance_valid(holder):
+			return
+		for pb in holder.find_children("*", "PhysicalBone3D", true, false):
+			var b := pb as PhysicalBone3D
+			var n := String(b.bone_name if "bone_name" in b else b.name)
+			var limp := Vector3.DOWN * 1.6 if (n.contains("spine") or n.contains("neck") or n.contains("head") or n.contains("clavicle") or n.contains("upperarm")) else Vector3.ZERO
+			b.apply_central_impulse((v + limp) * b.mass))
