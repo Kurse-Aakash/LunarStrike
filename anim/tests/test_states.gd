@@ -1,5 +1,5 @@
 ## Self-test for the shooter state map: the movement states (stances, prone and getting up, crawl,
-## sprint, slide, jump, falling off a ledge, landings), the weapon layer (hip ready, aiming, firing,
+## sprint, jump, falling off a ledge, landings), the weapon layer (hip ready, aiming, firing,
 ## reload, swap, melee, grenade, hands on the weapon) and the overrides (downed, death).
 ##   godot --headless --path . --fixed-fps 30 -s res://anim/tests/test_states.gd
 extends SceneTree
@@ -108,18 +108,17 @@ func run() -> void:
 	check(peak > 0.35 and peak < 0.7, "jump height %.2f m" % peak)
 	check(absf(holder.global_position.y) < 0.01, "back on the floor")
 
-	# --- sprint and slide
+	# --- sprint, then crouching on the move
 	anim.sprint = true
 	anim.move_input = Vector3(0, 0, 1)
 	await secs(1.6)
 	check(anim.loco_state == "sprint" and anim.speed > 3.0, "sprint (%.1f m/s)" % anim.speed)
 	check(anim.weapon.state == "hip ready", "sprinting: the weapon carried (no aiming)")
-	anim.slide()
 	anim.sprint = false
-	await frames(3)
-	check(anim.loco_state == "slide", "slide")
+	anim.set_stance("crouch")
 	await secs(1.8)
-	check(anim.stance_mode == "crouch" and anim.loco_state in ["crouch walk", "crouch idle"], "the slide ends crouched (%s)" % anim.loco_state)
+	check(anim.stance_mode == "crouch" and anim.loco_state == "crouch walk", "crouch walk from the sprint (%s)" % anim.loco_state)
+	check(not (anim.player.get_animation_library("cmu") as AnimationLibrary).has_animation("slide"), "no slide clip")
 	anim.move_input = Vector3.ZERO
 	anim.set_stance("stand")
 	await secs(1.0)

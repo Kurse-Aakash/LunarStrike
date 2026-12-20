@@ -16,8 +16,7 @@ retargeted onto the MakeHuman game rig and stored as a Godot `AnimationLibrary`
 | `crawl` | 111_03 crawling | yes |
 | `jump_takeoff`, `jump_air`, `land_soft` | 13_39 jump: push-off, airborne (soles held at the floor: physics lifts the character), landing | no |
 | `land_hard` | 82_02 jump off a ledge: the landing | no |
-| `slide` | hand-authored (`anim/tools/author_clips.py`): a sprint slide | no |
-| `prone`, `prone_crawl` | hand-authored: lying on the belly propped on the forearms, head up, breathing; a belly crawl (knees drawn up in turn, elbows reaching, the hips rolling) | yes |
+| `prone`, `prone_crawl` | hand-authored (`anim/tools/author_clips.py`): lying on the belly propped on the forearms, head up, legs a little apart (about 15° between the thighs), heels in, breathing; a belly crawl (knees drawn up in turn, elbows reaching, the hips rolling) | yes |
 | `prone_down`, `prone_up` | hand-authored: crouch, kneel, hands down, lie flat (keys eased with a smootherstep, nothing through the floor); getting up is the same keys in reverse | no |
 | `stumble`, `stumble_walk`, `fall_forward`, `draw_gun` | 104_13 forward lurch, 0.5-1.9 s; 104_13 stumble walk, to 3.3 s; 90_16 fall on face; 139_05 pulling a gun | no |
 
@@ -54,7 +53,7 @@ live overlay of the map):
 
 | Layer | States | How |
 |---|---|---|
-| Locomotion, grounded | idle, walk, sprint; crouch idle, crouch walk, slide; prone, crawl | mocap clips, blended by speed; the slide and everything prone hand-authored |
+| Locomotion, grounded | idle, walk, sprint; crouch idle, crouch walk; prone, crawl | mocap clips, blended by speed; everything prone hand-authored |
 | Locomotion, airborne | jump, falling, land (soft; hard from over 1.1 m) | takeoff and landing clips; a ballistic arc in between; a floor raycast finds ledges |
 | Upper body (`WeaponRig`) | hip ready, aiming, firing, reload, swap weapon, melee / grenade | procedural: the weapon placed for the state, the arms on it by two-bone IK |
 | Overrides | hit flinch, stagger, downed, death | `HitFlinch`; a spinal hit makes it crawl; the ragdoll |
@@ -71,7 +70,6 @@ anim.move_input = Vector3(0, 0, 1)    # world direction, length 0..1 of the gait
 anim.sprint = true
 anim.set_stance("crouch")             # "stand", "crouch", "prone" (going prone and getting up play their transitions)
 anim.jump()
-anim.slide()                          # from a sprint; ends crouched
 anim.weapon.aim(true)
 anim.weapon.fire()
 anim.weapon.reload()                  # the old magazine drops; a fresh one comes from the left hip pouch
@@ -102,7 +100,7 @@ sets parameters on it, so nothing playing is restarted:
   The new gait starts in step with the old one (left foot where the left foot was), using each clip's
   `phase0` meta.
 - **Stumble:** the pace drops while it lasts and comes back over half a second.
-- **One-shot moves** (jump, landings, slide, going prone, getting up) play over the locomotion with a
+- **One-shot moves** (jump, landings, going prone, getting up) play over the locomotion with a
   crossfade timed for each way in and out (`XFADE_IN`, `XFADE_OUT`). Underneath, the locomotion keeps the
   old stance until the move has fully faded in, so a stance change never shows through the crossfade.
 - **Takeoff → airborne** is a cut (both come from one take, next to each other), with the body lifted by
@@ -157,7 +155,7 @@ shot (collapse). `showcase/anim_preview.tscn` plays every clip in a grid.
    godot --headless --path . -s res://anim/tools/dump_rig.gd -- rig.json
    AUDIT_DIR=/tmp/aud python anim/tools/cmu_retarget.py rig.json anim/tools/cmu_clips.json cmu/data clips.json
    python anim/tools/audit_retarget.py rig.json clips.json /tmp/aud anim/tools/cmu_clips.json   # must pass
-   python anim/tools/author_clips.py rig.json clips.json      # adds the hand-authored slide and belly crawl
+   python anim/tools/author_clips.py rig.json clips.json      # adds the hand-authored prone clips
    godot --headless --path . -s res://anim/tools/build_library.gd -- clips.json
    ```
    (numpy and scipy.) The audit checks every clip, bone by bone, against its CMU source; see below.

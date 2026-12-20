@@ -2,10 +2,8 @@
 
     python anim/tools/author_clips.py rig.json clips.json      (after cmu_retarget.py, before build_library.gd)
 
-  slide        a sprint slide: leaning back, lead (left) leg out in front on its heel, the other folded
-               under with its knee and shin on the floor; held (the game slides the character along).
-  prone        prone, ready to shoot: on the belly, chest up on the elbows, head up, legs spread, toes
-               out; breathing (a 3 s loop).
+  prone        prone, ready to shoot: on the belly, chest up on the elbows, head up, legs a little
+               apart, heels in; breathing (a 3 s loop).
   prone_down   going prone: crouched, down on one knee, onto the hands, onto the belly (1.45 s, eased
                between the keys, on the floor every frame).
   prone_up     getting up: prone_down's frames in reverse.
@@ -105,52 +103,6 @@ def clip_from_frames(name, frames_loc, loop, speed=0.0):
             "pelvis": np.round(np.array([fl["@pelvis"] for fl in frames_loc]), 5).tolist(), "rot": rot}
 
 
-# ------------------------------------------------------------------------------------------- slide
-def slide_pose(u):
-    """World rotations for the slide; u 0..1 settles it in (the torso and lead leg go a little further)."""
-    w = {}
-    lean = -18.0 - 6.0 * u
-    w["pelvis"] = R.from_euler("x", np.radians(lean)) * t_grot[bidx["pelvis"]]
-    for b, extra in (("spine_01", -4), ("spine_02", -6), ("spine_03", -8), ("neck_01", 14), ("head", 26)):
-        w[b] = R.from_euler("x", np.radians(lean + extra)) * t_grot[bidx[b]]
-    chest = w["spine_03"] * t_grot[bidx["spine_03"]].inv()
-    for s in ("l", "r"):
-        w["clavicle_" + s] = chest * t_grot[bidx["clavicle_" + s]]
-
-    def aim(b, d, parent_turn=None):
-        w[b] = arc(rest_dir(b), d) * t_grot[bidx[b]]
-
-    # lead leg out in front, on its heel; the other folded under, knee and shin on the floor
-    aim("thigh_l", [0.10, -0.33 - 0.05 * u, 0.94])
-    aim("calf_l", [0.04, -0.14, 0.99])
-    aim("foot_l", [0.03, 0.55, 0.83])
-    aim("thigh_r", [-0.22, -0.62, 0.75])
-    aim("calf_r", [-0.06, -0.22, -0.97])
-    aim("foot_r", [-0.03, -0.20, -0.98])
-    # arms out for balance (a weapon layer takes them over when armed)
-    aim("upperarm_l", [0.55, -0.35, 0.76])
-    aim("lowerarm_l", [0.35, -0.05, 0.94])
-    aim("upperarm_r", [-0.45, -0.80, -0.40])
-    aim("lowerarm_r", [-0.20, -0.95, 0.20])
-    for s in ("l", "r"):
-        w["hand_" + s] = (w["lowerarm_" + s] * t_grot[bidx["lowerarm_" + s]].inv()) * t_grot[bidx["hand_" + s]]
-        w["ball_" + s] = (w["foot_" + s] * t_grot[bidx["foot_" + s]].inv()) * t_grot[bidx["ball_" + s]]
-    return w
-
-
-frames = []
-n = 31
-for k in range(n):
-    u = 1.0 - (1.0 - k / (n - 1)) ** 2           # eases in
-    w = slide_pose(u)
-    loc = locals_from_world(w, t_gpos[bidx["pelvis"]])
-    gr, gp = world_from_locals(loc)
-    # on the floor: the folded knee and shin, and the lead heel (5 cm under the ankle)
-    low = min(gp[bidx["calf_r"]][1] - 0.055, gp[bidx["foot_r"]][1] - 0.05, gp[bidx["foot_l"]][1] - 0.055)
-    pel = t_gpos[bidx["pelvis"]] - np.array([0.0, low, 0.0])
-    frames.append(locals_from_world(w, pel))
-slide = clip_from_frames("slide", frames, False)
-
 # ------------------------------------------------------------------------------- posed keyframes
 # A pose: torso bones (pelvis, spine, neck, head) as world turns from rest, limbs as world directions;
 # the collarbones ride the chest, the hands their forearms, the toes their feet. It is set on the floor
@@ -243,12 +195,13 @@ def world_of_clip_frame(name, f=0):
 
 # ------------------------------------------------------------------------------------------- prone
 # Prone, ready to shoot: lying on the belly, the chest raised on the elbows, the head up looking ahead,
-# the legs spread with the toes turned out, the forearms forward (a weapon layer puts the hands on it).
+# the legs a little apart (about 15 degrees between the thighs), the heels turned in and the toes out
+# a little, the forearms forward (a weapon layer puts the hands on it).
 def prone_pose(breath=0.0, look=0.0, chest=0.0):
     torso = {"pelvis": Rx(88), "spine_01": Rx(80), "spine_02": Rx(68 + chest * 0.5), "spine_03": Rx(56 + breath + chest),
              "neck_01": Rx(26 + chest), "head": Ry(look) * Rx(14)}
-    limbs = {"thigh_l": [0.33, -0.04, -0.94], "calf_l": [0.30, -0.03, -0.95], "foot_l": [0.72, -0.5, -0.48],
-             "thigh_r": [-0.33, -0.04, -0.94], "calf_r": [-0.30, -0.03, -0.95], "foot_r": [-0.72, -0.5, -0.48],
+    limbs = {"thigh_l": [0.13, -0.04, -0.99], "calf_l": [0.09, -0.03, -0.99], "foot_l": [0.38, -0.6, -0.7],
+             "thigh_r": [-0.13, -0.04, -0.99], "calf_r": [-0.09, -0.03, -0.99], "foot_r": [-0.38, -0.6, -0.7],
              "upperarm_l": [0.32, -0.62, 0.71], "lowerarm_l": [-0.28, -0.06, 0.96],
              "upperarm_r": [-0.36, -0.62, 0.69], "lowerarm_r": [0.22, -0.05, 0.97]}
     return pose(torso, limbs)
@@ -288,8 +241,8 @@ prone_down = clip_from_frames("prone_down", down_frames, False)
 prone_up = clip_from_frames("prone_up", down_frames[::-1], False)
 
 # ------------------------------------------------------------------------------------- prone crawl
-# A low crawl on the prone pose: each knee drawn up along the floor in turn (the thigh swinging out and
-# forward, the shin folding back in), the opposite elbow reaching, the hips rolling a little.
+# A low crawl on the prone pose: each knee drawn up along the floor in turn (the thigh swinging out a
+# little and forward, the shin folding back in), the opposite elbow reaching, the hips rolling a little.
 CYCLE = 1.6
 n = int(round(CYCLE * FPS)) + 1
 frames = []
@@ -305,9 +258,9 @@ for k in range(n):
     for sd, amt, sign in (("l", a_l, -1.0), ("r", a_r, 1.0)):
         th, ca, fo, ba = legs[sd]
         for b in (th, ca, fo, ba):
-            w[b] = Ry(sign * 50.0 * amt) * w[b]
+            w[b] = Ry(sign * 36.0 * amt) * w[b]
         for b in (ca, fo, ba):
-            w[b] = Ry(-sign * 85.0 * amt) * w[b]
+            w[b] = Ry(-sign * 70.0 * amt) * w[b]
     for sd, amt, sign in (("l", a_r, 1.0), ("r", a_l, -1.0)):
         for b in ("upperarm_" + sd, "lowerarm_" + sd, "hand_" + sd):
             w[b] = Ry(sign * 18.0 * amt) * w[b]
@@ -315,8 +268,8 @@ for k in range(n):
     frames.append(locals_from_world(w, pel))
 crawl = clip_from_frames("prone_crawl", frames, True, speed=0.3)
 
-AUTHORED = ("slide", "prone", "prone_down", "prone_up", "prone_crawl")
-out["clips"] = [c for c in out["clips"] if c["name"] not in AUTHORED] + [slide, prone, prone_down, prone_up, crawl]
+AUTHORED = ("prone", "prone_down", "prone_up", "prone_crawl")
+out["clips"] = [c for c in out["clips"] if c["name"] not in AUTHORED] + [prone, prone_down, prone_up, crawl]
 json.dump(out, open(CLIPS, "w"))
-print("authored: slide %.2f s, prone %.2f s loop, prone_down %.2f s, prone_crawl %.2f s loop (%.2f m/s)"
-      % (slide["length"], prone["length"], prone_down["length"], crawl["length"], crawl["speed"]))
+print("authored: prone %.2f s loop, prone_down %.2f s, prone_crawl %.2f s loop (%.2f m/s)"
+      % (prone["length"], prone_down["length"], crawl["length"], crawl["speed"]))

@@ -1,7 +1,8 @@
 ## Every CMU clip in the animation library, played on the MakeHuman character in a grid.
 ##   STILLS=20 STILL_DIR=/tmp godot --path . --rendering-driver opengl3 --rendering-method gl_compatibility \
 ##       res://showcase/anim_preview.tscn          (CLIPS=walk,run to pick some; --write-movie for video;
-##       LIB=res://other_library.res to compare a different build of the library)
+##       LIB=res://other_library.res to compare a different build of the library; CLOSE or TOP for
+##       a close view from the front or from above and behind)
 extends Node3D
 
 const COLS := 6
@@ -67,7 +68,10 @@ func _ready() -> void:
 	cam = Camera3D.new()
 	add_child(cam)
 	var rows := (names.size() + COLS - 1) / COLS
-	if OS.get_environment("CLOSE") != "":
+	if OS.get_environment("TOP") != "":
+		# from above and behind: the legs' spread
+		cam.look_at_from_position(Vector3(0, 4.2, -3.2), Vector3(0, 0.0, -0.4))
+	elif OS.get_environment("CLOSE") != "":
 		cam.look_at_from_position(Vector3(0, 1.3, 5.5), Vector3(0, 0.9, 0))
 	else:
 		cam.look_at_from_position(Vector3(0, 3.2, 6.5 + rows * 0.8), Vector3(0, 0.6, -rows * 1.0))

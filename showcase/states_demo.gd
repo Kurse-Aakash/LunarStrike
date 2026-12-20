@@ -3,7 +3,7 @@
 ##   godot --path . --rendering-driver opengl3 --rendering-method gl_compatibility --resolution 1280x720 \
 ##       --write-movie out/f.png --fixed-fps 30 res://showcase/states_demo.tscn
 ## It starts on a 1.6 m platform (walking off it falls and lands hard), then runs through sprint,
-## slide, crouch, reload, prone, crawl, getting up, a jump, a pistol swap, a melee jab and a grenade,
+## crouch, reload, prone, crawl, getting up, a jump, a pistol swap, a melee jab and a grenade,
 ## and is then shot: a flinch and stagger (the leg wound makes it limp), the lower spine (downed: it
 ## crawls) and the heart (death: the ragdoll takes over).
 extends Node3D
@@ -99,7 +99,7 @@ func _script() -> void:
 	_at(4.2, "Walking", func(): _move = fwd)
 	_at(6.6, "Walking off the ledge: falling, then a hard landing", func(): pass)
 	_at(9.8, "Sprinting: the rifle carried high", func(): anim.sprint = true)
-	_at(12.0, "Slide (from the sprint), ending crouched", func(): anim.slide(); anim.sprint = false)
+	_at(12.0, "Easing off the sprint, crouching", func(): anim.sprint = false; anim.set_stance("crouch"))
 	_at(13.6, "Crouch walk", func(): pass)
 	_at(15.3, "Crouch idle", func(): _move = Vector3.ZERO)
 	_at(15.7, "Reload: old magazine dropped, a fresh one from the pouch", func(): anim.weapon.reload())
@@ -262,7 +262,7 @@ func _overlay() -> void:
 	layer.add_child(caption)
 
 
-const LOCO := [["idle", "walk", "sprint"], ["crouch idle", "crouch walk", "slide"], ["prone", "crawl", ""]]
+const LOCO := [["idle", "walk", "sprint"], ["crouch idle", "crouch walk", ""], ["prone", "crawl", ""]]
 const AIR := ["jump", "falling", "land"]
 const UPPER := [["hip ready", "aiming", "firing"], ["reload", "swap weapon", "melee / grenade"]]
 const OVER := ["hit flinch", "stagger", "downed", "death"]

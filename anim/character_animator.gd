@@ -17,12 +17,11 @@
 ##     with every clip in it, so a change never restarts what is playing.
 ## Movement states (the shooter state map; `loco_state` names the current one):
 ##   standing: idle, walk, sprint; crouched: crouch idle, crouch walk; prone: prone, crawl (belly);
-##   slide (from a sprint, into a crouch); airborne: jump (takeoff), falling, land (soft, or hard from a
-##   height). Going prone and getting up play full-body transitions. A floor raycast (collision mask 1)
+##   airborne: jump (takeoff), falling, land (soft, or hard from a height). Going prone and getting up play full-body transitions. A floor raycast (collision mask 1)
 ##   finds ledges: walking off one falls.
 ## Overrides (`override_state`): hit flinch, stagger, downed (legs paralysed: crawls), death (ragdoll).
 ## Two ways to drive it: a patrol (the exports below), or set `drive` and feed `move_input` (world
-## direction, length 0..1 of the gait's speed), `sprint`, `set_stance()`, `jump()`, `slide()` each
+## direction, length 0..1 of the gait's speed), `sprint`, `set_stance()`, `jump()` each
 ## frame, as a player or AI controller would.
 ## Add it as a child of the character's root (the node holding the model and the GoreComponent).
 ##
@@ -92,13 +91,13 @@ var _land_y := 0.0            # the pelvis height to start a landing at
 var _lift := 0.0              # a height to add to the body on the next frame (takeoff to air)
 var _anims := {}              # clip name -> Animation (for the pelvis height at a time)
 var _prev_stance := "stand"   # the stance before the last change (held under a prone transition)
-## Movement state for the state map: idle, walk, sprint, crouch idle, crouch walk, slide, prone, crawl,
+## Movement state for the state map: idle, walk, sprint, crouch idle, crouch walk, prone, crawl,
 ## jump, falling, land. `loco_detail` adds what's behind it (an injured gait, getting up...).
 var loco_state := "idle"
 var loco_detail := ""
 ## Full-body override: "" or hit flinch, stagger, downed, death.
 var override_state := ""
-## ground, takeoff, air, land_soft, land_hard, slide, prone_down, prone_up
+## ground, takeoff, air, land_soft, land_hard, prone_down, prone_up
 var mode := "ground"
 var _mode_t := 0.0
 var _vy := 0.0
@@ -108,14 +107,13 @@ var _clock := 0.0
 const JUMP_SPEED := 3.1           # m/s up at takeoff: about 0.5 m
 const GRAVITY := 9.8
 const HARD_LANDING := 1.1         # a fall from higher than this lands hard
-const SLIDE_FRICTION := 3.2       # m/s² while sliding
 const PRONE_RATE := 1.0           # getting up / going down, times the authored speed
 const FULL := {"takeoff": "jump_takeoff", "air": "jump_air", "land_soft": "land_soft", "land_hard": "land_hard",
-		"slide": "slide", "prone_down": "prone_down", "prone_up": "prone_up"}
+		"prone_down": "prone_down", "prone_up": "prone_up"}
 ## Crossfade into each full-body state, and back to locomotion from it (seconds, eased).
-const XFADE_IN := {"takeoff": 0.2, "air": 0.25, "land_soft": 0.18, "land_hard": 0.15, "slide": 0.32,
+const XFADE_IN := {"takeoff": 0.2, "air": 0.25, "land_soft": 0.18, "land_hard": 0.15,
 		"prone_down": 0.4, "prone_up": 0.2}
-const XFADE_OUT := {"takeoff": 0.2, "air": 0.2, "land_soft": 0.4, "land_hard": 0.5, "slide": 0.45,
+const XFADE_OUT := {"takeoff": 0.2, "air": 0.2, "land_soft": 0.4, "land_hard": 0.5,
 		"prone_down": 0.3, "prone_up": 0.45}
 var _full_node: AnimationNodeTransition
 
@@ -184,7 +182,7 @@ const GAITS := ["walk", "run", "walk_careful", "creep", "crouch_walk", "limp_l",
 ##     0: "stand", an eased crossfade between the standing clips
 ##     1: "go", an eased crossfade between the gaits, each behind a seek (to start it in step)
 ##   full: an eased crossfade (0.18 s) between all that ("loco") and the full-body one-shots (jump
-##     takeoff, airborne, landings, slide, going prone, getting up), each behind a seek (to start it
+##     takeoff, airborne, landings, going prone, getting up), each behind a seek (to start it
 ##     from the top) and a time scale
 ##   pace: a time scale on top (the stumble's lost pace).
 func _build_tree() -> AnimationNodeBlendTree:
@@ -313,12 +311,6 @@ func _move_clip() -> String:
 func jump() -> void:
 	if mode == "ground" and stance_mode != "prone" and not _crawling():
 		_enter("takeoff")
-
-
-## Slide (sprinting only): carries on at the sprint's speed, slowing, and ends crouched.
-func slide() -> void:
-	if mode == "ground" and stance_mode == "stand" and _go == "run" and speed > 2.5:
-		_enter("slide")
 
 
 ## "stand", "crouch" or "prone". Going prone and getting up play their transitions.
@@ -497,11 +489,6 @@ func _process(delta: float) -> void:
 			var hold := float(_lengths.get(mode, 1.0)) * (0.85 if mode == "land_hard" else 0.6)
 			if _mode_t >= hold:
 				_enter("ground")
-		"slide":
-			speed = maxf(speed - SLIDE_FRICTION * delta, 0.0)
-			if speed < 1.3 and _mode_t > 0.4:
-				stance_mode = "crouch"
-				_enter("ground")
 		"prone_down", "prone_up":
 			speed = move_toward(speed, 0.0, 4.0 * delta)
 			if _mode_t >= float(_lengths.get("prone_down", 1.5)) / PRONE_RATE - 0.12:
@@ -522,7 +509,7 @@ func _process(delta: float) -> void:
 				var air_t := minf(_mode_t, float(_lengths["jump_air"]))
 				_land_y = _pelvis_y("jump_air", air_t) + next_y - floor_y
 				_enter("land_hard" if _peak_y - floor_y > HARD_LANDING else "land_soft")
-		elif holder.global_position.y - floor_y > 0.25 and mode in ["ground", "slide"]:
+		elif holder.global_position.y - floor_y > 0.25 and mode == "ground":
 			_vy = 0.0
 			stance_mode = "stand" if stance_mode == "prone" else stance_mode
 			_enter("air")                 # walked off a ledge
@@ -559,8 +546,6 @@ func _update_states() -> void:
 		"land_soft", "land_hard":
 			loco_state = "land"
 			loco_detail = "hard" if mode == "land_hard" else "soft"
-		"slide":
-			loco_state = "slide"
 		"prone_down":
 			loco_state = "prone"
 			loco_detail = "going down"
