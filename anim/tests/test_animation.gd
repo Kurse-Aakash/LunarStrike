@@ -44,6 +44,7 @@ func run() -> void:
 	check(float(lib.get_animation("run").get_meta("speed")) > 2.5, "run is faster")
 	_check_shoulders(lib)
 	_check_feet_and_loops(lib)
+	_check_upright(lib)
 
 	var world := Node3D.new()
 	root.add_child(world)
@@ -245,13 +246,21 @@ func _check_feet_and_loops(lib: AnimationLibrary) -> void:
 				if y < low_y:
 					low_y = y
 					low_side = side
-			var f := (sk.global_transform * sk.get_bone_global_pose(sk.find_bone("foot_" + low_side))).origin
+			var fi := sk.find_bone("foot_" + low_side)
+			var ft := sk.global_transform * sk.get_bone_global_pose(fi)
+			var f := ft.origin
 			var b := (sk.global_transform * sk.get_bone_global_pose(sk.find_bone("ball_" + low_side))).origin
 			if clip in ["idle", "idle_head_down"]:   # calm: the others turn on the ball of the foot, as the actor did
 				worst_pitch = maxf(worst_pitch, absf(rad_to_deg(asin((b - f).normalized().y)) - rest_pitch[low_side]))
-			worst_floor = maxf(worst_floor, absf(b.y - sk.get_bone_global_rest(sk.find_bone("ball_" + low_side)).origin.y))
+			# the sole: the lower of the ball (its rest height above the floor) and the heel (on the floor
+			# under the ankle at rest, 5 cm back), carried by the foot
+			var fr := sk.get_bone_global_rest(fi)
+			var heel0 := Vector3(fr.origin.x, 0.0, fr.origin.z - 0.05)
+			var heel := ft * (fr.affine_inverse() * heel0)
+			var sole := minf(heel.y, b.y - sk.get_bone_global_rest(sk.find_bone("ball_" + low_side)).origin.y)
+			worst_floor = maxf(worst_floor, absf(sole))
 	check(worst_pitch < 6.0 and worst_floor < 0.015,
-			"standing: the supporting foot flat on the floor (pitch off rest %.1f deg, ball %.1f cm off the floor)" % [worst_pitch, worst_floor * 100])
+			"standing: the supporting foot flat on the floor (pitch off rest %.1f deg, sole %.1f cm off the floor)" % [worst_pitch, worst_floor * 100])
 	var worst_seam := 0.0
 	var worst_clip := ""
 	for clip in lib.get_animation_list():
@@ -281,4 +290,43 @@ func _check_feet_and_loops(lib: AnimationLibrary) -> void:
 				var outward := (el - sh).normalized().dot(across * (1.0 if side == "l" else -1.0))
 				worst_abd = maxf(worst_abd, rad_to_deg(asin(clampf(outward, -1, 1))))
 	check(worst_abd < 25.0, "limping arms stay near the body (widest %.0f deg out)" % worst_abd)
+	model.queue_free()
+
+
+## Posture: standing and walking, the back is upright (the line from the hip joints to the base of the
+## neck within a few degrees of its rest lean, as the CMU actors' are) and the standing face looks ahead.
+## (CMU actors pitch their chest joint forward and straighten again at the neck joint; copying the chest
+## joint alone leaned the character 3-5 deg forward, and one subject's head markers tipped the face 30 deg
+## down.)
+func _check_upright(lib: AnimationLibrary) -> void:
+	var model: Node3D = (load("res://makehuman_male.glb") as PackedScene).instantiate()
+	root.add_child(model)
+	var sk: Skeleton3D = model.get_node("Armature/Skeleton3D")
+	var ap := AnimationPlayer.new()
+	model.add_child(ap)
+	ap.add_animation_library("cmu", lib)
+	var lean_of := func(pose_of: Callable) -> float:
+		var hips: Vector3 = (pose_of.call("thigh_l") + pose_of.call("thigh_r")) * 0.5
+		var v: Vector3 = (pose_of.call("neck_01") - hips).normalized()
+		return rad_to_deg(atan2(v.z, v.y))     # + leaning forward (the rig faces +Z)
+	var rest_lean: float = lean_of.call(func(b): return sk.get_bone_global_rest(sk.find_bone(b)).origin)
+	var report := []
+	var worst := 0.0
+	var worst_face := 0.0
+	for clip in ["idle", "idle_wait", "walk"]:
+		var a := lib.get_animation(clip)
+		var sum := 0.0
+		for k in 12:
+			ap.play("cmu/" + clip)
+			ap.seek(a.length * k / 12.0, true)
+			sk.force_update_all_bone_transforms()
+			sum += lean_of.call(func(b): return sk.get_bone_global_pose(sk.find_bone(b)).origin) - rest_lean
+			if clip != "walk":
+				var hb := sk.get_bone_global_pose(sk.find_bone("head")).basis * sk.get_bone_global_rest(sk.find_bone("head")).basis.inverse()
+				worst_face = maxf(worst_face, rad_to_deg(asin(-(hb * Vector3(0, 0, 1)).normalized().y)))
+		var mean := sum / 12.0
+		report.append("%s %+.1f" % [clip, mean])
+		worst = maxf(worst, absf(mean))
+	check(worst < 4.0, "standing and walking upright (back lean from rest: %s deg)" % ", ".join(report))
+	check(worst_face < 25.0, "standing, the face looks ahead (at most %.0f deg down)" % worst_face)
 	model.queue_free()

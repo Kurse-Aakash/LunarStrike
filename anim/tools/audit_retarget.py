@@ -11,11 +11,14 @@ with the CMU joints the clip was made from (turned, scaled and on the ground the
   legs          thighs and shins likewise, except where the foot IK bends the knee to keep the feet on
                 the floor (CMU subjects' legs differ in length side to side; MakeHuman's don't);
   bend planes   knees and elbows bend in the same plane (a twisted limb bends sideways);
-  hips, chest,  turn from rest exactly as CMU's Hips, Spine1 (the chest, where the shoulders and neck
-  head          start) and Head joints do (both rest poses stand upright facing +Z);
-  collarbones   turn from rest, in the chest's frame, as CMU's shoulder line does (CMU's points up at
-                rest, MakeHuman's slopes down: copied outright, the shoulders hiked);
-  feet, toes    turn from rest exactly as CMU's do (a planted CMU foot sits at its subject's rest slope,
+  hips, head    turn from rest exactly as CMU's Hips and Head joints do (both rest poses stand upright
+                facing +Z; the head allowing for head_pitch_fix, a subject's head-marker calibration);
+  upper back    the line from the hips to the base of the neck leans and sways as CMU's (hips to Neck1)
+                does, each from its rest;
+  chest twist   the chest turns about the spine as CMU's chest joint (Spine1) does;
+  collarbones   ride the chest: turn from rest in the chest's frame as CMU's shoulder line does in
+                CMU's (CMU's points up at rest, MakeHuman's slopes down: copied outright, they hiked);
+  feet, toes    turn from rest exactly as CMU's do (toes after a light smoothing: their markers twitch) (a planted CMU foot sits at its subject's rest slope,
                 and MakeHuman's rest foot is flat, so planted feet are flat);
   floor         on planted frames, the lower of heel and ball is on the floor (not in it, not above it);
   facing        looping clips face along their travel, give or take what the actor did (audit_facing).
@@ -85,7 +88,7 @@ HINGES = [("thigh_l", "calf_l", "foot_l", "LeftUpLeg", "LeftLeg", "LeftFoot"),
           ("thigh_r", "calf_r", "foot_r", "RightUpLeg", "RightLeg", "RightFoot"),
           ("upperarm_l", "lowerarm_l", "hand_l", "LeftArm", "LeftForeArm", "LeftHand"),
           ("upperarm_r", "lowerarm_r", "hand_r", "RightArm", "RightForeArm", "RightHand")]
-LIMIT = {"arms": 1.0, "legs": 16.0, "bend planes": 3.0, "hips": 0.5, "chest": 0.5, "head": 0.5, "collarbones": 1.0,
+LIMIT = {"arms": 1.0, "legs": 16.0, "bend planes": 3.0, "hips": 0.5, "upper back": 1.5, "chest twist": 3.5, "head": 0.5, "collarbones": 1.0,
          "feet": 0.5, "floor": 0.012, "facing": 3.0}
 SWAP = lambda nm: nm.replace("Left", "@").replace("Right", "Left").replace("@", "Right")
 
@@ -114,18 +117,30 @@ for c in json.load(open(CLIPS))["clips"]:
             e = ang(np.cross(T(a2) - T(a1), T(a3) - T(a2)), np.cross(v1, v2))[bent].max()
             w = max(w, (e, a2))
     res["bend planes"] = w
-    for key, tb, sj in (("hips", "pelvis", "Hips"), ("chest", "spine_03", "Spine1"), ("head", "head", "Head")):
-        res[key] = (float(np.degrees((Rs(sj).inv() * Rt(tb)).magnitude()).max()), tb)
+    res["hips"] = (float(np.degrees((Rs("Hips").inv() * Rt("pelvis")).magnitude()).max()), "pelvis")
+    fix = R.from_euler("x", -np.radians(cfg[name].get("head_pitch_fix", 0.0)))
+    res["head"] = (float(np.degrees(((Rs("Head") * fix).inv() * Rt("head")).magnitude()).max()), "head")
+    hm_t = 0.5 * (T("thigh_l") + T("thigh_r"))
+    hm_s = 0.5 * (Sj("LeftUpLeg") + Sj("RightUpLeg"))
+    hm_t0 = 0.5 * (gpos_rest[bidx["thigh_l"]] + gpos_rest[bidx["thigh_r"]])
+    hm_s0 = 0.5 * (S0[sn["LeftUpLeg"]] + S0[sn["RightUpLeg"]])
+    up_s, up_s0 = Sj("Neck1") - hm_s, np.tile(S0[sn["Neck1"]] - hm_s0, (n, 1))
+    up_t0 = np.tile(gpos_rest[bidx["neck_01"]] - hm_t0, (n, 1))
+    res["upper back"] = (float(ang(T("neck_01") - hm_t, arc_apply(up_s0, up_s, up_t0)).max()), "spine")
+    # twist about the chest: both chests' left axes, seen along the target chest's axis
+    ax = unit(T("neck_01") - T("spine_03"))
+    flat = lambda v: unit(v - (v * ax).sum(1, keepdims=True) * ax)
+    res["chest twist"] = (float(ang(flat(Rt("spine_03").apply([1.0, 0, 0])), flat(Rs("Spine1").apply([1.0, 0, 0]))).max()), "spine_03")
     w = (0.0, "")
     for side, L in (("l", "Left"), ("r", "Right")):
         sd = Rs("Spine1").inv().apply(unit(Sj(L + "Arm") - Sj(L + "Shoulder")))
         sd0 = np.tile(unit(S0[sn[L + "Arm"]] - S0[sn[L + "Shoulder"]]), (n, 1))
-        td = Rt("spine_03").inv().apply(unit(T("upperarm_" + side) - T("clavicle_" + side)))
+        td = Rt("spine_03").inv().apply(unit(T("upperarm_" + side) - T("clavicle_" + side)))   # in MakeHuman's chest
         td0 = np.tile(unit(gpos_rest[bidx["upperarm_" + side]] - gpos_rest[bidx["clavicle_" + side]]), (n, 1))
         w = max(w, (float(ang(td, arc_apply(sd0, sd, td0)).max()), "clavicle_" + side))
     res["collarbones"] = w
     res["feet"] = max((float(np.degrees((Rs(L + sj).inv() * Rt(tb + side)).magnitude()).max()), tb + side)
-                      for side, L in (("l", "Left"), ("r", "Right")) for tb, sj in (("foot_", "Foot"), ("ball_", "ToeBase")))
+                      for side, L in (("l", "Left"), ("r", "Right")) for tb, sj in (("foot_", "Foot"),))
     wf = (0.0, "")
     if cfg[name].get("foot_ik", True):
         for side, L in (("l", "Left"), ("r", "Right")):

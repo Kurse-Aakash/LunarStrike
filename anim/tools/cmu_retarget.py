@@ -386,11 +386,11 @@ for c in clips:
     def P(jn):
         return turn.apply(pos[names[jn]][frames])
     hipmid_s = 0.5 * (P("LeftUpLeg") + P("RightUpLeg"))
-    src_back = [hipmid_s, P("Hips"), P("Spine"), P("Spine1")]
+    src_back = [hipmid_s, P("Hips"), P("Spine"), P("Spine1"), P("Neck1")]
     tgt_back = [0.5 * (t_gpos[bidx["thigh_l"]] + t_gpos[bidx["thigh_r"]])] + \
-        [t_gpos[bidx[b]] for b in ("spine_01", "spine_02", "spine_03")]
-    now = polyline_dirs(src_back, tgt_back, ["pelvis", "spine_01", "spine_02"])
-    now["neck_01"] = unit_rows(P("Head") - P("Spine1"))
+        [t_gpos[bidx[b]] for b in ("spine_01", "spine_02", "spine_03", "neck_01")]
+    now = polyline_dirs(src_back, tgt_back, ["pelvis", "spine_01", "spine_02", "spine_03"])
+    now["neck_01"] = unit_rows(P("Head") - P("Neck1"))
     # The same stretches of the source back in its rest pose: each target bone turns from its own rest
     # direction by however much its stretch of the source back has turned from rest (so the two
     # skeletons' different rest postures don't carry over).
@@ -402,40 +402,67 @@ for c in clips:
             o = o.replace("LHip", "@").replace("RHip", "LHip").replace("@", "RHip")
             return p0[names[o]] * np.array([-1.0, 1.0, 1.0])
         return p0[names[jn]]
-    rest_back = [0.5 * (P0("LeftUpLeg") + P0("RightUpLeg")), P0("Hips"), P0("Spine"), P0("Spine1")]
-    rest = polyline_dirs(rest_back, tgt_back, ["pelvis", "spine_01", "spine_02"])
-    rest["neck_01"] = unit_rows(P0("Head") - P0("Spine1"))
+    rest_back = [0.5 * (P0("LeftUpLeg") + P0("RightUpLeg")), P0("Hips"), P0("Spine"), P0("Spine1"), P0("Neck1")]
+    rest = polyline_dirs(rest_back, tgt_back, ["pelvis", "spine_01", "spine_02", "spine_03"])
+    rest["neck_01"] = unit_rows(P0("Head") - P0("Neck1"))
     # The pelvis turns from rest exactly as CMU's Hips joint does (its hip joints are rigid in that
     # joint's frame, so the hips face and tilt the same way and the legs hang from the right place).
     world["pelvis"] = (turn * rots[names["Hips"]][frames]) * t_grot[bidx["pelvis"]]
-    # The chest: CMU's chest is a point (Spine1, where the shoulders and the neck both start), so its
-    # bend and twist live only in Spine1's rotation: MakeHuman's chest bone turns from rest exactly as
-    # Spine1 does. (The back below it spans CMU's hips-to-Spine1 stretch, so the chest sits where CMU's
-    # does.)
-    world["spine_03"] = (turn * rots[names["Spine1"]][frames]) * t_grot[bidx["spine_03"]]
-    # The lower back and the neck: each starts from the matching CMU joint's whole turn from rest (its
-    # twist and roll), then the least rotation that lines its direction up with its stretch (the lean).
-    for bn, sj in (("spine_01", "LowerBack"), ("spine_02", "Spine"), ("neck_01", "Neck")):
+    # The chest, lower back and neck: each starts from the matching CMU joint's whole turn from rest (its
+    # twist and roll), then the least rotation that lines its direction up with its stretch of CMU's back,
+    # as that stretch has turned from rest (the lean). The chest's stretch runs from CMU's chest joint
+    # (Spine1, where the shoulders start) to the upper back (Neck1): CMU actors pitch Spine1 forward and
+    # straighten again at the Neck joint above it (walk: +5 and -4 deg), and MakeHuman's chest bone spans
+    # both, so copying Spine1 alone leaned the chest forward. The neck runs from Neck1 to the skull.
+    for bn, sj in (("spine_01", "LowerBack"), ("spine_02", "Spine"), ("spine_03", "Spine1"), ("neck_01", "Neck1")):
         start = turn * rots[names[sj]][frames]
-        if bn == "neck_01":    # the middle of CMU's two neck joints
-            n1 = turn * rots[names["Neck1"]][frames]
-            start = start * R.from_rotvec(0.5 * (start.inv() * n1).as_rotvec())
         want = np.stack([arc(rest[bn][0], now[bn][i]).apply(target_dir(bn)) for i in range(len(frames))])
         cur_dir = start.apply(target_dir(bn))
         fix = R.from_rotvec(np.stack([arc(cur_dir[i], want[i]).as_rotvec() for i in range(len(frames))]))
         world[bn] = fix * start * t_grot[bidx[bn]]
+    # The bones above, each right on its own, can still leave the back's outline (hips to the base of the
+    # neck) a few degrees off in deep bends (the two backs' proportions differ): turn the three spine
+    # bones together about the bottom of the spine until the line from the hip joints to the base of the
+    # neck leans as CMU's (hip joints to Neck1) does, each from its rest.
+    lp = lambda b: np.tile(np.array(bones[bidx[b]]["lpos"]), (len(frames), 1))
+    Rp = world["pelvis"]
+    up_s = unit_rows(P("Neck1") - hipmid_s)
+    up_s0 = unit(P0("Neck1")[0] - 0.5 * (P0("LeftUpLeg")[0] + P0("RightUpLeg")[0]))
+    up_t0 = unit(t_gpos[bidx["neck_01"]] - 0.5 * (t_gpos[bidx["thigh_l"]] + t_gpos[bidx["thigh_r"]]))
+    want_up = np.stack([arc(up_s0, up_s[i]).apply(up_t0) for i in range(len(frames))])
+    for _ in range(3):
+        hipm = 0.5 * (Rp.apply(lp("thigh_l")) + Rp.apply(lp("thigh_r")))           # relative to the pelvis head
+        b1 = Rp.apply(lp("spine_01"))
+        b2 = b1 + world["spine_01"].apply(lp("spine_02"))
+        b3 = b2 + world["spine_02"].apply(lp("spine_03"))
+        nk = b3 + world["spine_03"].apply(lp("neck_01"))
+        # the turn about spine_01's head that brings the outline onto the wanted line (from the hip joints)
+        cur = unit_rows(nk - hipm)
+        C = R.from_rotvec(np.stack([arc(cur[i], want_up[i]).as_rotvec() for i in range(len(frames))]))
+        for bn in ("spine_01", "spine_02", "spine_03"):
+            world[bn] = C * world[bn]
     # The head turns from its rest exactly as CMU's does (both rest heads are upright, facing +Z); the
     # shortest-arc alignment used for the limbs tipped it 4.7 deg, CMU's head-top marker being off
     # MakeHuman's head axis.
-    world["head"] = (turn * rots[names["Head"]][frames]) * t_grot[bidx["head"]]
+    # Some subjects' head markers sit tipped: subject 77 (and the 139 takes made with it) never raise
+    # the face above 17-34 deg below level in any take, standing included, where every other subject
+    # reaches level. head_pitch_fix (degrees, per clip) turns the head up by that calibration error.
+    head_fix = R.from_euler("x", -np.radians(c.get("head_pitch_fix", 0.0)))
+    world["head"] = (turn * rots[names["Head"]][frames]) * head_fix * t_grot[bidx["head"]]
     # Collarbones, feet and toes have different rest postures in the two skeletons (CMU's shoulder line
     # points 11-23 deg up at rest where MakeHuman's slopes ~9 deg down; a flat foot's ankle-to-toe line
     # slopes 11-21 deg in CMU and 27 deg in MakeHuman). Copying their directions hiked the shoulders and
     # lifted the toes / sank the heels. Instead each turns from its rest exactly as the CMU joint does
     # (both rest poses stand upright facing +Z, feet flat; a planted CMU foot sits at its rest slope).
-    # CMU's shoulder joints never rotate, so the collarbones ride the chest.
+    # The collarbones ride MakeHuman's chest bone (which leans with the back's outline, not CMU's raw
+    # chest joint), turned from rest as CMU's shoulder joints turn relative to CMU's chest (never, in
+    # practice).
+    chest_t = world["spine_03"] * t_grot[bidx["spine_03"]].inv()
+    chest_s = turn * rots[names["Spine1"]][frames]
     for side, sd in (("l", "Left"), ("r", "Right")):
-        for tb, sj in (("clavicle_", "Shoulder"), ("foot_", "Foot"), ("ball_", "ToeBase")):
+        sh = turn * rots[names[sd + "Shoulder"]][frames]
+        world["clavicle_" + side] = chest_t * (chest_s.inv() * sh) * t_grot[bidx["clavicle_" + side]]
+        for tb, sj in (("foot_", "Foot"), ("ball_", "ToeBase")):
             world[tb + side] = (turn * rots[names[sd + sj]][frames]) * t_grot[bidx[tb + side]]
 
     # Local (pose) rotations: relative to the parent's animated world rotation (or rest chain).
@@ -550,6 +577,24 @@ for c in clips:
         local = W(p).inv() * world[tb] if p >= 0 else world[tb]
         q = local.as_quat()
         # Keep consecutive quaternions in the same hemisphere (smooth interpolation).
+        for f in range(1, len(q)):
+            if np.dot(q[f], q[f - 1]) < 0:
+                q[f] = -q[f]
+        tracks[tb] = q
+    # The toes: CMU's toe markers sit on a tiny segment and twitch frame to frame (up to 10 deg standing
+    # still). A light smoothing (gaussian, sigma 1 frame, wrapping round loops) takes out single-frame
+    # twitches and keeps the push-off, which spans 5-8 frames.
+    from scipy.ndimage import gaussian_filter1d
+    for tb in ("ball_l", "ball_r"):
+        Lr = R.from_quat(tracks[tb])
+        ref = Lr[0]
+        rv = (ref.inv() * Lr).as_rotvec()
+        if loop:   # the last frame repeats the first: filter the cycle without it, then repeat again
+            rv[:-1] = gaussian_filter1d(rv[:-1], 1.0, axis=0, mode="wrap")
+            rv[-1] = rv[0]
+        else:
+            rv = gaussian_filter1d(rv, 1.0, axis=0, mode="nearest")
+        q = (ref * R.from_rotvec(rv)).as_quat()
         for f in range(1, len(q)):
             if np.dot(q[f], q[f - 1]) < 0:
                 q[f] = -q[f]

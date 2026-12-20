@@ -9,19 +9,24 @@
  },
  {
   "name": "idle",
-  "file": "077/77_02.bvh",
+  "file": "082/82_08.bvh",
   "loop": true,
+  "start": 0.0,
+  "end": 8.5,
   "min_cycle": 3.0,
-  "max_cycle": 7.0,
+  "max_cycle": 6.5,
   "keep_heading_by_hips": true
  },
  {
   "name": "idle_wait",
   "file": "137/137_28.bvh",
   "loop": true,
-  "min_cycle": 3.0,
-  "max_cycle": 7.0,
-  "keep_heading_by_hips": true
+  "min_cycle": 4.0,
+  "max_cycle": 6.0,
+  "keep_heading_by_hips": true,
+  "start": 24.5,
+  "end": 31.0,
+  "audit_facing": 5
  },
  {
   "name": "idle_crouch",
@@ -39,7 +44,8 @@
   "min_cycle": 4.0,
   "max_cycle": 7.0,
   "keep_heading_by_hips": true,
-  "audit_facing": 9
+  "audit_facing": 9,
+  "head_pitch_fix": 30.0
  },
  {
   "name": "walk",
@@ -60,7 +66,8 @@
   "file": "077/77_28.bvh",
   "loop": true,
   "min_cycle": 0.9,
-  "max_cycle": 1.8
+  "max_cycle": 1.8,
+  "head_pitch_fix": 30.0
  },
  {
   "name": "creep",
@@ -68,7 +75,8 @@
   "loop": true,
   "min_cycle": 1.0,
   "max_cycle": 2.4,
-  "audit_facing": 11
+  "audit_facing": 11,
+  "head_pitch_fix": 30.0
  },
  {
   "name": "crouch_walk",
@@ -161,6 +169,7 @@
   "name": "draw_gun",
   "file": "139/139_05.bvh",
   "loop": false,
-  "keep_heading_by_hips": true
+  "keep_heading_by_hips": true,
+  "head_pitch_fix": 30.0
  }
 ]

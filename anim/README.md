@@ -6,7 +6,7 @@ retargeted onto the MakeHuman game rig and stored as a Godot `AnimationLibrary`
 
 | Clip | CMU take | Loop |
 |---|---|---|
-| `idle`, `idle_wait`, `idle_head_down` | 77_02 standing; 137_28 normal wait; 113_21 standing still | yes |
+| `idle`, `idle_wait`, `idle_head_down` | 82_08 stand still, 0-8.5 s (the walk's actor); 137_28 normal wait, 24.5-31 s; 113_21 standing still | yes |
 | `idle_crouch`, `alert_look` | 140_06 idle (crouched); 139_01 looking around | yes |
 | `walk`, `run` | 82_11 normal walk; 35_17 run | yes |
 | `walk_careful`, `creep`, `crouch_walk` | 77_28 careful walk; 77_29 creeping walk; 136_09 walk crouched | yes |
@@ -14,7 +14,7 @@ retargeted onto the MakeHuman game rig and stored as a Godot `AnimationLibrary`
 | `limp_drag_l`, `limp_drag_r` | 91_25 drag bad leg (right), 15.5-24 s, and mirrored | yes |
 | `walk_hurt_stomach` | 91_26 hurt stomach walk | yes |
 | `crawl` | 111_03 crawling | yes |
-| `stumble`, `stumble_walk`, `fall_forward`, `draw_gun` | 91_59 small stumble; 104_13 stumble walk; 90_16 fall on face; 139_05 pulling a gun | no |
+| `stumble`, `stumble_walk`, `fall_forward`, `draw_gun` | 104_13 forward lurch, 0.5-1.9 s; 104_13 stumble walk, to 3.3 s; 90_16 fall on face; 139_05 pulling a gun | no |
 
 Each clip keeps the travel speed it was captured at (`get_meta("speed")`, metres per second). Looping clips
 run in place, and the character is moved at that speed so the feet don't slide.
@@ -82,7 +82,10 @@ shot (collapse). `showcase/anim_preview.tscn` plays every clip in a grid.
    - `start`/`end` to trim it;
    - `keep_heading_by_hips` for clips that stand still (face the way the hips face, not the drift);
    - `foot_ik: false` where the body is on the ground (crawl, fall);
-   - `audit_facing`: how far (degrees) the actor's hips face off the line of travel, for the audit.
+   - `audit_facing`: how far (degrees) the actor's hips face off the line of travel, for the audit;
+   - `head_pitch_fix`: degrees to turn the head up, for a subject whose head markers sit tipped (subject
+     77 and the 139 takes made with it: 30; their face never comes within 17-34° of level in any take,
+     standing included, where every other subject's reaches level).
 3. Run:
    ```
    godot --headless --path . -s res://anim/tools/dump_rig.gd -- rig.json
@@ -95,15 +98,20 @@ shot (collapse). `showcase/anim_preview.tscn` plays every clip in a grid.
 How the retargeting works (`audit_retarget.py` checks each point on every clip):
 - **Arms and legs** point the same way in the world as CMU's. The rest poses differ (CMU's T-pose,
   MakeHuman's A-pose), so the same world direction is the goal; knees and elbows bend in the same plane.
-- **Hips, chest, head, collarbones, feet and toes** turn from their rest exactly as the matching CMU joint
-  turns from its own. Both rest poses stand upright facing +Z with flat feet, but the two skeletons' rest
-  postures differ, so copying directions outright gave wrong poses: CMU's shoulder line points 11-23° up at
-  rest where MakeHuman's slopes ~9° down (hiked shoulders), and a flat CMU foot slopes 11-21° where
-  MakeHuman's slopes 27° (toes up, heels in the floor). The chest follows CMU's chest joint (Spine1, where
-  the shoulders and neck start). CMU never animates its collarbones, so they ride the chest.
-- **Lower back and neck:** CMU's back joints sit at other heights, so spine_01 and spine_02 take their
-  direction from the same stretch of CMU's hips-to-chest back (by length along it), and the neck from the
-  chest to the skull, each keeping its CMU joint's twist.
+- **Hips, head, feet and toes** turn from their rest exactly as the matching CMU joint turns from its own
+  (the head allowing for `head_pitch_fix`; the toes lightly smoothed, as their markers twitch). Both rest
+  poses stand upright facing +Z with flat feet, but the two skeletons' rest postures differ, so copying
+  directions outright gave wrong poses: a flat CMU foot slopes 11-21° where MakeHuman's slopes 27° (toes
+  up, heels in the floor).
+- **The back:** spine_01, spine_02 and the chest (spine_03) take their directions from the same stretch of
+  CMU's back, hip joints to the base of the neck (Neck1), by length along it, each from its rest and keeping
+  its CMU joint's twist; then the three turn together so the line from the hip joints to the base of the
+  neck leans exactly as CMU's does. (CMU actors pitch their chest joint forward and straighten again at the
+  neck joint just above it; MakeHuman's chest bone spans both, so copying the chest joint alone leaned the
+  character 3-5° forward.) The neck runs from there to the skull.
+- **Collarbones** ride MakeHuman's chest: CMU's shoulder line points 11-23° up at rest where MakeHuman's
+  slopes ~9° down, so copying it outright hiked the shoulders; CMU never turns its shoulder joints against
+  its chest, so neither do they.
 - **Hands** follow CMU's forearm twist; the wrist stays at rest, as CMU's wrist bend (on a joint that sits on
   the wrist itself) is marker noise, averaging ~49° while walking.
 - **Feet on the floor:** the clip is raised or lowered so planted feet sit on the floor, then a two-bone IK
