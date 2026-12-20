@@ -43,6 +43,7 @@ func run() -> void:
 			"walk loops at %.2f m/s" % float(walk.get_meta("speed")))
 	check(float(lib.get_animation("run").get_meta("speed")) > 2.5, "run is faster")
 	_check_shoulders(lib)
+	_check_feet_and_loops(lib)
 
 	var world := Node3D.new()
 	root.add_child(world)
@@ -208,4 +209,76 @@ func _check_shoulders(lib: AnimationLibrary) -> void:
 					worst = e
 					worst_clip = clip
 	check(worst < 0.0, "shoulders not hiked: collarbones slope down (highest %+.1f deg, %s)" % [worst, worst_clip])
+	model.queue_free()
+
+
+## Feet: standing still, both feet are flat on the floor (CMU's flat foot slopes 11-21 deg, MakeHuman's
+## 27 deg: copied outright, the toes lifted and the heels sank). Loops: the last frame is the first (they
+## used to snap at the wrap, up to 70 deg). Limps: the arms stay near the body (the old take flailed them).
+func _check_feet_and_loops(lib: AnimationLibrary) -> void:
+	var model: Node3D = (load("res://makehuman_male.glb") as PackedScene).instantiate()
+	root.add_child(model)
+	var sk: Skeleton3D = model.get_node("Armature/Skeleton3D")
+	var ap := AnimationPlayer.new()
+	model.add_child(ap)
+	ap.add_animation_library("cmu", lib)
+	var rest_pitch := {}
+	for side in ["l", "r"]:
+		var f := sk.get_bone_global_rest(sk.find_bone("foot_" + side)).origin
+		var b := sk.get_bone_global_rest(sk.find_bone("ball_" + side)).origin
+		rest_pitch[side] = rad_to_deg(asin((b - f).normalized().y))
+	var pose := func(clip: String, t: float) -> void:
+		ap.play("cmu/" + clip)
+		ap.seek(t, true)
+		sk.force_update_all_bone_transforms()
+	var worst_pitch := 0.0
+	var worst_floor := 0.0
+	for clip in ["idle", "idle_wait", "idle_head_down", "alert_look"]:
+		var a := lib.get_animation(clip)
+		for k in 8:
+			pose.call(clip, a.length * k / 8.0)
+			# the supporting (lower) foot: flat and on the floor
+			var low_side := ""
+			var low_y := 1e9
+			for side in ["l", "r"]:
+				var y := (sk.global_transform * sk.get_bone_global_pose(sk.find_bone("ball_" + side))).origin.y
+				if y < low_y:
+					low_y = y
+					low_side = side
+			var f := (sk.global_transform * sk.get_bone_global_pose(sk.find_bone("foot_" + low_side))).origin
+			var b := (sk.global_transform * sk.get_bone_global_pose(sk.find_bone("ball_" + low_side))).origin
+			if clip in ["idle", "idle_head_down"]:   # calm: the others turn on the ball of the foot, as the actor did
+				worst_pitch = maxf(worst_pitch, absf(rad_to_deg(asin((b - f).normalized().y)) - rest_pitch[low_side]))
+			worst_floor = maxf(worst_floor, absf(b.y - sk.get_bone_global_rest(sk.find_bone("ball_" + low_side)).origin.y))
+	check(worst_pitch < 6.0 and worst_floor < 0.015,
+			"standing: the supporting foot flat on the floor (pitch off rest %.1f deg, ball %.1f cm off the floor)" % [worst_pitch, worst_floor * 100])
+	var worst_seam := 0.0
+	var worst_clip := ""
+	for clip in lib.get_animation_list():
+		var a := lib.get_animation(clip)
+		if a.loop_mode != Animation.LOOP_LINEAR:
+			continue
+		var first := {}
+		pose.call(clip, 0.0)
+		for i in sk.get_bone_count():
+			first[i] = sk.get_bone_pose_rotation(i)
+		pose.call(clip, a.length - 0.0001)
+		for i in sk.get_bone_count():
+			var d := rad_to_deg((first[i] as Quaternion).angle_to(sk.get_bone_pose_rotation(i)))
+			if d > worst_seam:
+				worst_seam = d
+				worst_clip = clip
+	check(worst_seam < 1.0, "loops meet themselves at the wrap (worst %.2f deg, %s)" % [worst_seam, worst_clip])
+	var worst_abd := 0.0
+	for clip in ["limp_l", "limp_r"]:
+		var a := lib.get_animation(clip)
+		for k in 12:
+			pose.call(clip, a.length * k / 12.0)
+			var across := (sk.get_bone_global_pose(sk.find_bone("thigh_l")).origin - sk.get_bone_global_pose(sk.find_bone("thigh_r")).origin).normalized()
+			for side in ["l", "r"]:
+				var sh := sk.get_bone_global_pose(sk.find_bone("upperarm_" + side)).origin
+				var el := sk.get_bone_global_pose(sk.find_bone("lowerarm_" + side)).origin
+				var outward := (el - sh).normalized().dot(across * (1.0 if side == "l" else -1.0))
+				worst_abd = maxf(worst_abd, rad_to_deg(asin(clampf(outward, -1, 1))))
+	check(worst_abd < 25.0, "limping arms stay near the body (widest %.0f deg out)" % worst_abd)
 	model.queue_free()

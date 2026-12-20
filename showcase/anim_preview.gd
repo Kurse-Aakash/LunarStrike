@@ -1,6 +1,7 @@
 ## Every CMU clip in the animation library, played on the MakeHuman character in a grid.
 ##   STILLS=20 STILL_DIR=/tmp godot --path . --rendering-driver opengl3 --rendering-method gl_compatibility \
-##       res://showcase/anim_preview.tscn          (CLIPS=walk,run to pick some; --write-movie for video)
+##       res://showcase/anim_preview.tscn          (CLIPS=walk,run to pick some; --write-movie for video;
+##       LIB=res://other_library.res to compare a different build of the library)
 extends Node3D
 
 const COLS := 6

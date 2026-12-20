@@ -4,35 +4,42 @@
   "file": "113/113_21.bvh",
   "loop": true,
   "min_cycle": 3.0,
-  "max_cycle": 7.0
+  "max_cycle": 7.0,
+  "keep_heading_by_hips": true
  },
  {
   "name": "idle",
   "file": "077/77_02.bvh",
   "loop": true,
   "min_cycle": 3.0,
-  "max_cycle": 7.0
+  "max_cycle": 7.0,
+  "keep_heading_by_hips": true
  },
  {
   "name": "idle_wait",
   "file": "137/137_28.bvh",
   "loop": true,
   "min_cycle": 3.0,
-  "max_cycle": 7.0
+  "max_cycle": 7.0,
+  "keep_heading_by_hips": true
  },
  {
   "name": "idle_crouch",
   "file": "140/140_06.bvh",
   "loop": true,
   "min_cycle": 3.0,
-  "max_cycle": 7.0
+  "max_cycle": 7.0,
+  "keep_heading_by_hips": true,
+  "audit_facing": 5
  },
  {
   "name": "alert_look",
   "file": "139/139_01.bvh",
   "loop": true,
   "min_cycle": 4.0,
-  "max_cycle": 7.0
+  "max_cycle": 7.0,
+  "keep_heading_by_hips": true,
+  "audit_facing": 9
  },
  {
   "name": "walk",
@@ -60,36 +67,47 @@
   "file": "077/77_29.bvh",
   "loop": true,
   "min_cycle": 1.0,
-  "max_cycle": 2.4
+  "max_cycle": 2.4,
+  "audit_facing": 11
  },
  {
   "name": "crouch_walk",
   "file": "136/136_09.bvh",
   "loop": true,
   "min_cycle": 0.9,
-  "max_cycle": 2.0
+  "max_cycle": 2.0,
+  "audit_facing": 6
  },
  {
   "name": "limp_r",
-  "file": "091/91_16.bvh",
+  "file": "091/91_24.bvh",
   "loop": true,
   "min_cycle": 1.0,
-  "max_cycle": 2.4
+  "max_cycle": 2.6,
+  "start": 7.0,
+  "end": 16.5,
+  "audit_facing": 16
  },
  {
   "name": "limp_l",
-  "file": "091/91_16.bvh",
+  "file": "091/91_24.bvh",
   "loop": true,
   "min_cycle": 1.0,
-  "max_cycle": 2.4,
-  "mirror": true
+  "max_cycle": 2.6,
+  "mirror": true,
+  "start": 7.0,
+  "end": 16.5,
+  "audit_facing": 16
  },
  {
   "name": "limp_drag_r",
   "file": "091/91_25.bvh",
   "loop": true,
   "min_cycle": 1.0,
-  "max_cycle": 2.6
+  "max_cycle": 2.6,
+  "start": 15.5,
+  "end": 24.0,
+  "audit_facing": 28
  },
  {
   "name": "limp_drag_l",
@@ -97,7 +115,10 @@
   "loop": true,
   "min_cycle": 1.0,
   "max_cycle": 2.6,
-  "mirror": true
+  "mirror": true,
+  "start": 15.5,
+  "end": 24.0,
+  "audit_facing": 28
  },
  {
   "name": "walk_hurt_stomach",
@@ -111,7 +132,9 @@
   "file": "111/111_03.bvh",
   "loop": true,
   "min_cycle": 1.0,
-  "max_cycle": 3.0
+  "max_cycle": 3.0,
+  "foot_ik": false,
+  "audit_facing": 7
  },
  {
   "name": "stumble",
@@ -125,16 +148,19 @@
  {
   "name": "stumble_walk",
   "file": "104/104_13.bvh",
-  "loop": false
+  "loop": false,
+  "end": 3.3
  },
  {
   "name": "fall_forward",
   "file": "090/90_16.bvh",
-  "loop": false
+  "loop": false,
+  "foot_ik": false
  },
  {
   "name": "draw_gun",
   "file": "139/139_05.bvh",
-  "loop": false
+  "loop": false,
+  "keep_heading_by_hips": true
  }
 ]

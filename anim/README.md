@@ -10,8 +10,8 @@ retargeted onto the MakeHuman game rig and stored as a Godot `AnimationLibrary`
 | `idle_crouch`, `alert_look` | 140_06 idle (crouched); 139_01 looking around | yes |
 | `walk`, `run` | 82_11 normal walk; 35_17 run | yes |
 | `walk_careful`, `creep`, `crouch_walk` | 77_28 careful walk; 77_29 creeping walk; 136_09 walk crouched | yes |
-| `limp_l`, `limp_r` | 91_16 limp (hurt right leg), and mirrored for the left | yes |
-| `limp_drag_l`, `limp_drag_r` | 91_25 drag bad leg (right), and mirrored | yes |
+| `limp_l`, `limp_r` | 91_24 "HurtLegWalk", 7-16.5 s (hurt right leg), and mirrored for the left | yes |
+| `limp_drag_l`, `limp_drag_r` | 91_25 drag bad leg (right), 15.5-24 s, and mirrored | yes |
 | `walk_hurt_stomach` | 91_26 hurt stomach walk | yes |
 | `crawl` | 111_03 crawling | yes |
 | `stumble`, `stumble_walk`, `fall_forward`, `draw_gun` | 91_59 small stumble; 104_13 stumble walk; 90_16 fall on face; 139_05 pulling a gun | no |
@@ -56,8 +56,9 @@ sets parameters on it, so nothing playing is restarted:
 - **Stumble:** the pace drops while it lasts and comes back over half a second.
 
 `anim/tests/bench_transitions.gd` measures it over a 20 s patrol with a limp coming on: jerk of the head and
-hands, and planted-foot slide. Before this change (hard clip switches): head p99 132, max 344; hands max 451;
-foot slide 0.63 m/s. Now: head p99 47, max ~50; hands max ~150; foot slide ~0.4 m/s.
+hands, and planted-foot slide. With hard clip switches: head p99 132, max 344; hands max 451; foot slide
+0.63 m/s. With the crossfades: head p99 47; hands p99 ~40-60. With the retarget fixes too (seamless loops, the
+calmer limp): head p99 10, max ~30; hands p99 15-20, max ~30; foot slide ~0.35 m/s.
 `showcase/transitions_demo.tscn` films it.
 
 The hitboxes, bone cylinders, joint spheres and wounds all ride the animated bones, so shots land where the
@@ -78,25 +79,45 @@ shot (collapse). `showcase/anim_preview.tscn` plays every clip in a grid.
 2. Add the clip to `anim/tools/cmu_clips.json`:
    - `loop` (and the cycle length range `min_cycle`/`max_cycle`, in seconds);
    - `mirror` for the other side;
-   - `start`/`end` to trim it.
+   - `start`/`end` to trim it;
+   - `keep_heading_by_hips` for clips that stand still (face the way the hips face, not the drift);
+   - `foot_ik: false` where the body is on the ground (crawl, fall);
+   - `audit_facing`: how far (degrees) the actor's hips face off the line of travel, for the audit.
 3. Run:
    ```
    godot --headless --path . -s res://anim/tools/dump_rig.gd -- rig.json
-   python anim/tools/cmu_retarget.py rig.json anim/tools/cmu_clips.json cmu/data clips.json   # numpy + scipy
+   AUDIT_DIR=/tmp/aud python anim/tools/cmu_retarget.py rig.json anim/tools/cmu_clips.json cmu/data clips.json
+   python anim/tools/audit_retarget.py rig.json clips.json /tmp/aud anim/tools/cmu_clips.json   # must pass
    godot --headless --path . -s res://anim/tools/build_library.gd -- clips.json
    ```
+   (numpy and scipy.) The audit checks every clip, bone by bone, against its CMU source; see below.
 
-How the retargeting works:
-- **Rotations:** each mapped bone's world rotation follows the CMU bone's. The two rest poses (CMU's T-pose,
-  MakeHuman's A-pose) are lined up bone by bone through the bone directions.
-- **Spine and collarbones:** these take only their change from each skeleton's rest pose, not CMU's
-  absolute angles. The two rest postures differ (CMU's shoulder line points 11-23° up at rest, MakeHuman's
-  slopes ~9° down), so copying angles outright leaned the torso and hiked the shoulders. CMU never animates
-  its collarbones, so they hold MakeHuman's natural slope.
+How the retargeting works (`audit_retarget.py` checks each point on every clip):
+- **Arms and legs** point the same way in the world as CMU's. The rest poses differ (CMU's T-pose,
+  MakeHuman's A-pose), so the same world direction is the goal; knees and elbows bend in the same plane.
+- **Hips, chest, head, collarbones, feet and toes** turn from their rest exactly as the matching CMU joint
+  turns from its own. Both rest poses stand upright facing +Z with flat feet, but the two skeletons' rest
+  postures differ, so copying directions outright gave wrong poses: CMU's shoulder line points 11-23° up at
+  rest where MakeHuman's slopes ~9° down (hiked shoulders), and a flat CMU foot slopes 11-21° where
+  MakeHuman's slopes 27° (toes up, heels in the floor). The chest follows CMU's chest joint (Spine1, where
+  the shoulders and neck start). CMU never animates its collarbones, so they ride the chest.
+- **Lower back and neck:** CMU's back joints sit at other heights, so spine_01 and spine_02 take their
+  direction from the same stretch of CMU's hips-to-chest back (by length along it), and the neck from the
+  chest to the skull, each keeping its CMU joint's twist.
+- **Hands** follow CMU's forearm twist; the wrist stays at rest, as CMU's wrist bend (on a joint that sits on
+  the wrist itself) is marker noise, averaging ~49° while walking.
+- **Feet on the floor:** the clip is raised or lowered so planted feet sit on the floor, then a two-bone IK
+  bends the knee on planted frames so each foot meets it exactly (CMU subjects' legs differ in length side to
+  side by up to 3%; MakeHuman's don't, which left one foot up to 3 cm in the floor). The correction is a
+  smooth curve through each step.
 - **Root:** the pelvis follows the CMU hip joints, scaled by leg length.
-- **Loops:** each looping clip has the seamless cycle cut out of the take automatically (the closest-matching
-  pair of poses about one cycle apart).
-- **Output:** 30 fps, facing +Z.
+- **Loops:** each looping clip's cycle is the closest-matching pair of poses in the take (every mapped joint's
+  whole rotation, heading included, and the limb ends), and the small difference left is spread over the
+  cycle so the clip meets itself exactly at the wrap.
+- **Data:** frame 0 of every take is a T-pose calibration frame and is never used; mirrored clips use the
+  other side's rest pose (subjects aren't symmetric). A few takes flip a foot in their last seconds
+  (104_13), so those clips end before it.
+- **Output:** 30 fps, facing the line of travel (or the hips' facing, for standing clips).
 
 Tests: `anim/tests/test_animation.gd`; benchmark: `anim/tests/bench_transitions.gd`.
 
