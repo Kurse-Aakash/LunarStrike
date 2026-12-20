@@ -1,0 +1,14 @@
+# For anim/tools/kimodo_generate.py (Kimodo + the Qwen3 text-encoder adapter). Versions that import and
+# run together (checked on Python 3.13; the adapter fails to import under the optional `kernels`
+# package, so leave that out). On a CUDA machine, install the CUDA build of torch 2.7.1 instead.
+torch==2.7.1
+transformers==5.1.0
+huggingface-hub==1.6.0
+peft>=0.14
+safetensors>=0.4
+numpy>=1.26
+scipy
+pybind11              # Kimodo's foot-cleanup module builds against it (and Eigen: libeigen3-dev)
+# then: pip install -e PATH/kimodo   (git clone https://github.com/nv-tlabs/kimodo)
+# and clone https://github.com/ubaada/kimodo-qwen-adapter (passed as --adapter-repo)
+# optional, GPU only: bitsandbytes (for --quant q4 / q8)

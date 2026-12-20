@@ -12,7 +12,8 @@ movement from where they start. Everything is resampled to 30 fps and turned to 
 
     python cmu_retarget.py RIG.json CLIPS.json BVH_DIR OUT.json
 
-RIG.json comes from dump_rig.gd. CLIPS.json lists {name, file, loop, start, end (seconds, optional)}.
+RIG.json comes from dump_rig.gd. CLIPS.json lists {name, file, loop, start, end (seconds, optional)};
+a file starting res:// is in this project instead of BVH_DIR (Kimodo clips, from kimodo_to_bvh.py).
 Data: CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu), BVH by B. Hahne (cgspeed).
 """
 import json
@@ -23,6 +24,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation as R, Slerp
 
 RIG, CLIPS, BVH_DIR, OUT = sys.argv[1:5]
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # the project
 FPS = 30.0
 
 # target bone -> (source joint, source joint its direction points to)
@@ -212,7 +214,10 @@ def find_loop(feat, lo, hi, search):
 clips = json.load(open(CLIPS))
 out = {"fps": FPS, "bones": list(MAP.keys()), "clips": []}
 for c in clips:
-    joints, data, ft = read_bvh(f"{BVH_DIR}/{c['file']}")
+    # "res://..." is a file in this project (a Kimodo clip made with kimodo_to_bvh.py); else a CMU file
+    src = c["file"]
+    path = os.path.join(ROOT, src[6:]) if src.startswith("res://") else f"{BVH_DIR}/{src}"
+    joints, data, ft = read_bvh(path)
     # Frame 0 of every take is the T-pose calibration frame (the cgspeed conversion's convention):
     # never use it (one-shots that started at 0 opened with a jump from it).
     a = max(1, int(c.get("start", 0) / ft))
@@ -455,13 +460,19 @@ for c in clips:
     # lifted the toes / sank the heels. Instead each turns from its rest exactly as the CMU joint does
     # (both rest poses stand upright facing +Z, feet flat; a planted CMU foot sits at its rest slope).
     # The collarbones ride MakeHuman's chest bone (which leans with the back's outline, not CMU's raw
-    # chest joint), turned from rest as CMU's shoulder joints turn relative to CMU's chest (never, in
-    # practice).
+    # chest joint), swung from rest as the source's shoulder line swings relative to its chest (CMU's
+    # hardly do). Only the swing: a twist about the collarbone (Kimodo's shoulders have some) moves
+    # nothing, and copied onto a bone with another rest direction it would tip the shoulder.
     chest_t = world["spine_03"] * t_grot[bidx["spine_03"]].inv()
     chest_s = turn * rots[names["Spine1"]][frames]
     for side, sd in (("l", "Left"), ("r", "Right")):
         sh = turn * rots[names[sd + "Shoulder"]][frames]
-        world["clavicle_" + side] = chest_t * (chest_s.inv() * sh) * t_grot[bidx["clavicle_" + side]]
+        d0 = unit(offsets[names[sd + "Arm"]])                  # the shoulder line at rest
+        d = (chest_s.inv() * sh).apply(d0)                      # ... now, in the chest's frame
+        cr = np.cross(np.tile(d0, (len(d), 1)), d)
+        ang = np.arctan2(np.linalg.norm(cr, axis=1), d @ d0)
+        swing = R.from_rotvec(unit_rows(cr) * ang[:, None])
+        world["clavicle_" + side] = chest_t * swing * t_grot[bidx["clavicle_" + side]]
         for tb, sj in (("foot_", "Foot"), ("ball_", "ToeBase")):
             world[tb + side] = (turn * rots[names[sd + sj]][frames]) * t_grot[bidx[tb + side]]
 

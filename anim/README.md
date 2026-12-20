@@ -18,10 +18,35 @@ retargeted onto the MakeHuman game rig and stored as a Godot `AnimationLibrary`
 | `land_hard` | 82_02 jump off a ledge: the landing | no |
 | `prone`, `prone_crawl` | hand-authored (`anim/tools/author_clips.py`): lying on the belly propped on the forearms, head up, legs a little apart (about 15° between the thighs), heels in, breathing; a belly crawl (knees drawn up in turn, elbows reaching, the hips rolling) | yes |
 | `prone_down`, `prone_up` | hand-authored: crouch, kneel, hands down, lie flat (keys eased with a smootherstep, nothing through the floor); getting up is the same keys in reverse | no |
+| `pick_up` | Kimodo (generated: "A person walks forward and picks something up from the ground"), see below | no |
 | `stumble`, `stumble_walk`, `fall_forward`, `draw_gun` | 104_13 forward lurch, 0.5-1.9 s; 104_13 stumble walk, to 3.3 s; 90_16 fall on face; 139_05 pulling a gun | no |
 
 Each clip keeps the travel speed it was captured at (`get_meta("speed")`, metres per second). Looping clips
 run in place, and the character is moved at that speed so the feet don't slide.
+
+## Generated clips: Kimodo
+
+Motions that CMU has no capture of can be generated from text with NVIDIA's Kimodo, using
+[kimodo-qwen-adapter](https://github.com/ubaada/kimodo-qwen-adapter)'s 0.6B Qwen3 text encoder in place
+of the 8B Llama one (about 2.4 GB of GPU memory, under 1 GB with `--quant q4`; it also runs on the CPU,
+slowly). Each clip is written as a BVH with CMU's joint names and then goes through the same retarget,
+audit and library build as the mocap:
+
+```
+pip install -r anim/tools/kimodo_requirements.txt      # and Kimodo itself, see the file
+python anim/tools/kimodo_generate.py --adapter-repo PATH/kimodo-qwen-adapter \
+    --name vault --prompt "A person runs forward and vaults over a low wall." --seconds 4 --add
+# then the pipeline below (cmu_retarget.py ... build_library.gd)
+```
+
+`--add` lists the clip in `cmu_clips.json` with `"file": "res://anim/kimodo/NAME.bvh"`; edit the entry for
+a loop, a cut (`start`, `end`) or the other options. `anim/tools/kimodo_to_bvh.py` converts any Kimodo
+output (`posed_joints`, `global_rot_mats`; SOMA 30 or 77 joints) by itself. The first run downloads the
+adapter, Qwen3-Embedding-0.6B and `nvidia/Kimodo-SOMA-RP-v1.2` from Hugging Face (NVIDIA Open Model
+License).
+
+`pick_up` (walking up and picking something off the floor) is one of the sample motions in Kimodo's
+repository (Apache-2.0), converted this way.
 
 ## On a character: `CharacterAnimator`
 
@@ -80,10 +105,11 @@ anim.weapon.throw_grenade()           # emits grenade_thrown(body)
 ```
 
 The weapon layer is a skeleton modifier after the hit flinch: the weapon's placement comes first (carried
-by the chest at hip ready and when sprinting, its sight 7 cm in front of the right eye when aiming, lying
+on the chest at hip ready and when sprinting, but turned mostly with the body's heading, so a crouch or a
+lean doesn't point the muzzle at the floor; its sight 7 cm in front of the right eye when aiming, lying
 forward at eye level when prone), then the right hand goes to the grip and the left to the handguard by
 two-bone IK (elbows out and down, the collarbone rolling forward near the end of reach, the fingers curled
-round), and the weapon is drawn where the right hand holds it. Recoil is additive on the placement; firing
+round; the left palm up against the handguard's underside with the fingers across it and up its far side), and the weapon is drawn where the right hand holds it. Recoil is additive on the placement; firing
 also makes a muzzle flash, a tracer and an ejected case.
 
 Tests: `anim/tests/test_states.gd` (every state, the hands on the grips, the aim along the sight line).

@@ -209,5 +209,10 @@
   "end": 12.4,
   "in_place": true,
   "keep_heading_by_hips": true
+ },
+ {
+  "name": "pick_up",
+  "file": "res://anim/kimodo/pick_up.bvh",
+  "loop": false
  }
 ]
