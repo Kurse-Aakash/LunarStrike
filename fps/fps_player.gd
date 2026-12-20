@@ -6,6 +6,12 @@
 ## exit wound where the round leaves the body, and organ-based damage. A shot that will kill can play
 ## the x-ray kill cam.
 ##
+## The player has the same physical body as the other characters (`physical_body`): the MakeHuman
+## model with its GoreComponent (hitboxes, skeleton, organs) and a CharacterAnimator following this
+## controller. Rounds that hit it (`shot_by`) are traced through its bones and organs like anyone's; the
+## body's medical model is the player's own (`medical`). Your own camera doesn't render the body; when
+## you go down the camera moves to its head, and if you come round you get up again.
+##
 ## Input actions are created at startup if the project doesn't define them, so it works as a drop-in.
 class_name FPSPlayer
 extends CharacterBody3D
@@ -37,6 +43,16 @@ extends CharacterBody3D
 	"splint": 2, "morphine": 2, "epinephrine": 2, "painkillers": 4, "blood_500": 2, "saline_500": 1,
 	"surgical_kit": 1, "personal_aid_kit": 1,
 }
+
+@export_group("Body")
+## Give the player a physical body (hitboxes, skeleton and organs; animated, ragdolls when down).
+@export var physical_body := true
+@export_file("*.glb", "*.tscn") var body_model := "res://makehuman_male.glb"
+## Render layer for your own body: your camera doesn't draw it (other cameras do).
+@export_flags_3d_render var body_render_layer: int = 1 << 19
+## Render layer for the first-person rifle on the camera (the view model): other cameras should leave
+## it out of their cull mask, as they see the body's own rifle instead.
+@export_flags_3d_render var view_model_render_layer: int = 1 << 18
 
 @export_group("Kill cam")
 @export var killcam_enabled := true
@@ -73,6 +89,11 @@ var medic: GoreMedic
 var _patient_gore: GoreComponent
 var _treat_pos := Vector3.ZERO
 var _hurt: ColorRect
+## The physical body (physical_body): its holder, gore component and animator.
+var body: Node3D
+var body_gore: GoreComponent
+var body_anim: CharacterAnimator
+var _down := false                  # the body is a ragdoll (unconscious, in arrest or dead)
 
 const STAND_HEIGHT := 1.75
 const CROUCH_HEIGHT := 1.1
@@ -118,6 +139,8 @@ func _build() -> void:
 		mi.mesh = bm
 		mi.position = part[1]
 		_gun.add_child(mi)
+	for mi in _gun.get_children():
+		(mi as VisualInstance3D).layers = view_model_render_layer
 	muzzle = Node3D.new()
 	muzzle.position = Vector3(0, 0.015, -0.66)
 	_gun.add_child(muzzle)
@@ -161,6 +184,173 @@ func _build() -> void:
 	medical_hud.medic = medic
 	hit_character.connect(func(g, r): medical_hud.show_hit(g, r))
 	medical_hud.inventory = inventory
+	if physical_body:
+		_build_body()
+
+
+## The body: a holder facing the view (the model faces +Z, the view -Z), the model, and a gore
+## component that uses the player's own medical model and inventory. The animator is added once the
+## gore component is set up (see _process).
+func _build_body() -> void:
+	var root := Node3D.new()
+	root.name = "BodyRoot"
+	root.rotation.y = PI
+	add_child(root)
+	body = Node3D.new()
+	body.name = "Body"
+	root.add_child(body)
+	get_tree().node_added.connect(_hide_own)
+	var model: Node3D = (load(body_model) as PackedScene).instantiate()
+	body.add_child(model)
+	body_gore = GoreComponent.new()
+	body_gore.name = "GoreComponent"
+	body_gore.medical = medical          # one medical model: the HUD's and the body's
+	body_gore.inventory = inventory
+	medical.state_changed.connect(body_gore._on_medical_state)
+	body.add_child(body_gore)
+	camera.cull_mask &= ~body_render_layer
+	for n in root.find_children("*", "VisualInstance3D", true, false):
+		_hide_own(n)
+
+
+## Your own camera doesn't draw your body (or anything later added to it: wounds, its weapons, which
+## the weapon rig puts beside the body under BodyRoot).
+func _hide_own(n: Node) -> void:
+	if body and n is VisualInstance3D and body.get_parent().is_ancestor_of(n):
+		(n as VisualInstance3D).layers = body_render_layer
+
+
+## The body's hitboxes (your own shots and the treatment ray pass through them).
+func _own_hitboxes() -> Array[RID]:
+	var out: Array[RID] = []
+	if body_gore:
+		for b in body_gore._hitbox_bodies.values():
+			if is_instance_valid(b):
+				out.append((b as CollisionObject3D).get_rid())
+	return out
+
+
+## Each frame: the animator once the body is set up, then what the controller is doing.
+func _update_body(delta: float) -> void:
+	if body_gore == null or not body_gore._ready_done:
+		return
+	if body_anim == null:
+		GoreRagdollBuilder.build(body_gore)
+		for pb in body.find_children("*", "PhysicalBone3D", true, false):
+			add_collision_exception_with(pb)       # the ragdoll doesn't fight the capsule
+		body_anim = CharacterAnimator.new()
+		body_anim.name = "CharacterAnimator"
+		body_anim.armed = true
+		body_anim.drop_weapon = false
+		body_anim.stumble_chance = 0.0
+		body.add_child(body_anim)
+		body_anim.start_following()
+	body_anim.follow_velocity = velocity
+	body_anim.follow_on_floor = is_on_floor()
+	body_anim.sprint = Input.is_action_pressed("fps_sprint") and velocity.length() > walk_speed + 0.5
+	body_anim.set_stance("crouch" if _crouched else "stand")
+	if body_anim.weapon:
+		body_anim.weapon.aiming = Input.is_action_pressed("fps_aim") and is_conscious()
+		body_anim.weapon.aim_dir = -camera.global_basis.z
+	# Down: the camera goes with the head. Up again: back to the eyes, and the body gets up.
+	var ragdolled: bool = body_gore._ragdolled
+	if ragdolled and not _down:
+		_down = true
+		camera.top_level = true
+		_gun.visible = false
+	if _down:
+		if medical.is_conscious() and not body_gore.is_dead:
+			_get_up()
+		else:
+			camera.global_transform = camera.global_transform.interpolate_with(_head_view(), minf(delta * 10.0, 1.0))
+
+
+## Where the eyes are on the body's head, looking where the face points (for the camera when down).
+## Read from the ragdoll's head body: outside the skeleton's update the bone poses are the animation's
+## from before the ragdoll took over.
+func _head_view() -> Transform3D:
+	var sk := body_gore.skeleton
+	var hb := sk.find_bone("head")
+	var g := sk.get_bone_global_pose(hb)
+	for n in sk.find_children("*", "PhysicalBone3D", true, false):
+		var pb := n as PhysicalBone3D
+		if pb.bone_name == "head":
+			g = sk.global_transform.affine_inverse() * pb.global_transform * pb.body_offset.affine_inverse()
+	var turn := (g.basis * sk.get_bone_global_rest(hb).basis.inverse()).orthonormalized()
+	var xf := sk.global_transform
+	var eye := xf * (g.origin + turn * Vector3(0, 0.09, 0.1))
+	var fwd := (xf.basis * (turn * Vector3(0, 0, 1))).normalized()
+	var up := (xf.basis * (turn * Vector3.UP)).normalized()
+	return Transform3D(Basis.looking_at(fwd, up), eye)
+
+
+## Come round after being down: the ragdoll stops, the capsule moves to where the body lies, the
+## camera goes back to the eyes, and the body gets up from prone.
+func _get_up() -> void:
+	var sk := body_gore.skeleton
+	var pelvis := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("pelvis")).origin
+	for n in sk.find_children("*", "PhysicalBone3D", true, false):
+		if (n as PhysicalBone3D).bone_name == "pelvis":
+			pelvis = (n as Node3D).global_position       # where the ragdoll lies
+	for sim in sk.find_children("*", "PhysicalBoneSimulator3D", true, false):
+		(sim as PhysicalBoneSimulator3D).physical_bones_stop_simulation()
+	body_gore._ragdolled = false
+	global_position = Vector3(pelvis.x, global_position.y, pelvis.z)
+	velocity = Vector3.ZERO
+	_down = false
+	camera.top_level = false
+	camera.transform = Transform3D()
+	_gun.visible = true
+	body_anim.revive()
+
+
+## A round fired at the player from `from` along `dir`: traced through the body's hitboxes, bones and
+## organs like a shot at any character (entry and exit wounds, fractures, organ injuries in your
+## medical model), carrying on through an arm into the chest (overpenetration) as your own rounds do.
+## Returns the report of the first hitbox it hit, with "through": the reports of the next ones
+## ({} if it missed the body). Without a physical body, a hit is guessed from the height it passes at.
+func shot_by(from: Vector3, dir: Vector3, dmg := 55.0) -> Dictionary:
+	dir = dir.normalized()
+	if body_gore == null or not body_gore._ready_done:
+		var h := clampf(from.y + dir.y * from.distance_to(global_position) - global_position.y, 0.0, 2.0)
+		take_hit("head" if h > 1.5 else ("body" if h > 0.9 else "left_leg"), "velocity", 0.5, dmg / 50.0)
+		return {}
+	var space := get_world_3d().direct_space_state
+	var ex: Array[RID] = []
+	for i in 8:     # past other characters' hitboxes to this body's
+		var q := PhysicsRayQueryParameters3D.create(from, from + dir * max_range, hitbox_mask, ex)
+		var hit := space.intersect_ray(q)
+		if hit.is_empty():
+			return {}
+		if hit.collider.has_meta("gore_component") and hit.collider.get_meta("gore_component") == body_gore:
+			return _shot_through(hit, dir, dmg)
+		ex.append(hit.rid)
+	return {}
+
+
+func _shot_through(hit: Dictionary, dir: Vector3, dmg: float) -> Dictionary:
+	var space := get_world_3d().direct_space_state
+	var first := {}
+	var through := []
+	var done: Array[RID] = []
+	for i in 3:
+		var box := hit.collider as StaticBody3D
+		var box_exit := body_gore.hitbox_exit(box, hit.position, dir)
+		var r := body_gore.shoot(hit.position, dir, dmg, box, false)
+		if first.is_empty():
+			first = r
+		else:
+			through.append(r)
+		dmg *= overpenetration
+		if dmg < body_gore.min_exit_damage * 0.5:
+			break
+		done.append(box.get_rid())
+		var q := PhysicsRayQueryParameters3D.create(box_exit + dir * 0.005, box_exit + dir * 0.6, hitbox_mask, done)
+		hit = space.intersect_ray(q)
+		if hit.is_empty() or not hit.collider.has_meta("gore_component") or hit.collider.get_meta("gore_component") != body_gore:
+			break
+	first["through"] = through
+	return first
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -254,6 +444,8 @@ func _physics_process(delta: float) -> void:
 	velocity.x = lerpf(velocity.x, dir.x * speed, minf(k, 1.0))
 	velocity.z = lerpf(velocity.z, dir.z * speed, minf(k, 1.0))
 	move_and_slide()
+	if physical_body:
+		_update_body(delta)
 
 
 func _process(delta: float) -> void:
@@ -342,7 +534,7 @@ func look_target() -> Dictionary:
 	var from := camera.global_position
 	var to := from - camera.global_transform.basis.z * treat_range
 	var space := get_world_3d().direct_space_state
-	var qh := PhysicsRayQueryParameters3D.create(from, to, hitbox_mask)
+	var qh := PhysicsRayQueryParameters3D.create(from, to, hitbox_mask, _own_hitboxes())
 	var hh := space.intersect_ray(qh)
 	var qw := PhysicsRayQueryParameters3D.create(from, to, world_mask)
 	qw.exclude = [get_rid()]
@@ -407,7 +599,9 @@ func fire() -> Dictionary:
 	_recoil_kick += recoil
 	look(Vector2(randf_range(-0.3, 0.3) * recoil, -recoil))
 	var space := get_world_3d().direct_space_state
-	var q := PhysicsRayQueryParameters3D.create(from, from + dir * max_range, world_mask | hitbox_mask, [get_rid()])
+	var mine: Array[RID] = [get_rid()]
+	mine.append_array(_own_hitboxes())
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * max_range, world_mask | hitbox_mask, mine)
 	var hit := space.intersect_ray(q)
 	var out := {"position": hit.get("position"), "normal": hit.get("normal"), "collider": hit.get("collider"),
 			"gore": null, "report": {}, "killcam": false}
@@ -458,7 +652,9 @@ func _hit_gore(gore: GoreComponent, hit: Dictionary, dir: Vector3, out: Dictiona
 		var from := box_exit + dir * 0.005
 		var space := get_world_3d().direct_space_state
 		var q := PhysicsRayQueryParameters3D.create(from, from + dir * 0.6, hitbox_mask)
-		q.exclude = [box.get_rid()]
+		var skip: Array[RID] = [box.get_rid()]
+		skip.append_array(_own_hitboxes())
+		q.exclude = skip
 		var nxt := space.intersect_ray(q)
 		if not nxt.is_empty() and nxt.collider.has_meta("gore_component"):
 			var g2: GoreComponent = nxt.collider.get_meta("gore_component")

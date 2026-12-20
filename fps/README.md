@@ -62,10 +62,35 @@ vignette as you bleed or hurt.
 `severs_limbs` (off for the rifle) decides whether a weapon can take a limb off at a joint. With it off,
 a round through a knee or elbow still breaks the bone and bleeds badly, but the limb stays on.
 
+## The player's body
+
+The player has the same physical body as the targets (`physical_body`, on by default): the MakeHuman
+model with its `GoreComponent` (hitboxes, skeleton with fracture pieces, organs) and a `CharacterAnimator`
+in follow mode, driven by the controller.
+
+- **Animated from the controller.** The gait is picked and paced to your real speed, and the hips turn
+  toward a sideways move (up to 70° off the view). Crouching crouches, leaving the floor falls, and the
+  landing plays when you're back on it. The body's rifle is raised along your view when you aim.
+- **Not drawn for you.** The body, its weapons and its wounds are on `body_render_layer` (layer 20), which
+  your camera leaves out. The first-person rifle is on `view_model_render_layer` (layer 19): leave that
+  out of any other camera, which then sees the body's own rifle.
+- **Hit like anyone.** `player.shot_by(from, dir, damage)` is how an enemy shoots you. The round is traced
+  through your hitboxes, bones and organs exactly as on a target, and carries on through an arm into the
+  chest. A round through the heart stops it, one through a lung cuts your breathing, one through a
+  femur breaks it. The injuries go into your own medical model (the body's `GoreComponent` uses
+  `player.medical`). `take_hit(part, ...)` remains for hits with no direction (a blast, a fall).
+- **Down and up.** Unconscious, in cardiac arrest or dead, the body becomes a ragdoll and the camera goes
+  to its head. If you come round, the ragdoll stops, you're moved to where you lay, and the body gets up
+  from prone.
+- Your own rounds and the treatment ray pass through your own hitboxes.
+
+Tests: `fps/test_player_body.gd`. Film: `showcase/player_body_demo.tscn`.
+
 ## Medical (ACE3-style)
 
-The player has a `GoreMedical` too (`player.medical`). Call `player.take_hit(part, type, size, trauma)` from
-your enemies. Wounds make you bleed. A leg wound or a broken leg makes you limp and stops sprinting.
+The player has a `GoreMedical` too (`player.medical`), shared with the body. Call
+`player.shot_by(from, dir, damage)` (or `player.take_hit(part, type, size, trauma)`) from your enemies.
+Wounds make you bleed. A leg wound or a broken leg makes you limp and stops sprinting.
 Pain and broken arms add sway. Pain and blood loss darken the view, and unconscious, it goes black.
 
 **E** opens the medical panel. The patient is the character under the crosshair, within `treat_range`, or

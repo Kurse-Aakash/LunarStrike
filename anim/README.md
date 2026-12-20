@@ -104,6 +104,12 @@ anim.weapon.throw_grenade()           # emits grenade_thrown(body)
 # read: anim.loco_state, anim.override_state, anim.weapon.state
 ```
 
+A body moved by something else (a player's `CharacterBody3D`) uses follow mode instead:
+`anim.start_following()`, then each frame set `anim.follow_velocity` and `anim.follow_on_floor`. The
+animator doesn't move the holder; it paces the gait to the speed, turns the hips toward the move,
+and falls and lands with the controller. `anim.revive()` gets a ragdolled body up again (from prone),
+and `drop_weapon = false` keeps the rifle slung when it goes down (see `FPSPlayer`).
+
 The weapon layer is a skeleton modifier after the hit flinch: the weapon's placement comes first (carried
 on the chest at hip ready and when sprinting, but turned mostly with the body's heading, so a crouch or a
 lean doesn't point the muzzle at the floor; its sight 7 cm in front of the right eye when aiming, lying

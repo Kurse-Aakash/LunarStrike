@@ -2182,8 +2182,18 @@ func start_ragdoll() -> void:
 	_ragdolled = true
 	if true:
 		for sim in skeleton.find_children("*", "PhysicalBoneSimulator3D", true, false):
-			if sim.find_children("*", "PhysicalBone3D", true, false).size() > 0:
+			var pbs := sim.find_children("*", "PhysicalBone3D", true, false)
+			if pbs.size() > 0:
 				GoreRagdollBuilder.refresh_exceptions(sim, skeleton)
+				# Start from the body's pose now: after a ragdoll has stopped (a character who came
+				# round and got up) its bodies stay where they fell and would start from there.
+				for n in pbs:
+					var pb := n as PhysicalBone3D
+					var bi := skeleton.find_bone(pb.bone_name)
+					if bi >= 0:
+						pb.global_transform = skeleton.global_transform * skeleton.get_bone_global_pose(bi) * pb.body_offset
+						pb.linear_velocity = Vector3.ZERO
+						pb.angular_velocity = Vector3.ZERO
 				(sim as PhysicalBoneSimulator3D).physical_bones_start_simulation()
 		# Keep the dismember modifier running after the ragdoll.
 		if _modifier:

@@ -53,6 +53,9 @@ const IDLES := ["idle", "idle_wait"]
 @export var armed := false
 ## Chance that a heavy hit to the legs or body staggers someone on the move.
 @export_range(0.0, 1.0) var stumble_chance := 0.6
+## Drop the held weapon (a physics body) when going down. Off for a player's own body, which keeps
+## its rifle slung so it can get up and carry on.
+@export var drop_weapon := true
 
 var gore: GoreComponent
 var player: AnimationPlayer
@@ -83,6 +86,19 @@ var drive := false
 var move_input := Vector3.ZERO     # world direction to move, length 0..1 (fraction of the gait's speed)
 var face_input := Vector3.ZERO     # world direction to face when not moving (zero: keep facing)
 var sprint := false
+## Follow an outside controller (a player's CharacterBody3D) instead of moving the holder: set
+## follow_velocity (world, m/s) and follow_on_floor every frame. The controller places the holder;
+## the animator picks the gait and paces it to the real speed (the feet keep to the ground), turns
+## the hips toward the way it is going (at most FOLLOW_MAX_TURN off the view), and falls and lands
+## as the controller does.
+var follow := false
+var follow_velocity := Vector3.ZERO
+var follow_on_floor := true
+var _off_floor := 0.0             # follow: how long the controller has been off the floor
+var _follow_turn := 0.0           # follow: the hips' turn from the view (radians)
+var _follow_base := 0.0           # follow: the holder's own yaw when following started
+const FOLLOW_MAX_TURN := 70.0     # degrees the hips turn toward a sideways move
+const FOLLOW_RUN := 2.2           # m/s: run from here up
 ## "stand", "crouch" or "prone" (change it with set_stance: prone plays the transition).
 var stance_mode := "stand"
 var _mode_t_prev := 0.0       # how long the previous mode lasted
@@ -303,6 +319,8 @@ func _move_clip() -> String:
 			return ("limp_drag_" if severe else "limp_") + ("l" if bad == "left_leg" else "r")
 		if m.part_bleeding().body > 0.15 or m.perceived_pain() > 0.7:
 			return "walk_hurt_stomach"
+	if follow:
+		return "run" if (sprint or speed > FOLLOW_RUN) else "walk"
 	if drive:
 		return "run" if sprint else "walk"
 	return gait
@@ -463,41 +481,49 @@ func _process(delta: float) -> void:
 				want_dir = to
 				# Brake in time to stop at the point.
 				want_speed = minf(top_speed, sqrt(2.0 * deceleration * maxf(dist - 0.05, 0.0)))
+	if follow:
+		_follow_step(holder, delta, top_speed)
 	match mode:
 		"ground":
-			if want_dir.length() > 0.01:
+			if follow:
+				pass
+			elif want_dir.length() > 0.01:
 				# Turn toward it at a limited rate; hold back speed while facing well off.
 				var diff := angle_difference(holder.rotation.y, atan2(want_dir.x, want_dir.z))
 				var step := deg_to_rad(turn_rate) * delta
 				holder.rotation.y += clampf(diff, -step, step)
 				var facing := clampf(cos(diff), 0.0, 1.0)
 				want_speed *= facing * facing
-			var rate := acceleration if want_speed > speed else deceleration
-			if go_clip == "run":
-				rate *= 2.5            # a sprint gets going faster than a stroll
-			speed = move_toward(speed, want_speed, rate * delta)
+			if not follow:
+				var rate := acceleration if want_speed > speed else deceleration
+				if go_clip == "run":
+					rate *= 2.5            # a sprint gets going faster than a stroll
+				speed = move_toward(speed, want_speed, rate * delta)
 		"takeoff":
 			speed = move_toward(speed, minf(speed, 3.5), delta)
 			if _mode_t >= float(_lengths.get("jump_takeoff", 0.4)) - 0.02:
 				_vy = JUMP_SPEED
 				_enter("air")
 		"air":
-			_vy -= GRAVITY * delta
-			holder.global_position.y += _vy * delta
+			if not follow:
+				_vy -= GRAVITY * delta
+				holder.global_position.y += _vy * delta
 			_peak_y = maxf(_peak_y, holder.global_position.y)
 		"land_soft", "land_hard":
-			speed = move_toward(speed, 0.0 if mode == "land_hard" else want_speed, 6.0 * delta)
+			if not follow:
+				speed = move_toward(speed, 0.0 if mode == "land_hard" else want_speed, 6.0 * delta)
 			var hold := float(_lengths.get(mode, 1.0)) * (0.85 if mode == "land_hard" else 0.6)
 			if _mode_t >= hold:
 				_enter("ground")
 		"prone_down", "prone_up":
-			speed = move_toward(speed, 0.0, 4.0 * delta)
+			if not follow:
+				speed = move_toward(speed, 0.0, 4.0 * delta)
 			if _mode_t >= float(_lengths.get("prone_down", 1.5)) / PRONE_RATE - 0.12:
 				_enter("ground")
-	if speed > 0.0:
+	if speed > 0.0 and not follow:
 		holder.global_position += holder.global_basis.z.normalized() * speed * pace * delta
-	# The floor: stay on it, fall off ledges, land.
-	var fl: Variant = _floor_at(holder.global_position)
+	# The floor: stay on it, fall off ledges, land (a followed body: the controller does that).
+	var fl: Variant = null if follow else _floor_at(holder.global_position)
 	if fl != null:
 		var floor_y: float = fl
 		if mode == "air":
@@ -536,6 +562,61 @@ func _process(delta: float) -> void:
 		_switch(stand, go_clip)
 	current = "cmu/" + (FULL[mode] if mode != "ground" else (_go if moving else _stand))
 	_update_states()
+
+
+## Follow mode, each frame: the speed, the hips' turn, the gait's pace, and falling and landing.
+func _follow_step(holder: Node3D, delta: float, top_speed: float) -> void:
+	var hv := Vector3(follow_velocity.x, 0.0, follow_velocity.z)
+	speed = hv.length()
+	# the hips toward the way it's going, within FOLLOW_MAX_TURN of the view (backing up: face ahead)
+	var want := 0.0
+	var parent := holder.get_parent() as Node3D
+	if speed > 0.3 and parent:
+		var local := parent.global_basis.orthonormalized().inverse() * hv
+		var ang := angle_difference(_follow_base, atan2(local.x, local.z))
+		if absf(ang) > deg_to_rad(110.0):
+			ang = angle_difference(0.0, ang + PI)
+		want = clampf(ang, -deg_to_rad(FOLLOW_MAX_TURN), deg_to_rad(FOLLOW_MAX_TURN))
+	_follow_turn = move_toward(_follow_turn, want, deg_to_rad(turn_rate * 2.0) * delta)
+	holder.rotation.y = _follow_base + _follow_turn
+	# the gait's clip at the real speed (the clips are captured at their own speeds)
+	if mode == "ground" and speed > 0.05 and _stumble <= 0.0:
+		pace = clampf(speed / top_speed, 0.6, 2.2)
+		tree.set("parameters/pace/scale", pace)
+	# off the floor for more than a moment: falling; back on it: landing
+	_off_floor = 0.0 if follow_on_floor else _off_floor + delta
+	if mode == "ground" and _off_floor > 0.12:
+		_vy = follow_velocity.y
+		_enter("air")
+		_peak_y = holder.global_position.y
+	elif mode == "air" and follow_on_floor:
+		_land_y = _pelvis_y("jump_air", minf(_mode_t, float(_lengths["jump_air"])))
+		_enter("land_hard" if _peak_y - holder.global_position.y > HARD_LANDING else "land_soft")
+
+
+## Starts following an outside controller (see `follow`), keeping the holder's present yaw as the view.
+func start_following() -> void:
+	follow = true
+	drive = false
+	_follow_base = (get_parent() as Node3D).rotation.y
+
+
+## Back on its feet after the ragdoll (a player waking up): the animation takes the body again,
+## lying prone where it is, and it gets up.
+func revive() -> void:
+	if not _stopped:
+		return
+	_stopped = false
+	tree.active = true
+	flinch.active = true
+	override_state = ""
+	mode = "ground"
+	_mode_t = 0.0
+	stance_mode = "prone"
+	_prev_stance = "prone"
+	_switch("prone", "prone_crawl")
+	tree.set("parameters/full/transition_request", "loco")
+	set_stance("stand")
 
 
 ## The state-map names for what's playing.
@@ -603,7 +684,7 @@ func _stop() -> void:
 		override_state = "downed"
 	tree.active = false   # the skeleton keeps its last pose: the ragdoll starts from it
 	flinch.active = false
-	if weapon:
+	if weapon and drop_weapon:
 		weapon.drop()
 	# The ragdoll starts at rest; give it the body's momentum and let the upper body go (no muscle
 	# tone), so a propped-up pose (on hands and knees, kneeling) slumps instead of holding.

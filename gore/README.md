@@ -120,7 +120,9 @@ Set `show_bones = true` to see the anatomical skeleton, for example in an x-ray 
 **Double-sided clothing:** game clothing is a single surface, normally drawn from the outside only, so a cut sleeve's inside would look see-through. With `double_sided` on (the default), skin and clothing materials are drawn from both sides.
 - Cutting the upper arm after the forearm is already gone still works: the new piece gets a cap at the elbow.
 
-On death, if the skeleton has a **PhysicalBoneSimulator3D**, the ragdoll starts automatically. You can create one in the editor (*Skeleton3D → Create Physical Skeleton*), or call `GoreRagdollBuilder.build(gore)` once the component has set up (after a frame). Hitboxes keep following the bones, so you can still hit the corpse.
+On death, if the skeleton has a **PhysicalBoneSimulator3D**, the ragdoll starts automatically. You can create one in the editor (*Skeleton3D → Create Physical Skeleton*), or call `GoreRagdollBuilder.build(gore)` once the component has set up (after a frame). Hitboxes keep following the bones, so you can still hit the corpse. Each start places the ragdoll's bodies
+on the character's pose at that moment (after a stopped ragdoll, as when a player comes round, they'd
+otherwise start from where they last lay).
 
 ## Hair and transparent clothing
 
