@@ -89,6 +89,10 @@ shot (collapse). `showcase/anim_preview.tscn` plays every clip in a grid.
 How the retargeting works:
 - **Rotations:** each mapped bone's world rotation follows the CMU bone's. The two rest poses (CMU's T-pose,
   MakeHuman's A-pose) are lined up bone by bone through the bone directions.
+- **Spine and collarbones:** these take only their change from each skeleton's rest pose, not CMU's
+  absolute angles. The two rest postures differ (CMU's shoulder line points 11-23° up at rest, MakeHuman's
+  slopes ~9° down), so copying angles outright leaned the torso and hiked the shoulders. CMU never animates
+  its collarbones, so they hold MakeHuman's natural slope.
 - **Root:** the pelvis follows the CMU hip joints, scaled by leg length.
 - **Loops:** each looping clip has the seamless cycle cut out of the take automatically (the closest-matching
   pair of poses about one cycle apart).

@@ -348,6 +348,9 @@ for c in clips:
         [t_gpos[bidx[b]] for b in ("spine_01", "spine_02", "spine_03", "neck_01")]
     now = polyline_dirs(src_back, tgt_back, ["pelvis", "spine_01", "spine_02", "spine_03"])
     now["neck_01"] = unit_rows(P("Head") - P("Spine1"))
+    # Collarbones: CMU's shoulder joint sits low at the base of the neck, so its shoulder line points
+    # 11-23 deg up at rest, where MakeHuman's slopes ~10 deg down. Copying the direction outright
+    # hikes the shoulders; take only the change from each skeleton's rest instead.
     # The same stretches of the source back in its rest pose: each target bone turns from its own rest
     # direction by however much its stretch of the source back has turned from rest (so the two
     # skeletons' different rest postures don't carry over).
@@ -364,6 +367,25 @@ for c in clips:
         cur_dir = cur.apply(target_dir(bn))
         fix = R.from_rotvec(np.stack([arc(cur_dir[i], want_dir[i]).as_rotvec() for i in range(len(frames))]))
         world[bn] = fix * world[bn]
+    # Collarbones: CMU's shoulder joint sits low at the base of the neck, so its shoulder line points
+    # 11-23 deg up at rest where MakeHuman's slopes ~10 deg down; copying the direction outright hikes
+    # the shoulders. Each collarbone takes only its change from rest, measured in the chest's frame
+    # (so torso turns carry over and the two rest postures don't).
+    chest_s = turn * rots[names["Spine1"]][frames]
+    chest_s0 = r0[names["Spine1"]]
+    chest_t = world["spine_03"] * t_grot[bidx["spine_03"]].inv()
+    for side, tb in (("Left", "clavicle_l"), ("Right", "clavicle_r")):
+        d_now = (chest_s0 * chest_s.inv()).apply(unit_rows(P(side + "Arm") - P(side + "Shoulder")))
+        if c.get("mirror", False):
+            # The motion is the other side's, reflected: so is its rest (subjects aren't symmetric).
+            o = "Right" if side == "Left" else "Left"
+            d0 = unit((P0(o + "Arm")[0] - P0(o + "Shoulder")[0]) * np.array([-1.0, 1.0, 1.0]))
+        else:
+            d0 = unit(P0(side + "Arm")[0] - P0(side + "Shoulder")[0])
+        want_dir = chest_t.apply(np.stack([arc(d0, d_now[i]).apply(target_dir(tb)) for i in range(len(frames))]))
+        cur_dir = (world[tb] * t_grot[bidx[tb]].inv()).apply(target_dir(tb))
+        fix = R.from_rotvec(np.stack([arc(cur_dir[i], want_dir[i]).as_rotvec() for i in range(len(frames))]))
+        world[tb] = fix * world[tb]
     # Local (pose) rotations: relative to the parent's animated world rotation (or rest chain).
     def world_of(i, f_world):
         name = bones[i]["name"]

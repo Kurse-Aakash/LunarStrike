@@ -13,7 +13,7 @@ var flinches := []
 func _ready() -> void:
 	for s in OS.get_environment("STILLS").split(",", false):
 		still_frames.append(int(s))
-	var lib: AnimationLibrary = load("res://anim/cmu_library.res")
+	var lib: AnimationLibrary = load(OS.get_environment("LIB") if OS.get_environment("LIB") != "" else "res://anim/cmu_library.res")
 	var names: Array = Array(lib.get_animation_list())
 	if OS.get_environment("CLIPS") != "":
 		names = Array(OS.get_environment("CLIPS").split(","))

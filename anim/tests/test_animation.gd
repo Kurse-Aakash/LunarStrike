@@ -42,6 +42,7 @@ func run() -> void:
 	check(walk.loop_mode == Animation.LOOP_LINEAR and float(walk.get_meta("speed")) > 0.7 and float(walk.get_meta("speed")) < 1.5,
 			"walk loops at %.2f m/s" % float(walk.get_meta("speed")))
 	check(float(lib.get_animation("run").get_meta("speed")) > 2.5, "run is faster")
+	_check_shoulders(lib)
 
 	var world := Node3D.new()
 	root.add_child(world)
@@ -179,3 +180,32 @@ func run() -> void:
 	check(not anim.tree.active and g._ragdolled, "unconscious: animation off, ragdoll on")
 	print("\n%d failure(s)" % fails)
 	quit(1 if fails > 0 else 0)
+
+
+## The collarbones keep MakeHuman's natural downward slope in every clip (CMU's shoulder line points up
+## at rest; copied outright, it hiked the shoulders 20-35 degrees).
+func _check_shoulders(lib: AnimationLibrary) -> void:
+	var model: Node3D = (load("res://makehuman_male.glb") as PackedScene).instantiate()
+	root.add_child(model)
+	var sk: Skeleton3D = model.get_node("Armature/Skeleton3D")
+	var ap := AnimationPlayer.new()
+	model.add_child(ap)
+	ap.add_animation_library("cmu", lib)
+	var worst := -90.0
+	var worst_clip := ""
+	for clip in lib.get_animation_list():
+		var a := lib.get_animation(clip)
+		for k in 6:
+			ap.play("cmu/" + clip)
+			ap.seek(a.length * k / 6.0, true)
+			sk.force_update_all_bone_transforms()
+			var up := sk.get_bone_global_pose(sk.find_bone("spine_03")).basis.y.normalized()
+			for side in ["l", "r"]:
+				var c := sk.get_bone_global_pose(sk.find_bone("clavicle_" + side)).origin
+				var u := sk.get_bone_global_pose(sk.find_bone("upperarm_" + side)).origin
+				var e := rad_to_deg(asin((u - c).normalized().dot(up)))
+				if e > worst:
+					worst = e
+					worst_clip = clip
+	check(worst < 0.0, "shoulders not hiked: collarbones slope down (highest %+.1f deg, %s)" % [worst, worst_clip])
+	model.queue_free()
