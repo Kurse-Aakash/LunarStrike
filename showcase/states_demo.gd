@@ -18,6 +18,8 @@ var frame := 0
 var _cam_target := Vector3.ZERO
 var _events := []
 var _move := Vector3.ZERO
+var _rec := []            # BENCH: head, right hand, pelvis on the final pose, per frame
+var _last := []           # the latest final pose (the skeleton doesn't update every frame)
 
 const PLATFORM_TOP := 1.6
 
@@ -170,6 +172,12 @@ func _process(delta: float) -> void:
 		anim.armed = true
 		g.get_parent().add_child(anim)
 		anim.weapon.grenade_thrown.connect(_on_grenade)
+		if OS.get_environment("BENCH") != "":
+			var sk := g.skeleton
+			sk.skeleton_updated.connect(func():
+				_last = []
+				for b in ["head", "hand_r", "pelvis"]:
+					_last.append(sk.global_transform * sk.get_bone_global_pose(sk.find_bone(b)).origin))
 		_cam_target = (g.get_parent() as Node3D).global_position
 		cam.global_position = _cam_target + Vector3(3.4, 1.7, 3.6)
 	if anim == null:
@@ -179,6 +187,8 @@ func _process(delta: float) -> void:
 			caption.text = e[1]
 			(e[2] as Callable).call()
 	anim.move_input = _move
+	if OS.get_environment("BENCH") != "" and _last.size() == 3:
+		_rec.append([caption.text if caption.text != "" else "-"] + _last)
 	t += delta
 	frame += 1
 	_follow(delta)
@@ -186,6 +196,8 @@ func _process(delta: float) -> void:
 	if OS.get_environment("STATES_LOG") != "" and frame % 15 == 0:
 		print("%5.1f %-13s %-16s %-10s %-11s y%.2f z%.2f %s" % [t, anim.loco_state, anim.weapon.state, anim.override_state, anim.current.replace("cmu/", ""), (g.get_parent() as Node3D).global_position.y, (g.get_parent() as Node3D).global_position.z, caption.text])
 	if t > 47.0:
+		if OS.get_environment("BENCH") != "":
+			_bench()
 		get_tree().quit()
 
 
@@ -315,3 +327,42 @@ func _draw_map() -> void:
 	map.draw_string(font, Vector2(x0, y + 32), "speed %.1f m/s   stance %s" % [anim.speed, anim.stance_mode],
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.75, 0.77, 0.8))
 
+
+
+## Jerk (m/s³, third difference) of the head, right hand and pelvis through the run, ignoring the
+## ragdoll at the end: overall 99th percentile, and the worst moments with what was happening.
+func _bench() -> void:
+	var rows := _rec.slice(0, int(42.5 * 30))
+	var dt := 1.0 / 30.0
+	var all := []
+	var worst := []
+	for i in range(3, rows.size()):
+		var j := 0.0
+		for k in [1, 2, 3]:
+			var p0: Vector3 = rows[i][k]
+			var p1: Vector3 = rows[i - 1][k]
+			var p2: Vector3 = rows[i - 2][k]
+			var p3: Vector3 = rows[i - 3][k]
+			j = maxf(j, ((p0 - 3.0 * p1 + 3.0 * p2 - p3) / (dt * dt * dt)).length())
+		all.append(j)
+		worst.append([j, i, rows[i][0]])
+	if OS.get_environment("BENCH") == "2":       # every row, for a closer look
+		var f := FileAccess.open("user://bench_rows.csv", FileAccess.WRITE)
+		for i in rows.size():
+			var line := "%.4f" % (i * dt)
+			for k in [1, 2, 3]:
+				var v: Vector3 = rows[i][k]
+				line += ",%.5f,%.5f,%.5f" % [v.x, v.y, v.z]
+			f.store_line(line + "," + str(rows[i][0]).replace(",", ";"))
+		print("rows: ", ProjectSettings.globalize_path("user://bench_rows.csv"))
+	all.sort()
+	worst.sort_custom(func(a, b): return a[0] > b[0])
+	print("jerk p50 %.0f  p90 %.0f  p99 %.0f  max %.0f m/s^3" % [all[all.size() / 2], all[int(all.size() * 0.9)], all[int(all.size() * 0.99)], all[all.size() - 1]])
+	var seen := {}
+	var n := 0
+	for w in worst:
+		if seen.has(w[2]) or n >= 8:
+			continue
+		seen[w[2]] = true
+		n += 1
+		print("  %6.0f at %5.2f s  %s" % [w[0], w[1] / 30.0, w[2]])

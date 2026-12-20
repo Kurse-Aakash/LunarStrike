@@ -173,28 +173,6 @@
   "head_pitch_fix": 30.0
  },
  {
-  "name": "prone",
-  "file": "140/140_01.bvh",
-  "loop": true,
-  "start": 0.15,
-  "end": 1.45,
-  "min_cycle": 0.5,
-  "max_cycle": 1.1,
-  "keep_heading_by_hips": true,
-  "foot_ik": false,
-  "audit_facing": 95
- },
- {
-  "name": "prone_up",
-  "file": "140/140_01.bvh",
-  "loop": false,
-  "start": 1.5,
-  "end": 5.6,
-  "in_place": true,
-  "keep_heading_by_hips": true,
-  "foot_ik": false
- },
- {
   "name": "jump_takeoff",
   "file": "013/13_39.bvh",
   "loop": false,

@@ -31,6 +31,7 @@ var _rifle_T := Transform3D()      # smoothed weapon placements (skeleton space)
 var _pistol_T := Transform3D()
 var _lh := Transform3D()           # smoothed hand targets (wrist)
 var _rh := Transform3D()
+var _flt := {}                     # three-stage smoothing state per channel (see _filt)
 var _lw := 1.0                     # how much each arm is on its IK target (0: the animation's)
 var _rw := 1.0
 var _ads := 0.0
@@ -357,16 +358,15 @@ func _process_modification() -> void:
 	_ads = move_toward(_ads, 1.0 if (aiming and _action == "" and animator.loco_state != "sprint") else 0.0, dt * 5.0)
 	_recoil = maxf(_recoil - dt * 9.0, 0.0)
 	var tg := _targets(sk)
-	var k := 1.0 - exp(-dt * (30.0 if _action == "melee" else 16.0))
-	var wT: Transform3D = tg.weapon
-	if _recoil > 0.0:
-		var kick := sin(_recoil * PI) * _recoil
-		wT = wT * Transform3D(Basis(Vector3.RIGHT, -0.06 * kick), Vector3(0, 0.004, -0.035 * kick))
+	# how quickly the hands and the weapon move to a new place: a jab or a throw is quicker
+	var rate: float = {"melee": 55.0, "grenade": 34.0}.get(_action, 24.0)
+	var chest := sk.get_bone_global_pose(sk.find_bone("spine_03"))
 	var held := rifle if weapon == "rifle" else pistol
-	var cur: Transform3D = _rifle_T if weapon == "rifle" else _pistol_T
-	if cur == Transform3D():
-		cur = wT
-	cur = cur.interpolate_with(wT, k)
+	var cur := _filt(weapon, tg.weapon, rate, dt, chest)
+	if _recoil > 0.0:
+		# the kick is quick on purpose, so it goes on after the smoothing
+		var kick := sin(_recoil * PI) * _recoil
+		cur = cur * Transform3D(Basis(Vector3.RIGHT, -0.06 * kick), Vector3(0, 0.004, -0.035 * kick))
 	if weapon == "rifle":
 		_rifle_T = cur
 	else:
@@ -385,16 +385,14 @@ func _process_modification() -> void:
 	var lh_target: Transform3D = cur * _wrist_T(grip_l)
 	if tg.lh is Transform3D:
 		lh_target = tg.lh
-	if _rh == Transform3D():
-		_rh = rh_target
-		_lh = lh_target
-	_rh = _rh.interpolate_with(rh_target, k)
-	_lh = _lh.interpolate_with(lh_target, k)
-	_lw = move_toward(_lw, (float(tg.lw) if armed else 0.0), dt * 6.0)
-	_rw = move_toward(_rw, (1.0 if armed else 0.0), dt * 6.0)
+	_rh = _filt("rh", rh_target, rate, dt, chest)
+	_lh = _filt("lh", lh_target, rate, dt, chest)
+	_lw = move_toward(_lw, (float(tg.lw) if armed else 0.0), dt * 3.0)
+	_rw = move_toward(_rw, (1.0 if armed else 0.0), dt * 3.0)
 	var turn := _chest_turn(sk)
-	_solve_arm(sk, "r", _rh, turn * Vector3(-1, -0.7, -0.35), _rw, not rh_free)
-	_solve_arm(sk, "l", _lh, turn * Vector3(0.85, -1, -0.1), _lw, true)
+	# the IK weights ease in and out (a linear ramp starts and stops the arm with a jolt)
+	_solve_arm(sk, "r", _rh, turn * Vector3(-1, -0.7, -0.35), smoothstep(0.0, 1.0, _rw), not rh_free)
+	_solve_arm(sk, "l", _lh, turn * Vector3(0.85, -1, -0.1), smoothstep(0.0, 1.0, _lw), true)
 	if _ads > 0.01 and _rw > 0.5:
 		_cheek(sk, _ads)
 	# where the weapons are drawn
@@ -473,16 +471,36 @@ func _run_events() -> void:
 				if _t >= 0.65 and weapon == "rifle":
 					weapon = "pistol"
 					_pistol_at = "hand"
-					_pistol_T = Transform3D()
+					_flt.erase("pistol")
 			else:
 				if _t >= 0.3 and _pistol_at == "hand":
 					_pistol_at = "holster"
 				if _t >= 0.6 and weapon == "pistol":
 					weapon = "rifle"
 					_rifle_at = "hand"
-					_rifle_T = Transform3D()
+					_flt.erase("rifle")
 			if _t >= SWAP_TIME:
 				_action = ""
+
+
+## Follows `target` through three first-order stages in a row, in the chest's frame: the hands and
+## the weapon go with the body at once, and a change of target (a new pose in a reload, a swap, a
+## throw) is reached along a smooth, bell-shaped speed instead of starting at full speed in one
+## frame. `rate` is each stage's rate (1/s); the whole lags about 3/rate. Small steps keep the
+## stages accurate at any frame rate.
+func _filt(key: String, target: Transform3D, rate: float, dt: float, frame: Transform3D) -> Transform3D:
+	var local := frame.affine_inverse() * target
+	var st: Array = _flt.get(key, [])
+	if st.is_empty():
+		st = [local, local, local]
+		_flt[key] = st
+	var steps := 4
+	var k := 1.0 - exp(-dt / steps * rate)
+	for i in steps:
+		st[0] = (st[0] as Transform3D).interpolate_with(local, k)
+		st[1] = (st[1] as Transform3D).interpolate_with(st[0], k)
+		st[2] = (st[2] as Transform3D).interpolate_with(st[1], k)
+	return frame * (st[2] as Transform3D)
 
 
 # ------------------------------------------------------------------------------------------- IK

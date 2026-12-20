@@ -4,8 +4,13 @@
 
   slide        a sprint slide: leaning back, lead (left) leg out in front on its heel, the other folded
                under with its knee and shin on the floor; held (the game slides the character along).
-  prone_crawl  a belly crawl, built on the captured prone pose: the knees drawn up and out in turn (frog
-               legs), the opposite arm reaching, the hips rolling a little; loops seamlessly.
+  prone        prone, ready to shoot: on the belly, chest up on the elbows, head up, legs spread, toes
+               out; breathing (a 3 s loop).
+  prone_down   going prone: crouched, down on one knee, onto the hands, onto the belly (1.45 s, eased
+               between the keys, on the floor every frame).
+  prone_up     getting up: prone_down's frames in reverse.
+  prone_crawl  a low crawl on the prone pose: the knees drawn up along the floor in turn, the opposite
+               elbow reaching, the hips rolling; loops seamlessly.
 
 Poses are set as world directions of bones (skeleton space: Y up, the character facing +Z, its left at
 +X); each bone turns from its rest by the least rotation that gives that direction, its children
@@ -146,50 +151,172 @@ for k in range(n):
     frames.append(locals_from_world(w, pel))
 slide = clip_from_frames("slide", frames, False)
 
+# ------------------------------------------------------------------------------- posed keyframes
+# A pose: torso bones (pelvis, spine, neck, head) as world turns from rest, limbs as world directions;
+# the collarbones ride the chest, the hands their forearms, the toes their feet. It is set on the floor
+# by its contact points (bone heads, less the flesh around them).
+CONTACT = [("calf_l", 0.05), ("calf_r", 0.05), ("foot_l", 0.06), ("foot_r", 0.06), ("ball_l", 0.02),
+           ("ball_r", 0.02), ("lowerarm_l", 0.045), ("lowerarm_r", 0.045), ("hand_l", 0.03), ("hand_r", 0.03),
+           ("pelvis", 0.11), ("spine_02", 0.12), ("spine_03", 0.13), ("head", 0.09)]
+TORSO = ("pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "head")
+LIMBS = ("thigh_l", "calf_l", "foot_l", "thigh_r", "calf_r", "foot_r",
+         "upperarm_l", "lowerarm_l", "upperarm_r", "lowerarm_r")
+
+
+def Rx(deg):
+    return R.from_euler("x", np.radians(deg))
+
+
+def Ry(deg):
+    return R.from_euler("y", np.radians(deg))
+
+
+def Rz(deg):
+    return R.from_euler("z", np.radians(deg))
+
+
+def pose(torso, limbs):
+    w = {}
+    for b in TORSO:
+        w[b] = torso[b] * t_grot[bidx[b]]
+    for b in LIMBS:
+        w[b] = arc(rest_dir(b), limbs[b]) * t_grot[bidx[b]]
+    _ride(w)
+    return w
+
+
+def _ride(w):
+    chest = w["spine_03"] * t_grot[bidx["spine_03"]].inv()
+    for sd in ("l", "r"):
+        w["clavicle_" + sd] = chest * t_grot[bidx["clavicle_" + sd]]
+        w["hand_" + sd] = (w["lowerarm_" + sd] * t_grot[bidx["lowerarm_" + sd]].inv()) * t_grot[bidx["hand_" + sd]]
+        w["ball_" + sd] = (w["foot_" + sd] * t_grot[bidx["foot_" + sd]].inv()) * t_grot[bidx["ball_" + sd]]
+
+
+def lowest(w, pel):
+    gr, gp = world_from_locals(locals_from_world(w, pel))
+    return min(gp[bidx[b]][1] - r for b, r in CONTACT)
+
+
+def on_floor(w, keep_x_z=None):
+    pel = np.array(t_gpos[bidx["pelvis"]], dtype=float) if keep_x_z is None else np.array(keep_x_z, dtype=float)
+    pel[1] -= lowest(w, pel)
+    return pel
+
+
+def frames_between(keys, fps=FPS):
+    """keys: [(time, world dict, pelvis pos)]; eased (smootherstep) interpolation between keys, each frame
+    lifted if anything would go into the floor. Returns local-track frames."""
+    out_f = []
+    T = keys[-1][0]
+    n = int(round(T * fps)) + 1
+    for k in range(n):
+        t = k / fps
+        i = max(j for j in range(len(keys)) if keys[j][0] <= t + 1e-9)
+        i = min(i, len(keys) - 2)
+        t0, w0, p0 = keys[i]
+        t1, w1, p1 = keys[i + 1]
+        u = np.clip((t - t0) / (t1 - t0), 0, 1)
+        u = u * u * u * (u * (u * 6 - 15) + 10)
+        w = {}
+        for b in MAPPED:
+            pair = R.from_quat([w0[b].as_quat(), w1[b].as_quat()])
+            w[b] = Slerp([0, 1], pair)([u])[0]
+        pel = (1 - u) * np.asarray(p0) + u * np.asarray(p1)
+        low = lowest(w, pel)
+        if low < 0:
+            pel[1] -= low
+        out_f.append(locals_from_world(w, pel))
+    return out_f
+
+
+from scipy.spatial.transform import Slerp
+
+
+def world_of_clip_frame(name, f=0):
+    c = next(c for c in out["clips"] if c["name"] == name)
+    loc = {b: R.from_quat(c["rot"][b][f]) for b in MAPPED}
+    loc["@pelvis"] = np.array(c["pelvis"][f])
+    gr, gp = world_from_locals(loc)
+    return {b: gr[bidx[b]] for b in MAPPED}, np.array(gp[bidx["pelvis"]])
+
+
+# ------------------------------------------------------------------------------------------- prone
+# Prone, ready to shoot: lying on the belly, the chest raised on the elbows, the head up looking ahead,
+# the legs spread with the toes turned out, the forearms forward (a weapon layer puts the hands on it).
+def prone_pose(breath=0.0, look=0.0, chest=0.0):
+    torso = {"pelvis": Rx(88), "spine_01": Rx(80), "spine_02": Rx(68 + chest * 0.5), "spine_03": Rx(56 + breath + chest),
+             "neck_01": Rx(26 + chest), "head": Ry(look) * Rx(14)}
+    limbs = {"thigh_l": [0.33, -0.04, -0.94], "calf_l": [0.30, -0.03, -0.95], "foot_l": [0.72, -0.5, -0.48],
+             "thigh_r": [-0.33, -0.04, -0.94], "calf_r": [-0.30, -0.03, -0.95], "foot_r": [-0.72, -0.5, -0.48],
+             "upperarm_l": [0.32, -0.62, 0.71], "lowerarm_l": [-0.28, -0.06, 0.96],
+             "upperarm_r": [-0.36, -0.62, 0.69], "lowerarm_r": [0.22, -0.05, 0.97]}
+    return pose(torso, limbs)
+
+
+n = int(3.0 * FPS) + 1
+frames = []
+for k in range(n):
+    ph = 2 * np.pi * k / (n - 1)
+    w = prone_pose(breath=1.5 * np.sin(ph), look=3.0 * np.sin(ph * 2 + 0.7))
+    frames.append(locals_from_world(w, on_floor(w)))
+prone = clip_from_frames("prone", frames, True)
+PRONE_W = prone_pose()
+PRONE_P = on_floor(PRONE_W)
+
+# ----------------------------------------------------------------------------- going prone (and up)
+# Crouched, down on the right knee with the left hand reaching to the floor, onto both hands and knees,
+# then down onto the belly and up on the elbows. Played backwards it is getting up.
+crouch_w, crouch_p = world_of_clip_frame("idle_crouch")
+crouch_p = on_floor(crouch_w, crouch_p)
+kneel = pose({"pelvis": Rx(28), "spine_01": Rx(32), "spine_02": Rx(38), "spine_03": Rx(42), "neck_01": Rx(28), "head": Rx(12)},
+             {"thigh_l": [0.12, -0.3, 0.95], "calf_l": [0.04, -0.98, 0.15], "foot_l": [0.0, -0.45, 0.89],
+              "thigh_r": [-0.1, -0.93, -0.35], "calf_r": [-0.03, -0.12, -0.99], "foot_r": [0.0, -0.6, -0.8],
+              "upperarm_l": [0.25, -0.8, 0.55], "lowerarm_l": [0.1, -0.85, 0.5],
+              "upperarm_r": [-0.3, -0.8, 0.5], "lowerarm_r": [0.1, -0.5, 0.86]})
+hands = pose({"pelvis": Rx(68), "spine_01": Rx(72), "spine_02": Rx(76), "spine_03": Rx(78), "neck_01": Rx(58), "head": Rx(30)},
+             {"thigh_l": [0.15, -0.9, -0.35], "calf_l": [0.05, -0.08, -0.99], "foot_l": [0.0, -0.5, -0.86],
+              "thigh_r": [-0.15, -0.9, -0.35], "calf_r": [-0.05, -0.08, -0.99], "foot_r": [0.0, -0.5, -0.86],
+              "upperarm_l": [0.22, -0.95, 0.2], "lowerarm_l": [0.0, -0.97, 0.22],
+              "upperarm_r": [-0.22, -0.95, 0.2], "lowerarm_r": [0.0, -0.97, 0.22]})
+keys = [(0.0, crouch_w, crouch_p),
+        (0.45, kneel, on_floor(kneel, crouch_p)),
+        (0.9, hands, on_floor(hands, crouch_p + np.array([0, 0, 0.1]))),
+        (1.45, PRONE_W, PRONE_P)]
+down_frames = frames_between(keys)
+prone_down = clip_from_frames("prone_down", down_frames, False)
+prone_up = clip_from_frames("prone_up", down_frames[::-1], False)
+
 # ------------------------------------------------------------------------------------- prone crawl
-base_clip = next(c for c in out["clips"] if c["name"] == "prone")
-base = {b: R.from_quat(base_clip["rot"][b][0]) for b in MAPPED}
-base["@pelvis"] = np.array(base_clip["pelvis"][0])
-gr0, gp0 = world_from_locals(base)
-base_world = {b: gr0[bidx[b]] for b in MAPPED}
+# A low crawl on the prone pose: each knee drawn up along the floor in turn (the thigh swinging out and
+# forward, the shin folding back in), the opposite elbow reaching, the hips rolling a little.
 CYCLE = 1.6
 n = int(round(CYCLE * FPS)) + 1
 frames = []
 for k in range(n):
     ph = 2 * np.pi * k / (n - 1)
-    a_l = max(0.0, np.sin(ph)) ** 1.5           # the left knee drawn up in the first half,
-    a_r = max(0.0, -np.sin(ph)) ** 1.5          # the right in the second
-    w = dict(base_world)
-    Y = lambda deg: R.from_euler("y", np.radians(deg))
-    roll = R.from_euler("z", np.radians(5.0 * np.sin(ph)))     # the hips roll toward the drawn knee
-    yaw = Y(4.0 * np.sin(ph))
-
-    def turn(b, rot, carry=()):
-        """Turn bone b (and the listed descendants with it) by world rotation rot."""
-        for x in (b,) + tuple(carry):
-            w[x] = rot * w[x]
-
-    turn("pelvis", yaw * roll, ("thigh_l", "calf_l", "foot_l", "ball_l", "thigh_r", "calf_r", "foot_r", "ball_r"))
-    for b, f in (("spine_01", 0.6), ("spine_02", 0.3), ("spine_03", 0.0)):
-        w[b] = (Y(4.0 * np.sin(ph) * f) * R.from_euler("z", np.radians(5.0 * np.sin(ph) * f))) * base_world[b]
-    # frog legs: the knee drawn up and out (thigh turned about the vertical), the shin folding back in
-    turn("thigh_l", Y(-48.0 * a_l), ("calf_l", "foot_l", "ball_l"))
-    turn("calf_l", Y(75.0 * a_l), ("foot_l", "ball_l"))
-    turn("thigh_r", Y(48.0 * a_r), ("calf_r", "foot_r", "ball_r"))
-    turn("calf_r", Y(-75.0 * a_r), ("foot_r", "ball_r"))
-    # the opposite arm reaches forward
-    turn("upperarm_r", Y(-30.0 * a_l), ("lowerarm_r", "hand_r"))
-    turn("upperarm_l", Y(30.0 * a_r), ("lowerarm_l", "hand_l"))
-    chest = w["spine_03"] * base_world["spine_03"].inv()
-    for s in ("l", "r"):
-        for b in ("clavicle_",):
-            w[b + s] = chest * base_world[b + s]
-    w["neck_01"] = chest * base_world["neck_01"]
-    w["head"] = chest * base_world["head"]
-    pel = np.array(gp0[bidx["pelvis"]]) + np.array([0.0, 0.02 * (a_l + a_r), 0.0])
+    a_l = max(0.0, np.sin(ph)) ** 1.2
+    a_r = max(0.0, -np.sin(ph)) ** 1.2
+    w = prone_pose(chest=-4.0 * (a_l + a_r))
+    roll = Rz(4.0 * np.sin(ph))
+    for b in ("pelvis", "spine_01", "spine_02"):
+        w[b] = roll * w[b]
+    legs = {"l": ("thigh_l", "calf_l", "foot_l", "ball_l"), "r": ("thigh_r", "calf_r", "foot_r", "ball_r")}
+    for sd, amt, sign in (("l", a_l, -1.0), ("r", a_r, 1.0)):
+        th, ca, fo, ba = legs[sd]
+        for b in (th, ca, fo, ba):
+            w[b] = Ry(sign * 50.0 * amt) * w[b]
+        for b in (ca, fo, ba):
+            w[b] = Ry(-sign * 85.0 * amt) * w[b]
+    for sd, amt, sign in (("l", a_r, 1.0), ("r", a_l, -1.0)):
+        for b in ("upperarm_" + sd, "lowerarm_" + sd, "hand_" + sd):
+            w[b] = Ry(sign * 18.0 * amt) * w[b]
+    pel = on_floor(w, PRONE_P) + np.array([0.0, 0.015 * (a_l + a_r), 0.0])
     frames.append(locals_from_world(w, pel))
-crawl = clip_from_frames("prone_crawl", frames, True, speed=0.32)
+crawl = clip_from_frames("prone_crawl", frames, True, speed=0.3)
 
-out["clips"] = [c for c in out["clips"] if c["name"] not in ("slide", "prone_crawl")] + [slide, crawl]
+AUTHORED = ("slide", "prone", "prone_down", "prone_up", "prone_crawl")
+out["clips"] = [c for c in out["clips"] if c["name"] not in AUTHORED] + [slide, prone, prone_down, prone_up, crawl]
 json.dump(out, open(CLIPS, "w"))
-print("authored: slide (%.2f s), prone_crawl (%.2f s loop, %.2f m/s)" % (slide["length"], crawl["length"], crawl["speed"]))
+print("authored: slide %.2f s, prone %.2f s loop, prone_down %.2f s, prone_crawl %.2f s loop (%.2f m/s)"
+      % (slide["length"], prone["length"], prone_down["length"], crawl["length"], crawl["speed"]))

@@ -86,6 +86,12 @@ var face_input := Vector3.ZERO     # world direction to face when not moving (ze
 var sprint := false
 ## "stand", "crouch" or "prone" (change it with set_stance: prone plays the transition).
 var stance_mode := "stand"
+var _mode_t_prev := 0.0       # how long the previous mode lasted
+var _skel: Skeleton3D
+var _land_y := 0.0            # the pelvis height to start a landing at
+var _lift := 0.0              # a height to add to the body on the next frame (takeoff to air)
+var _anims := {}              # clip name -> Animation (for the pelvis height at a time)
+var _prev_stance := "stand"   # the stance before the last change (held under a prone transition)
 ## Movement state for the state map: idle, walk, sprint, crouch idle, crouch walk, slide, prone, crawl,
 ## jump, falling, land. `loco_detail` adds what's behind it (an injured gait, getting up...).
 var loco_state := "idle"
@@ -103,9 +109,15 @@ const JUMP_SPEED := 3.1           # m/s up at takeoff: about 0.5 m
 const GRAVITY := 9.8
 const HARD_LANDING := 1.1         # a fall from higher than this lands hard
 const SLIDE_FRICTION := 3.2       # m/s² while sliding
-const PRONE_RATE := 2.0           # getting up / going down, times the captured speed
+const PRONE_RATE := 1.0           # getting up / going down, times the authored speed
 const FULL := {"takeoff": "jump_takeoff", "air": "jump_air", "land_soft": "land_soft", "land_hard": "land_hard",
-		"slide": "slide", "prone_down": "prone_up", "prone_up": "prone_up"}
+		"slide": "slide", "prone_down": "prone_down", "prone_up": "prone_up"}
+## Crossfade into each full-body state, and back to locomotion from it (seconds, eased).
+const XFADE_IN := {"takeoff": 0.2, "air": 0.25, "land_soft": 0.18, "land_hard": 0.15, "slide": 0.32,
+		"prone_down": 0.4, "prone_up": 0.2}
+const XFADE_OUT := {"takeoff": 0.2, "air": 0.2, "land_soft": 0.4, "land_hard": 0.5, "slide": 0.45,
+		"prone_down": 0.3, "prone_up": 0.45}
+var _full_node: AnimationNodeTransition
 
 
 func _ready() -> void:
@@ -114,6 +126,7 @@ func _ready() -> void:
 		if c is GoreComponent:
 			gore = c
 	var sk: Skeleton3D = root.find_children("*", "Skeleton3D", true, false)[0]
+	_skel = sk
 	model = sk.owner as Node3D
 	if model == null or not root.is_ancestor_of(model):
 		model = sk.get_parent().get_parent() as Node3D
@@ -127,6 +140,7 @@ func _ready() -> void:
 		_speeds[String(n)] = float(a.get_meta("speed", 0.0))
 		_phase0[String(n)] = float(a.get_meta("phase0", 0.0))
 		_lengths[String(n)] = a.length
+		_anims[String(n)] = a
 	_idle_i = randi() % IDLES.size()
 	_stand = _stand_clip()
 	_go = gait
@@ -171,7 +185,7 @@ const GAITS := ["walk", "run", "walk_careful", "creep", "crouch_walk", "limp_l",
 ##     1: "go", an eased crossfade between the gaits, each behind a seek (to start it in step)
 ##   full: an eased crossfade (0.18 s) between all that ("loco") and the full-body one-shots (jump
 ##     takeoff, airborne, landings, slide, going prone, getting up), each behind a seek (to start it
-##     from the top) and a time scale (going prone is getting up played backwards, both sped up)
+##     from the top) and a time scale
 ##   pace: a time scale on top (the stumble's lost pace).
 func _build_tree() -> AnimationNodeBlendTree:
 	var curve := Curve.new()
@@ -221,14 +235,13 @@ func _build_tree() -> AnimationNodeBlendTree:
 		full.add_input(k)
 		var an := AnimationNodeAnimation.new()
 		an.animation = "cmu/" + FULL[k]
-		if k == "prone_down":
-			an.play_mode = AnimationNodeAnimation.PLAY_MODE_BACKWARD
 		bt.add_node(k + "_anim", an, Vector2(0, 200))
 		bt.add_node(k + "_seek", AnimationNodeTimeSeek.new(), Vector2(200, 200))
 		bt.add_node(k + "_scale", AnimationNodeTimeScale.new(), Vector2(400, 200))
 		bt.connect_node(k + "_seek", 0, k + "_anim")
 		bt.connect_node(k + "_scale", 0, k + "_seek")
 	bt.add_node("full", full, Vector2(600, 0))
+	_full_node = full
 	bt.connect_node("full", 0, "loco")
 	for i in keys.size():
 		bt.connect_node("full", i + 1, keys[i] + "_scale")
@@ -253,11 +266,20 @@ func _switch(stand: String, go: String) -> void:
 		_go_time = new_t
 
 
+## The stance the loco layer shows: going prone or getting up, the old one until the
+## transition has fully faded in over it, so nothing changes underneath while it is still showing.
+func _loco_stance() -> String:
+	if mode in ["prone_down", "prone_up"] and _mode_t < float(XFADE_IN[mode]) + 0.1:
+		return _prev_stance
+	return stance_mode
+
+
 ## The clip to stand with.
 func _stand_clip() -> String:
-	if stance_mode == "crouch":
+	var st := _loco_stance()
+	if st == "crouch":
 		return "idle_crouch"
-	if stance_mode == "prone":
+	if st == "prone":
 		return "prone"
 	if stance == "idle":
 		return IDLES[_idle_i]
@@ -269,9 +291,10 @@ func _move_clip() -> String:
 	var m := gore.medical if gore else null
 	if m and m.paralysed_legs:
 		return "crawl"
-	if stance_mode == "prone":
+	var st := _loco_stance()
+	if st == "prone":
 		return "prone_crawl"
-	if stance_mode == "crouch":
+	if st == "crouch":
 		return "crouch_walk"
 	if m:
 		var bad := _worst_leg(m)
@@ -302,6 +325,7 @@ func slide() -> void:
 func set_stance(s: String) -> void:
 	if mode != "ground" or s == stance_mode or _crawling():
 		return
+	_prev_stance = stance_mode
 	if s == "prone":
 		stance_mode = "prone"
 		_enter("prone_down")
@@ -317,18 +341,68 @@ func _crawling() -> bool:
 
 
 func _enter(m: String) -> void:
+	var was := mode
+	_mode_t_prev = _mode_t
 	mode = m
 	_mode_t = 0.0
 	if m == "ground":
+		_full_node.xfade_time = float(XFADE_OUT.get(was, 0.3))
 		tree.set("parameters/full/transition_request", "loco")
 		return
-	var t0 := 0.0
-	if m == "prone_down":
-		t0 = float(_lengths.get("prone_up", 1.0))
-	tree.set("parameters/%s_seek/seek_request" % m, t0)
+	var holder := get_parent() as Node3D
+	var xfade := float(XFADE_IN.get(m, 0.25))
+	var start := 0.0
+	if m == "air" and was == "takeoff":
+		# The takeoff and the airborne clips are one take, cut where the feet leave the ground, but
+		# the airborne one is placed with its lowest sole on the floor: lift the body by the
+		# difference so the pelvis carries on from where it was, at the speed it was rising, and
+		# cut straight across (the two frames are next to each other in the take, so a crossfade
+		# would only blend the lifted and the unlifted heights).
+		# The tree shows the new clip from the next frame, so the lift waits for it too.
+		var shown: Variant = tree.get("parameters/takeoff_seek/current_position")
+		var t0 := float(shown) if shown != null else _mode_t_prev
+		var dt := 1.0 / 30.0
+		_vy = (_pelvis_y("jump_takeoff", t0) - _pelvis_y("jump_takeoff", t0 - dt)) / dt
+		_lift = _pelvis_y("jump_takeoff", t0) - _pelvis_y("jump_air", 0.0)
+		xfade = 0.0
+	elif m in ["land_soft", "land_hard"] and was == "air":
+		# Touchdown: start the landing where its pelvis is as high as the falling pose's, so the
+		# body carries straight on down into the knees instead of stopping for the crossfade.
+		var clip: String = FULL[m]
+		var t := 0.0
+		while t < 0.5 and _pelvis_y(clip, t) > _land_y:
+			t += 1.0 / 60.0
+		start = t
+		# the soft landing comes from the same take as the fall (a cut is seamless); the hard one
+		# from another, so it gets a two-frame blend
+		xfade = 0.0 if m == "land_soft" else 0.06
+	_full_node.xfade_time = xfade
+	tree.set("parameters/%s_seek/seek_request" % m, start)
 	tree.set("parameters/full/transition_request", m)
+	_mode_t = start
 	if m == "air":
-		_peak_y = (get_parent() as Node3D).global_position.y
+		_peak_y = holder.global_position.y
+
+
+## The pelvis height (holder space, metres) in a clip at time t.
+func _pelvis_y(clip: String, t: float) -> float:
+	var a: Animation = _anims.get(clip)
+	if a == null:
+		return 0.0
+	var i := -1
+	for k in a.get_track_count():
+		if a.track_get_type(k) == Animation.TYPE_POSITION_3D and String(a.track_get_path(k)).ends_with(":pelvis"):
+			i = k
+			break
+	if i < 0:
+		return 0.0
+	# the track is in the skeleton's space (Z up for this rig): bring it into the holder's
+	var holder := get_parent() as Node3D
+	var M := holder.global_transform.affine_inverse() * _skel.global_transform
+	var parent := _skel.get_bone_parent(_skel.find_bone("pelvis"))
+	if parent >= 0:
+		M = M * _skel.get_bone_global_rest(parent)
+	return (M * a.position_track_interpolate(i, clampf(t, 0.0, a.length))).y
 
 
 ## The floor under a point (collision mask 1), or null.
@@ -368,6 +442,10 @@ func _process(delta: float) -> void:
 	var holder := get_parent() as Node3D
 	_clock += delta
 	_mode_t += delta
+	if _lift != 0.0:
+		holder.global_position.y += _lift
+		_peak_y = holder.global_position.y
+		_lift = 0.0
 	var go_clip := _move_clip()
 	var top_speed: float = maxf(float(_speeds.get(go_clip, 1.0)), 0.05)
 	# Where to go, how fast, and facing which way.
@@ -426,7 +504,7 @@ func _process(delta: float) -> void:
 				_enter("ground")
 		"prone_down", "prone_up":
 			speed = move_toward(speed, 0.0, 4.0 * delta)
-			if _mode_t >= float(_lengths.get("prone_up", 2.0)) / PRONE_RATE - 0.1:
+			if _mode_t >= float(_lengths.get("prone_down", 1.5)) / PRONE_RATE - 0.12:
 				_enter("ground")
 	if speed > 0.0:
 		holder.global_position += holder.global_basis.z.normalized() * speed * pace * delta
@@ -435,8 +513,14 @@ func _process(delta: float) -> void:
 	if fl != null:
 		var floor_y: float = fl
 		if mode == "air":
-			if holder.global_position.y <= floor_y and _vy < 0.0:
-				holder.global_position.y = floor_y
+			# Touchdown, one frame ahead: the tree shows a new clip from the next frame, when the
+			# body will have reached the floor, so ask for the landing now.
+			var next_y: float = holder.global_position.y + (_vy - GRAVITY * delta) * delta
+			if next_y <= floor_y and _vy < 0.0:
+				holder.global_position.y = maxf(holder.global_position.y, floor_y)
+				# where the pelvis will be next frame, had it gone on falling
+				var air_t := minf(_mode_t, float(_lengths["jump_air"]))
+				_land_y = _pelvis_y("jump_air", air_t) + next_y - floor_y
 				_enter("land_hard" if _peak_y - floor_y > HARD_LANDING else "land_soft")
 		elif holder.global_position.y - floor_y > 0.25 and mode in ["ground", "slide"]:
 			_vy = 0.0
@@ -450,12 +534,13 @@ func _process(delta: float) -> void:
 	_go_time = fposmod(_go_time + delta * pace, maxf(float(_lengths.get(_go, 1.0)), 0.01))
 	# Change the gait (an injury, the stance) or the idle: crossfade.
 	_idle_left -= delta
-	var stand := _stand_clip() if (stance != "idle" or stance_mode != "stand") else _stand
-	if stance == "idle" and stance_mode == "stand" and not moving and _idle_left <= 0.0:
+	var st := _loco_stance()
+	var stand := _stand_clip() if (stance != "idle" or st != "stand") else _stand
+	if stance == "idle" and st == "stand" and not moving and _idle_left <= 0.0:
 		_idle_i = (_idle_i + 1) % IDLES.size()
 		_idle_left = float(_lengths.get(IDLES[_idle_i], 5.0)) * (1 + randi() % 2)
 		stand = IDLES[_idle_i]
-	elif stance == "idle" and stance_mode == "stand" and not IDLES.has(stand):
+	elif stance == "idle" and st == "stand" and not IDLES.has(stand):
 		stand = IDLES[_idle_i]
 	if go_clip != _go or stand != _stand:
 		_switch(stand, go_clip)

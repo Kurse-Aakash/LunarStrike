@@ -14,10 +14,11 @@ retargeted onto the MakeHuman game rig and stored as a Godot `AnimationLibrary`
 | `limp_drag_l`, `limp_drag_r` | 91_25 drag bad leg (right), 15.5-24 s, and mirrored | yes |
 | `walk_hurt_stomach` | 91_26 hurt stomach walk | yes |
 | `crawl` | 111_03 crawling | yes |
-| `prone`, `prone_up` | 140_01 lying face down; getting up (played backwards, it is going prone) | yes; no |
 | `jump_takeoff`, `jump_air`, `land_soft` | 13_39 jump: push-off, airborne (soles held at the floor: physics lifts the character), landing | no |
 | `land_hard` | 82_02 jump off a ledge: the landing | no |
-| `slide`, `prone_crawl` | hand-authored (`anim/tools/author_clips.py`): a sprint slide; a belly crawl on the captured prone pose | no; yes |
+| `slide` | hand-authored (`anim/tools/author_clips.py`): a sprint slide | no |
+| `prone`, `prone_crawl` | hand-authored: lying on the belly propped on the forearms, head up, breathing; a belly crawl (knees drawn up in turn, elbows reaching, the hips rolling) | yes |
+| `prone_down`, `prone_up` | hand-authored: crouch, kneel, hands down, lie flat (keys eased with a smootherstep, nothing through the floor); getting up is the same keys in reverse | no |
 | `stumble`, `stumble_walk`, `fall_forward`, `draw_gun` | 104_13 forward lurch, 0.5-1.9 s; 104_13 stumble walk, to 3.3 s; 90_16 fall on face; 139_05 pulling a gun | no |
 
 Each clip keeps the travel speed it was captured at (`get_meta("speed")`, metres per second). Looping clips
@@ -53,7 +54,7 @@ live overlay of the map):
 
 | Layer | States | How |
 |---|---|---|
-| Locomotion, grounded | idle, walk, sprint; crouch idle, crouch walk, slide; prone, crawl | mocap clips, blended by speed; the slide and belly crawl hand-authored |
+| Locomotion, grounded | idle, walk, sprint; crouch idle, crouch walk, slide; prone, crawl | mocap clips, blended by speed; the slide and everything prone hand-authored |
 | Locomotion, airborne | jump, falling, land (soft; hard from over 1.1 m) | takeoff and landing clips; a ballistic arc in between; a floor raycast finds ledges |
 | Upper body (`WeaponRig`) | hip ready, aiming, firing, reload, swap weapon, melee / grenade | procedural: the weapon placed for the state, the arms on it by two-bone IK |
 | Overrides | hit flinch, stagger, downed, death | `HitFlinch`; a spinal hit makes it crawl; the ragdoll |
@@ -101,12 +102,29 @@ sets parameters on it, so nothing playing is restarted:
   The new gait starts in step with the old one (left foot where the left foot was), using each clip's
   `phase0` meta.
 - **Stumble:** the pace drops while it lasts and comes back over half a second.
+- **One-shot moves** (jump, landings, slide, going prone, getting up) play over the locomotion with a
+  crossfade timed for each way in and out (`XFADE_IN`, `XFADE_OUT`). Underneath, the locomotion keeps the
+  old stance until the move has fully faded in, so a stance change never shows through the crossfade.
+- **Takeoff → airborne** is a cut (both come from one take, next to each other), with the body lifted by
+  the difference in pelvis height and given the push-off's speed, so the pelvis carries straight on up.
+- **Touchdown** is called a frame early (the tree shows a new clip from the next frame), and the landing
+  starts where its pelvis is as low as the falling body's will be, so it carries on down into the knees.
+- **Hands and weapon:** each new target (a reload step, a swap, the throw, aiming) is reached through three
+  smoothing stages in the chest's frame: the speed rises and falls smoothly instead of jumping at the
+  start, while the hands still move with the body at once. The IK weights ease in and out. Recoil goes on
+  after the smoothing, so it stays sharp.
 
 `anim/tests/bench_transitions.gd` measures it over a 20 s patrol with a limp coming on: jerk of the head and
 hands, and planted-foot slide. With hard clip switches: head p99 132, max 344; hands max 451; foot slide
 0.63 m/s. With the crossfades: head p99 47; hands p99 ~40-60. With the retarget fixes too (seamless loops, the
 calmer limp): head p99 10, max ~30; hands p99 15-20, max ~30; foot slide ~0.35 m/s.
 `showcase/transitions_demo.tscn` films it.
+
+`BENCH=1` on `showcase/states_demo.tscn` measures the whole state-map run the same way (jerk of the head,
+right hand and pelvis, the worst moments with what was happening; `BENCH=2` also writes every frame to
+`user://bench_rows.csv`). Before the changes above: p90 761, p99 5786, max 55213 m/s³ (getting up popped
+standing for a frame; the grenade, swap and melee hands started at full speed). After: p90 387, p99 1599,
+max 4982, the worst being the hard landing.
 
 The hitboxes, bone cylinders, joint spheres and wounds all ride the animated bones, so shots land where the
 body is.
