@@ -45,7 +45,9 @@ var _swap_to := ""
 
 # --- weapon geometry (weapon space: +Z forward along the barrel, +Y up, origin at the grip)
 const RIFLE_GRIP_R := [Vector3(-0.035, 0.03, -0.075), Vector3(0, -0.42, 0.91), Vector3(1, 0, 0)]   # wrist, fingers, palm
-const RIFLE_FORE_L := [Vector3(0.05, -0.055, 0.21), Vector3(-0.25, 0.0, 0.97), Vector3(-0.35, 1, 0)]
+# the support hand under the handguard (y 0.03..0.09, z 0.25..0.49, 5.8 cm wide), the palm up against its
+# underside, the fingers across it toward the right side, to curl up round it; the thumb along the left
+const RIFLE_FORE_L := [Vector3(0.062, 0.0, 0.255), Vector3(-0.78, 0.12, 0.62), Vector3(-0.28, 1, 0.1)]
 const RIFLE_SIGHT := Vector3(0, 0.13, -0.06)
 const RIFLE_MAG := Vector3(0, -0.03, 0.115)
 const RIFLE_MUZZLE := Vector3(0, 0.07, 0.64)
@@ -206,6 +208,21 @@ static func _frame(origin: Vector3, fwd: Vector3, up := Vector3.UP) -> Transform
 
 ## A weapon placement given in the rest pose (skeleton space, character upright facing +Z), carried by
 ## the chest's turn from rest.
+const LEVEL := 0.75   # how much of the chest's lean a carried weapon doesn't follow (see _carry)
+
+
+## A carry pose (hip ready, sprint, reload, melee...): placed on the chest like _chest, but turned
+## mostly with the body's heading rather than the chest's lean, so leaning into a crouch or a stride
+## doesn't point the muzzle at the floor (or the sky).
+func _carry(sk: Skeleton3D, grip: Vector3, fwd: Vector3, up := Vector3.UP) -> Transform3D:
+	var g := sk.get_bone_global_pose(sk.find_bone("spine_03"))
+	var r: Transform3D = _rest["spine_03"]
+	var turn := (g.basis * r.basis.inverse()).orthonormalized()
+	var o := g.origin + turn * (grip - r.origin)
+	var f := turn * Vector3(0, 0, 1)
+	var heading := Basis(Vector3.UP, atan2(f.x, f.z))
+	var orient := Basis(turn.get_rotation_quaternion().slerp(heading.get_rotation_quaternion(), LEVEL))
+	return _frame(o, orient * fwd, orient * up)
 func _chest(sk: Skeleton3D, grip: Vector3, fwd: Vector3, up := Vector3.UP, bone := "spine_03") -> Transform3D:
 	var g := sk.get_bone_global_pose(sk.find_bone(bone))
 	var r: Transform3D = _rest[bone]
@@ -248,22 +265,22 @@ func _targets(sk: Skeleton3D) -> Dictionary:
 			ready = _frame(Vector3.ZERO, a)
 			ready.origin = hd + Vector3.UP * 0.1 + a * 0.16 + Vector3(-0.03, 0, 0) - ready.basis * RIFLE_SIGHT
 		elif sprinting:
-			ready = _chest(sk, Vector3(-0.11, 1.2, 0.25), Vector3(0.55, 0.5, 0.67), Vector3(0.3, 0.6, -0.6))
+			ready = _carry(sk, Vector3(-0.11, 1.2, 0.25), Vector3(0.55, 0.5, 0.67), Vector3(0.3, 0.6, -0.6))
 		else:
-			ready = _chest(sk, Vector3(-0.12, 1.2, 0.16), Vector3(0.3, -0.25, 0.92))
+			ready = _carry(sk, Vector3(-0.12, 1.2, 0.16), Vector3(0.3, -0.25, 0.92))
 		var ads := _ads_pose(sk, RIFLE_SIGHT, 0.07) if not prone else ready
 		out.weapon = ready.interpolate_with(ads, _ads)
 	else:
 		if sprinting:
-			ready = _chest(sk, Vector3(-0.06, 1.12, 0.24), Vector3(0.1, -0.75, 0.65))
+			ready = _carry(sk, Vector3(-0.06, 1.12, 0.24), Vector3(0.1, -0.75, 0.65))
 		else:
-			ready = _chest(sk, Vector3(-0.05, 1.16, 0.28), Vector3(0.05, -0.4, 0.91))
+			ready = _carry(sk, Vector3(-0.05, 1.16, 0.28), Vector3(0.05, -0.4, 0.91))
 		var ads := _ads_pose(sk, PISTOL_SIGHT, 0.38)
 		out.weapon = ready.interpolate_with(ads, _ads)
 	var t := _t
 	match _action:
 		"reload":
-			var cant := _chest(sk, Vector3(-0.09, 1.2, 0.18), Vector3(0.3, -0.1, 0.95), Vector3(-0.5, 0.87, 0))
+			var cant := _carry(sk, Vector3(-0.09, 1.2, 0.18), Vector3(0.3, -0.1, 0.95), Vector3(-0.5, 0.87, 0))
 			out.weapon = cant if t < RELOAD_TIME - 0.3 else out.weapon
 			var well := (out.weapon as Transform3D) * Transform3D(Basis(), RIFLE_MAG + Vector3(0.02, -0.12, 0.01))
 			var pouch := _chest(sk, Vector3(0.2, 0.93, 0.12), Vector3(0, -1, 0.15), Vector3(0, 0, 1), "pelvis")
@@ -278,12 +295,12 @@ func _targets(sk: Skeleton3D) -> Dictionary:
 			elif t < 1.7:
 				out.lh = _wrist_at(well * Transform3D(Basis(), Vector3(0, 0.03, 0)), Vector3(0, 0.3, 0.9), Vector3(-1, 0, 0))
 		"melee":
-			var back := _chest(sk, Vector3(-0.1, 1.22, 0.06), Vector3(0.25, 0.08, 0.96))
-			var jab := _chest(sk, Vector3(-0.08, 1.3, 0.34), Vector3(0.2, 0.04, 0.98))
+			var back := _carry(sk, Vector3(-0.1, 1.22, 0.06), Vector3(0.25, 0.08, 0.96))
+			var jab := _carry(sk, Vector3(-0.08, 1.3, 0.34), Vector3(0.2, 0.04, 0.98))
 			out.weapon = back if t < 0.2 else (jab if t < 0.38 else out.weapon)
 		"grenade":
 			# the rifle hangs from the left hand; the right fetches, cocks and throws
-			var low := _chest(sk, Vector3(0.02, 1.2, 0.16), Vector3(0.25, -0.4, 0.88))
+			var low := _carry(sk, Vector3(0.02, 1.2, 0.16), Vector3(0.25, -0.4, 0.88))
 			out.weapon = low if t < 0.95 else out.weapon
 			if t < 0.95:
 				out.rh = "free"

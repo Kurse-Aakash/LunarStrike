@@ -6,6 +6,8 @@
 ## crouch, reload, prone, crawl, getting up, a jump, a pistol swap, a melee jab and a grenade,
 ## and is then shot: a flinch and stagger (the leg wound makes it limp), the lower spine (downed: it
 ## crawls) and the heart (death: the ragdoll takes over).
+## CLOSE=R or CLOSE=L films the arms and the weapon close up from the right or the left; END=seconds stops
+## early; BENCH=1 prints how smooth the motion is (BENCH=2 also writes every frame to user://).
 extends Node3D
 
 var g: GoreComponent
@@ -195,7 +197,7 @@ func _process(delta: float) -> void:
 	map.queue_redraw()
 	if OS.get_environment("STATES_LOG") != "" and frame % 15 == 0:
 		print("%5.1f %-13s %-16s %-10s %-11s y%.2f z%.2f %s" % [t, anim.loco_state, anim.weapon.state, anim.override_state, anim.current.replace("cmu/", ""), (g.get_parent() as Node3D).global_position.y, (g.get_parent() as Node3D).global_position.z, caption.text])
-	if t > 47.0:
+	if t > (float(OS.get_environment("END")) if OS.get_environment("END") != "" else 47.0):
 		if OS.get_environment("BENCH") != "":
 			_bench()
 		get_tree().quit()
@@ -235,12 +237,18 @@ func _follow(delta: float) -> void:
 	var holder := g.get_parent() as Node3D
 	var sk := g.skeleton
 	var hips := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("pelvis")).origin
-	var want := Vector3(hips.x, holder.global_position.y + 0.85, hips.z)
+	var close := OS.get_environment("CLOSE")       # a close look at the arms and the weapon
+	var want := Vector3(hips.x, holder.global_position.y + (1.2 if close != "" else 0.85), hips.z)
 	if anim.loco_state in ["prone", "crawl"] or anim.override_state in ["downed", "death"]:
 		want.y = hips.y + 0.25
-	_cam_target = _cam_target.lerp(want, 1.0 - exp(-delta * 3.0))
+	var rate := 3.0 if close == "" else 9.0       # close up, keep up with a sprint
+	_cam_target = _cam_target.lerp(want, 1.0 - exp(-delta * rate))
 	var off := Vector3(3.3, 1.5, 3.5)
-	cam.global_position = cam.global_position.lerp(_cam_target + off, 1.0 - exp(-delta * 3.0))
+	if close == "R":
+		off = Vector3(1.5, 0.3, 1.4)
+	elif close == "L":
+		off = Vector3(-1.6, 0.3, 1.2)
+	cam.global_position = cam.global_position.lerp(_cam_target + off, 1.0 - exp(-delta * rate))
 	cam.look_at(_cam_target, Vector3.UP)
 
 

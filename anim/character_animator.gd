@@ -107,6 +107,7 @@ var _clock := 0.0
 const JUMP_SPEED := 3.1           # m/s up at takeoff: about 0.5 m
 const GRAVITY := 9.8
 const HARD_LANDING := 1.1         # a fall from higher than this lands hard
+const WALK_PACE := 0.9            # m/s: at or above it, the locomotion is all gait, no standing
 const PRONE_RATE := 1.0           # getting up / going down, times the authored speed
 const FULL := {"takeoff": "jump_takeoff", "air": "jump_air", "land_soft": "land_soft", "land_hard": "land_hard",
 		"prone_down": "prone_down", "prone_up": "prone_up"}
@@ -517,7 +518,9 @@ func _process(delta: float) -> void:
 			holder.global_position.y = floor_y
 	moving = speed > 0.05
 	# The pose: standing to the gait by the actual speed (the feet keep pace with the ground).
-	tree.set("parameters/loco/blend_position", clampf(speed / top_speed, 0.0, 1.0))
+	# (Fully moving from a walking pace up: blending by the fraction of the gait's own top speed
+	# dropped a sprint, as it started, to a third of the way back to standing for a frame.)
+	tree.set("parameters/loco/blend_position", clampf(speed / minf(top_speed, WALK_PACE), 0.0, 1.0))
 	_go_time = fposmod(_go_time + delta * pace, maxf(float(_lengths.get(_go, 1.0)), 0.01))
 	# Change the gait (an injury, the stance) or the idle: crossfade.
 	_idle_left -= delta

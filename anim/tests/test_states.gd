@@ -228,9 +228,23 @@ func _hands_on(what: String) -> void:
 		var want_l := held.global_transform * (gl[0] as Vector3)
 		var hr := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("hand_r")).origin
 		var hl := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("hand_l")).origin
-		res.append([hr.distance_to(want_r), hl.distance_to(want_l)])
+		# the left palm and middle fingertip, in the weapon's frame
+		var inv := held.global_transform.affine_inverse()
+		var bone := func(b: String) -> Vector3: return inv * (sk.global_transform * sk.get_bone_global_pose(sk.find_bone(b)).origin)
+		var palm: Vector3 = (bone.call("hand_l") + bone.call("middle_01_l")) * 0.5
+		var tip: Vector3 = bone.call("middle_03_l")
+		res.append([hr.distance_to(want_r), hl.distance_to(want_l), palm, tip])
 	sk.skeleton_updated.connect(cb)
 	await frames(3)
 	sk.skeleton_updated.disconnect(cb)
 	var d: Array = res[res.size() - 1]
 	check(d[0] < 0.03 and d[1] < 0.04, "%s: hands on the grips (right %.1f cm, left %.1f cm off)" % [what, d[0] * 100, d[1] * 100])
+	if anim.weapon.weapon == "rifle":
+		# the support hand holds the handguard (underside at y 0.03, z 0.25..0.49, sides x +-0.029): the
+		# palm just under it, the middle finger curled up its right side
+		var palm: Vector3 = d[2]
+		var tip: Vector3 = d[3]
+		print("    %s: left palm %s, middle fingertip %s (weapon frame, cm)" % [what, (palm * 100).snapped(Vector3.ONE * 0.1), (tip * 100).snapped(Vector3.ONE * 0.1)])
+		check(palm.y > -0.015 and palm.y < 0.03 and absf(palm.x) < 0.045 and palm.z > 0.23 and palm.z < 0.45,
+				"%s: the left palm under the handguard" % what)
+		check(tip.x < -0.01 and tip.y > 0.02, "%s: the left fingers wrapped round the handguard" % what)
