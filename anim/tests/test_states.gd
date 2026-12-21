@@ -233,7 +233,14 @@ func _hands_on(what: String) -> void:
 		var bone := func(b: String) -> Vector3: return inv * (sk.global_transform * sk.get_bone_global_pose(sk.find_bone(b)).origin)
 		var palm: Vector3 = (bone.call("hand_l") + bone.call("middle_01_l")) * 0.5
 		var tip: Vector3 = bone.call("middle_03_l")
-		res.append([hr.distance_to(want_r), hl.distance_to(want_l), palm, tip])
+		# the left wrist's twist against the forearm, from the pose the skin was bound in
+		var la := sk.find_bone("lowerarm_l")
+		var ha := sk.find_bone("hand_l")
+		var rel := sk.get_bone_global_pose(la).basis.orthonormalized().inverse() * sk.get_bone_global_pose(ha).basis.orthonormalized()
+		var rest := sk.get_bone_global_rest(la).basis.orthonormalized().inverse() * sk.get_bone_global_rest(ha).basis.orthonormalized()
+		var dq := (rel * rest.inverse()).get_rotation_quaternion()
+		var tq := Quaternion(0, dq.y, 0, dq.w).normalized()
+		res.append([hr.distance_to(want_r), hl.distance_to(want_l), palm, tip, rad_to_deg(wrapf(2.0 * atan2(tq.y, tq.w), -PI, PI))])
 	sk.skeleton_updated.connect(cb)
 	await frames(3)
 	sk.skeleton_updated.disconnect(cb)
@@ -248,3 +255,6 @@ func _hands_on(what: String) -> void:
 		check(palm.y > -0.015 and palm.y < 0.03 and absf(palm.x) < 0.045 and palm.z > 0.23 and palm.z < 0.45,
 				"%s: the left palm under the handguard" % what)
 		check(tip.x < -0.01 and tip.y > 0.02, "%s: the left fingers wrapped round the handguard" % what)
+		# (no twist bones: past ~55 degrees the wrist's skin visibly wrings; the captured motion stays
+		# within about -40..+10)
+		check(absf(d[4]) < 55.0, "%s: the left wrist isn't wrung (twist %.0f degrees)" % [what, d[4]])

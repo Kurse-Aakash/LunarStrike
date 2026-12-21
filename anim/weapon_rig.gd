@@ -27,6 +27,10 @@ var eye_sk := Vector3.ZERO
 ## Looking up or down (radians, down positive): the upper back, neck and head bend with the view, so the
 ## body looks where its eyes do (a first-person player looking down sees past the chest).
 var look_pitch := 0.0
+## The left hand's grip on the rifle's handguard: [wrist, fingers, palm normal] in the rifle's frame.
+var support_grip: Array = RIFLE_FORE_L
+## Which way the left elbow points (body frame: +X the character's left, -Y down).
+var support_pole := Vector3(0.4, -1, -0.1)     # down and a little out (tucked under the rifle)
 ## A little sway (1 = normal, 0 = none): the weapon bobs with the steps, drifts with the breathing and
 ## trails a turn of the view a touch. A quarter of it when aiming.
 var sway := 1.0
@@ -64,9 +68,11 @@ var _swap_to := ""
 
 # --- weapon geometry (weapon space: +Z forward along the barrel, +Y up, origin at the grip)
 const RIFLE_GRIP_R := [Vector3(-0.035, 0.03, -0.075), Vector3(0, -0.42, 0.91), Vector3(1, 0, 0)]   # wrist, fingers, palm
-# the support hand under the handguard (y 0.03..0.09, z 0.25..0.49, 5.8 cm wide), the palm up against its
-# underside, the fingers across it toward the right side, to curl up round it; the thumb along the left
-const RIFLE_FORE_L := [Vector3(0.062, 0.0, 0.255), Vector3(-0.78, 0.12, 0.62), Vector3(-0.28, 1, 0.1)]
+# The support hand on the handguard (y 0.03..0.09, z 0.25..0.49, 5.8 cm wide): the palm against its lower
+# left side (turned 35 degrees up from underneath), the fingers 10 degrees across it, to curl round under
+# to the right side; the thumb along the left. Palm straight up asked the forearm for ~130 degrees of
+# supination from the bind pose (the wrist skin wrung); this needs about 45, like the captured motion.
+const RIFLE_FORE_L := [Vector3(0.0405, 0.0249, 0.2361), Vector3(-0.142, -0.100, 0.985), Vector3(-0.574, 0.819, 0.000)]
 const RIFLE_SIGHT := Vector3(0, 0.13, -0.06)
 const RIFLE_MAG := Vector3(0, -0.03, 0.115)
 const RIFLE_MUZZLE := Vector3(0, 0.07, 0.64)
@@ -453,7 +459,7 @@ func _process_modification() -> void:
 	else:
 		_pistol_T = cur
 	var grip_r: Array = RIFLE_GRIP_R if weapon == "rifle" else PISTOL_GRIP_R
-	var grip_l: Array = RIFLE_FORE_L if weapon == "rifle" else PISTOL_SUPPORT_L
+	var grip_l: Array = support_grip if weapon == "rifle" else PISTOL_SUPPORT_L
 	# the hands' targets
 	var rh_target: Transform3D = cur * _wrist_T(grip_r)
 	var rh_free := false
@@ -479,7 +485,7 @@ func _process_modification() -> void:
 	var turn := _chest_turn(sk)
 	# the IK weights ease in and out (a linear ramp starts and stops the arm with a jolt)
 	_solve_arm(sk, "r", _rh, turn * Vector3(-1, -0.7, -0.35), smoothstep(0.0, 1.0, _rw), not rh_free)
-	_solve_arm(sk, "l", _lh, turn * Vector3(0.85, -1, -0.1), smoothstep(0.0, 1.0, _lw), true)
+	_solve_arm(sk, "l", _lh, turn * support_pole, smoothstep(0.0, 1.0, _lw), true)
 	if _ads > 0.01 and _rw > 0.5:
 		_cheek(sk, _ads)
 	# where the weapons are drawn
@@ -632,21 +638,44 @@ func _solve_arm(sk: Skeleton3D, side: String, target: Transform3D, pole: Vector3
 	var h := sqrt(maxf(l1 * l1 - a * a, 0.0))
 	var E := S + u * a + p * h
 	var W := S + u * d
-	var r1 := Basis(Quaternion((E0 - S).normalized(), (E - S).normalized()))
-	gu.basis = r1 * gu.basis
+	# Both arm bones from the elbow's hinge: each bone along its segment, its hinge axis across the
+	# arm's plane, as the captured motion always has it (turning each bone the shortest way instead
+	# kept whatever roll the clip had, twisting the elbow and the wrist).
+	var n := (E - S).cross(W - E)
+	if n.length() < 1e-5:
+		n = u.cross(p)
+	n = n.normalized()
+	var hinge_u := Vector3(0.89, 0.0, 0.45 if side == "l" else -0.45).normalized()
+	var hinge_l := Vector3(0.99, 0.0, 0.16 if side == "l" else -0.16).normalized()
+	var old_ub := gu.basis
+	gu.basis = _bone_frame((E - S).normalized(), n, hinge_u).scaled_local(gu.basis.get_scale())
 	sk.set_bone_global_pose(ua, gu)
-	var fore := (r1 * (W0 - E0)).normalized()
-	var r2 := Basis(Quaternion(fore, (W - E).normalized()))
-	gl.basis = r2 * r1 * gl.basis
-	gl.origin = E
-	sk.set_bone_global_pose(la, gl)
-	var hb := r2 * r1 * gh.basis
+	var lb := _bone_frame((W - E).normalized(), n, hinge_l)
+	var hb := gu.basis * old_ub.inverse() * gh.basis
 	if set_hand:
 		var want := _hand_basis(side, target.basis)
 		hb = Basis(hb.get_rotation_quaternion().slerp(want.get_rotation_quaternion(), w))
+	# The hand's twist about the forearm (pronation, supination) is shared: half rolls the forearm,
+	# half stays at the wrist. With no twist bones the skin otherwise wrings at the wrist alone.
+	var rest_rel := (_rest["lowerarm_" + side] as Transform3D).basis.inverse() * (_rest["hand_" + side] as Transform3D).basis
+	var dq := (lb.inverse() * hb.orthonormalized() * rest_rel.inverse()).get_rotation_quaternion()
+	var tw := Quaternion(0.0, dq.y, 0.0, dq.w).normalized()          # the twist about the bone's own Y
+	var twist := 2.0 * atan2(tw.y, tw.w)
+	twist = wrapf(twist, -PI, PI)
+	lb = lb * Basis(Vector3.UP, clampf(twist * 0.5, -deg_to_rad(60.0), deg_to_rad(60.0)))
+	gl.basis = lb.scaled_local(gl.basis.get_scale())
+	gl.origin = E
+	sk.set_bone_global_pose(la, gl)
 	sk.set_bone_global_pose(ha, Transform3D(hb, W))
 	if set_hand:
 		_curl(sk, side, target.basis, w)
+
+
+## A bone's basis with its own Y along `along` and its local `hinge` axis along `n` (n across `along`).
+static func _bone_frame(along: Vector3, n: Vector3, hinge: Vector3) -> Basis:
+	var local := Basis(hinge, Vector3.UP, hinge.cross(Vector3.UP))
+	var world := Basis(n, along, n.cross(along))
+	return world * local.inverse()
 
 
 ## The hand's palm frame at rest (columns palm normal, fingers, third), skeleton space.
@@ -674,6 +703,18 @@ func _palm_now(sk: Skeleton3D, side: String) -> Transform3D:
 func _curl(sk: Skeleton3D, side: String, frame: Basis, w: float) -> void:
 	var hb := sk.get_bone_global_pose(sk.find_bone("hand_" + side)).basis
 	var axis_world := (frame.y.cross(frame.x)).normalized()     # turns the fingers toward the palm
+	if side == "l":
+		# The support thumb lies forward along the handguard, beside the fingers (left splayed out
+		# from the palm, as the clips leave it, it stood straight up past the rifle).
+		var t1 := sk.find_bone("thumb_01_l")
+		var t2 := sk.find_bone("thumb_02_l")
+		if t1 >= 0 and t2 >= 0:
+			var g1 := sk.get_bone_global_pose(t1)
+			var cur_dir := (sk.get_bone_global_pose(t2).origin - g1.origin).normalized()
+			var want := (frame.y * 0.85 + frame.x * 0.35).normalized()     # forward, a little into the grip
+			var turn := Quaternion(cur_dir, cur_dir.slerp(want, 0.8 * w).normalized())
+			g1.basis = Basis(turn) * g1.basis
+			sk.set_bone_global_pose(t1, g1)
 	var axis_h := hb.inverse() * axis_world
 	for f in ["index", "middle", "ring", "pinky", "thumb"]:
 		var q := Basis()
