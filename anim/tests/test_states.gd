@@ -65,6 +65,7 @@ func run() -> void:
 	await secs(0.5)
 	check(anim.loco_state == "idle" and anim.weapon.state == "hip ready", "standing: idle, hip ready (%s, %s)" % [anim.loco_state, anim.weapon.state])
 	await _hands_on("rifle at hip ready")
+	await _clipping("rifle at hip ready")
 
 	# --- stances
 	anim.set_stance("crouch")
@@ -83,6 +84,7 @@ func run() -> void:
 	var hips_y := _bone_y("pelvis")
 	check(hips_y < 0.3, "prone: the hips are near the floor (%.2f m)" % hips_y)
 	await _prone_rifle()
+	await _clipping("prone")
 	var z0 := holder.global_position.z
 	anim.move_input = Vector3(0, 0, 1)
 	await secs(1.5)
@@ -155,16 +157,22 @@ func run() -> void:
 		# the eye on the final (modified) head pose: its turn from rest carries the eye offset
 		var hb := sk.get_bone_global_pose(sk.find_bone("head"))
 		var turn := hb.basis.orthonormalized() * sk.get_bone_global_rest(sk.find_bone("head")).basis.orthonormalized().inverse()
-		eyes.append([sk.global_transform * (hb.origin + turn * Vector3(-0.034, 0.075, 0.095)), anim.weapon.rifle.global_transform * WeaponRig.RIFLE_SIGHT])
+		eyes.append([sk.global_transform * (hb.origin + turn * Vector3(-0.034, 0.075, 0.095)),
+				anim.weapon.rifle.global_transform * WeaponRig.RIFLE_OPTIC_TOP,
+				anim.weapon.rifle.global_transform * WeaponRig.RIFLE_BUTT,
+				sk.global_transform * sk.get_bone_global_pose(sk.find_bone("upperarm_r")).origin])
 	sk.skeleton_updated.connect(grab)
 	await frames(2)
 	sk.skeleton_updated.disconnect(grab)
-	var eye: Vector3 = eyes[eyes.size() - 1][0]
-	var sight: Vector3 = eyes[eyes.size() - 1][1]
-	var ahead := (sight - eye).dot(holder.global_basis.z)
-	var off := ((sight - eye) - holder.global_basis.z * ahead).length()
-	check(rf.dot(holder.global_basis.z) > cos(deg_to_rad(6.0)) and ahead > 0.0 and ahead < 0.2 and off < 0.06,
-			"aimed: the rifle points ahead (%.1f deg off), in the shoulder under the eye (its aim point %.0f cm ahead, %.1f cm off the line)" % [rad_to_deg(acos(clampf(rf.dot(holder.global_basis.z), -1, 1))), ahead * 100, off * 100])
+	var e: Array = eyes[eyes.size() - 1]
+	var eye: Vector3 = e[0]
+	var fwd := holder.global_basis.z.normalized()
+	var optic_rel: Vector3 = (e[1] as Vector3) - eye
+	var optic_off := (optic_rel - fwd * optic_rel.dot(fwd)).length()
+	var butt_sh: float = (e[2] as Vector3).distance_to(e[3])
+	check(rf.dot(fwd) > cos(deg_to_rad(6.0)) and butt_sh < 0.2 and optic_off > 0.05,
+			"aimed: the rifle points ahead (%.1f deg off), its butt in the right shoulder (%.0f cm from the joint), the optic off your line of sight (%.0f cm)" % [rad_to_deg(acos(clampf(rf.dot(fwd), -1, 1))), butt_sh * 100, optic_off * 100])
+	await _clipping("rifle aimed")
 	w.fire()
 	await frames(2)
 	check(w.state == "firing", "firing")
@@ -221,6 +229,62 @@ func _bone_y(b: String) -> float:
 
 
 ## Both hands where the weapon's grips are (read after the modifiers have run).
+## Nothing of the body goes into the rifle: every skinned vertex (the clothes too), posed on the CPU from
+## the final pose, against the rifle's solids. A loose shirt may dimple a little (< 1.2 cm allowed).
+func _clipping(what: String) -> void:
+	var sk := g.skeleton
+	var w := anim.weapon
+	var res := []
+	var cb := func():
+		if not res.is_empty():
+			return
+		var inv := (sk.global_transform.affine_inverse() * w.rifle.global_transform).affine_inverse()
+		var worst := {}
+		for c in sk.get_children():
+			var mi := c as MeshInstance3D
+			if mi == null or mi.skin == null or mi.has_meta("first_person_view") or not mi.mesh is ArrayMesh:
+				continue
+			var mats := []
+			var names := []
+			for b in mi.skin.get_bind_count():
+				var bi := sk.find_bone(mi.skin.get_bind_name(b)) if mi.skin.get_bind_name(b) != "" else mi.skin.get_bind_bone(b)
+				mats.append(sk.get_bone_global_pose(bi) * mi.skin.get_bind_pose(b))
+				names.append(sk.get_bone_name(bi))
+			var m := mi.mesh as ArrayMesh
+			for si in m.get_surface_count():
+				var a := m.surface_get_arrays(si)
+				if a[Mesh.ARRAY_BONES] == null:
+					continue
+				var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+				var bo: PackedInt32Array = a[Mesh.ARRAY_BONES]
+				var wt: PackedFloat32Array = a[Mesh.ARRAY_WEIGHTS]
+				var k: int = wt.size() / v.size()
+				for i in v.size():
+					var p := Vector3.ZERO
+					var top := 0
+					var tw := 0.0
+					for j in k:
+						var ww := wt[i * k + j]
+						if ww > 0.0:
+							p += ((mats[bo[i * k + j]] as Transform3D) * v[i]) * ww
+							if ww > tw:
+								tw = ww
+								top = bo[i * k + j]
+					var d: float = w._solid_dist(inv * p)
+					if d < -0.012:
+						var key: String = names[top]
+						worst[key] = minf(worst.get(key, 0.0), d)
+		res.append(worst)
+	sk.skeleton_updated.connect(cb)
+	await frames(2)
+	sk.skeleton_updated.disconnect(cb)
+	var worst: Dictionary = res[0]
+	var s := ""
+	for key in worst:
+		s += "%s %.1f cm, " % [key, -worst[key] * 100]
+	check(worst.is_empty(), "%s: nothing of the body goes into the rifle%s" % [what, "" if worst.is_empty() else " (" + s + ")"])
+
+
 ## Prone: the rifle's butt in the right shoulder and the elbows bent (not reaching out past the head),
 ## the rifle off the floor.
 func _prone_rifle() -> void:
@@ -240,13 +304,21 @@ func _prone_rifle() -> void:
 		var hd: Vector3 = P.call("head")
 		var lbend := rad_to_deg((P.call("lowerarm_l") - P.call("upperarm_l")).angle_to(P.call("hand_l") - P.call("lowerarm_l")))
 		var lwant: Vector3 = w.rifle.global_transform * ((WeaponRig.RIFLE_FORE_L[0] as Vector3) - Vector3(0, 0, WeaponRig.PRONE_SUPPORT_BACK))
-		res.append([butt.distance_to(sh), bend, low, w.rifle.global_transform.affine_inverse() * hd, hr.distance_to(w.rifle.global_transform * (WeaponRig.RIFLE_GRIP_R[0] as Vector3)), lbend, P.call("hand_l").distance_to(lwant)])
+		var elbows := Vector2(P.call("lowerarm_r").y, P.call("lowerarm_l").y)
+		# the skull (a 9 cm ball 9 cm up the head bone) off the rifle: the face isn't pushed into the optic
+		var hg := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("head"))
+		var skull: Vector3 = hg * (hg.basis.inverse() * (hg.basis.y.normalized() * 0.09))
+		var head_gap: float = w._solid_dist(w.rifle.global_transform.affine_inverse() * skull) - 0.09
+		res.append([butt.distance_to(sh), bend, low, w.rifle.global_transform.affine_inverse() * hd, hr.distance_to(w.rifle.global_transform * (WeaponRig.RIFLE_GRIP_R[0] as Vector3)), lbend, P.call("hand_l").distance_to(lwant), elbows, head_gap])
 	sk.skeleton_updated.connect(cb)
 	await frames(3)
 	sk.skeleton_updated.disconnect(cb)
 	var d: Array = res[res.size() - 1]
 	print("    prone: butt %.0f cm from the shoulder joint, right elbow bent %.0f deg, lowest point %.0f cm up, head in the weapon frame %s, right hand %.1f cm off the grip" % [d[0] * 100, d[1], d[2] * 100, d[3], d[4] * 100])
-	check(d[0] < 0.12 and d[1] > 35.0, "prone: the butt in the shoulder (%.0f cm from the joint), the right elbow bent (%.0f deg)" % [d[0] * 100, d[1]])
+	var el: Vector2 = d[7]
+	check(el.x < WeaponRig.ELBOW_RADIUS + 0.025 and el.y < WeaponRig.ELBOW_RADIUS + 0.025, "prone: both elbows on the floor (the joints %.0f and %.0f cm up; the arm is %.0f cm thick there)" % [el.x * 100, el.y * 100, WeaponRig.ELBOW_RADIUS * 200])
+	check(d[0] < 0.15 and d[1] > 35.0, "prone: the butt in the shoulder (%.0f cm from the joint), the right elbow bent (%.0f deg)" % [d[0] * 100, d[1]])
+	check(d[8] > -0.01, "prone: the head off the rifle and its optic (%.1f cm clear)" % (d[8] * 100))
 	check(d[2] > 0.0, "prone: the rifle clear of the floor (its lowest point %.0f cm up)" % (d[2] * 100))
 	check(d[5] > 25.0 and d[6] < 0.04, "prone: the left hand on the shroud by the magazine (%.1f cm off), its elbow bent (%.0f deg), not reaching out" % [d[6] * 100, d[5]])
 
@@ -303,8 +375,8 @@ func _hands_on(what: String) -> void:
 		var palm: Vector3 = d[2]
 		var tip: Vector3 = d[3]
 		print("    %s: left palm %s, middle fingertip %s (weapon frame, cm)" % [what, (palm * 100).snapped(Vector3.ONE * 0.1), (tip * 100).snapped(Vector3.ONE * 0.1)])
-		check(palm.y > -0.015 and palm.y < 0.03 and absf(palm.x) < 0.045 and palm.z > 0.23 and palm.z < 0.45,
-				"%s: the left palm under the handguard" % what)
+		check(palm.y > -0.015 and palm.y < 0.04 and palm.x > 0.0 and palm.x < 0.08 and palm.z > 0.2 and palm.z < 0.45,
+				"%s: the left palm on the shroud's lower left side" % what)
 		var tips: Array = d[6]
 		var on := 0
 		for t in tips:

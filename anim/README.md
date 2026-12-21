@@ -118,14 +118,19 @@ turns; 0 for none) and `muzzle_global()`.
 
 The weapon layer is a skeleton modifier after the hit flinch: the weapon's placement comes first (carried
 on the chest at hip ready and when sprinting, but turned mostly with the body's heading, so a crouch or a
-lean doesn't point the muzzle at the floor; aiming, in the shoulder under the eye, pointing where you look (the rifle's optic feeds the helmet, so the eye
-isn't lined up with it); prone, the butt in the right shoulder, the support hand back by the magazine so the
-elbows stay bent), then the right hand goes to the grip and the left to the shroud by
+lean doesn't point the muzzle at the floor; aiming, the butt in the right shoulder pocket and the rifle along your view, the chest turned a little
+to the right so the left hand reaches the shroud (the rifle's optic feeds the helmet, so the eye isn't
+lined up with it); prone, the chest lowered and its shoulders turned on the floor like a shooter lying at
+an angle to the line of fire, the butt in the right shoulder, the support hand by the magazine and both
+elbows down on the floor), then the right hand goes to the grip and the left to the shroud by
 two-bone IK (elbows out and down, the collarbone rolling forward near the end of reach, the fingers curled
 round; the left palm against the shroud's lower left side, the fingers across it and round under it to the
 right side, the thumb forward along it, the elbow tucked down). On the rifle each finger joint closes only
 until the finger meets the rifle's surface (`RIFLE_SOLIDS`: the shroud, the fins, the pistol grip, the
-magazine, the stock), so the fingers wrap the grips and don't go through them. The two arm bones are built from the elbow's hinge, and the
+magazine, the stock), so the fingers wrap the grips and don't go through them. The grips, the pocket and the carry poses were
+placed by searching on the skinned mesh (every vertex, the clothes too, against the rifle's solids), and
+each frame the skin of the chest, collar and neck is sampled under the rifle, which slides forward along
+its bore just enough to keep the stock out of it (`_off_body`); the tests check the whole mesh. The two arm bones are built from the elbow's hinge, and the
 hand's twist about the forearm is shared half and half between the forearm and the wrist: the rig has
 no twist bones, so a wrist taking it all wrings its skin. The support grip keeps that twist near what the
 captured motion shows (about -45 degrees; palm straight up needed ~130), and the weapon is drawn where the right hand holds it. Recoil is additive on the placement; firing

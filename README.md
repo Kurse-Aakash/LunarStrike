@@ -43,7 +43,7 @@ godot --headless --path . -s res://gore/tests/test_internals.gd   # ribcage, vol
 godot --headless --path . -s res://gore/tests/test_medical.gd     # medical, inventory, treatment (50)
 godot --headless --path . -s res://gore/tests/test_ragdoll.gd     # joint limits (34)
 godot --headless --path . -s res://anim/tests/test_animation.gd    # mocap animation (36)
-godot --headless --path . -s res://anim/tests/test_states.gd       # movement and weapon states, hands on the rifle (48)
+godot --headless --path . -s res://anim/tests/test_states.gd       # movement and weapon states, hands on the rifle, prone, clipping (53)
 godot --headless --path . -s res://gore/tests/bench_hitboxes.gd  # hitbox and shot timings
 godot --headless --path . -s res://fps/test_fps.gd                # FPS controller, treatment, pickups, debug view (32)
 godot --headless --path . -s res://fps/test_player_body.gd        # the player's own body, first person (36)

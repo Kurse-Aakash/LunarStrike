@@ -44,7 +44,14 @@ var _contact_T := Transform3D()     # skeleton space -> the held rifle's frame, 
 var _contact_r := false
 var _contact_l := false
 var _solid_inv := []
-var _prone_w := 0.0                # 0..1: lying prone (the support hand comes back along the shroud)
+var _blade_w := 0.0                # 0..1: the rifle up in the shoulder (the chest turned, see _blade)
+var _prone_w := 0.0
+var _push_want := 0.0
+var _body_tick := 0
+var _push := 0.0                   # how far the rifle is slid forward to keep it out of the chest
+var _body_pts := []                # chest and collar skin points [bind slots, weights, vertex] (see _off_body)
+var _body_binds := []              # [bone, bind pose] for each slot
+var _body_mesh: MeshInstance3D                # 0..1: lying prone (the support hand comes back along the shroud)
 const LOOK_SHARE := {"spine_02": 0.12, "spine_03": 0.18, "neck_01": 0.3, "head": 0.4}
 
 var rifle: Node3D
@@ -78,22 +85,24 @@ var _swap_to := ""
 # status screen, not an eyepiece) on a riser on top, 0.153 at its highest.
 const RIFLE_SCENE := preload("res://weapons/lc20c.glb")
 # The right hand on the pistol grip: the web high on its back, the palm along its right side, the knuckles at
-# its front edge (found by search: the knuckles and the palm a finger's or a palm's thickness off the grip).
-const RIFLE_GRIP_R := [Vector3(-0.033, 0.005, -0.12), Vector3(0, -0.5076, 0.8616), Vector3(0.9801, -0.1712, -0.1008)]   # wrist, fingers, palm
+# its front edge (found by search on the skinned mesh: the palm and fingers on the grip, not into it).
+const RIFLE_GRIP_R := [Vector3(-0.063, 0.015, -0.110), Vector3(0, -0.5076, 0.8616), Vector3(0.9801, -0.1712, -0.1008)]   # wrist, fingers, palm
 # The support hand on the shroud (6.4 cm across, its axis at y 0.0595): the palm against its lower left side
 # (55 degrees round from underneath), the fingers 50 degrees across it so they wrap under to the right side
 # (the fingers close until they meet it: see _curl), the thumb along the left. Found by search: the wrist's
-# twist stays near what the captured motion shows (~-45 degrees), nothing goes into the rifle.
-const RIFLE_FORE_L := [Vector3(0.0702, 0.0665, 0.2554), Vector3(-0.4394, -0.6275, 0.6428), Vector3(-0.8192, 0.5736, -0.0000)]
-# Aiming you don't look through or over the optic: it feeds the helmet, which draws the reticle. The rifle
-# comes tight into the shoulder, pointing where you look, the optic's top 6.5 cm under your eye and 3.5 cm to
-# its right, out of the view. RIFLE_SIGHT is the point held 7 cm in front of the eye then.
+# twist stays near what the captured motion shows (~-45 degrees); the wrist then set off the shroud
+# so the skinned palm rests on it rather than in it.
+const RIFLE_FORE_L := [Vector3(0.0907, 0.0522, 0.2554), Vector3(-0.4394, -0.6275, 0.6428), Vector3(-0.8192, 0.5736, -0.0000)]
+# Aiming you don't look through or over the optic: it feeds the helmet, which draws the reticle; the rifle
+# comes into the shoulder pocket (AIM_POCKET). RIFLE_SIGHT is where the view-model rifle (when the body isn't
+# drawn in first person) is held 7 cm in front of the eye: the optic's top 6.5 cm under it, 3.5 cm right.
 const RIFLE_SIGHT := Vector3(0.035, 0.218, -0.068)
 const RIFLE_OPTIC_TOP := Vector3(0, 0.153, -0.068)
 const RIFLE_BUTT := Vector3(0, 0.03, -0.291)        # the middle of the butt plate
 # What the fingers close on (weapon frame): rounded boxes [centre/orientation, half size, rounding]. A finger
-# joint curls toward the palm until the finger meets one of them.
+# joint curls toward the palm until the finger meets one of them; the head and arms keep off them too.
 const GRIP_RAKE := 0.3316     # the pistol grip's rake, 19 degrees
+const FINGER_RADIUS := 0.011  # from a finger's bone line to its skin (measured on the mesh, with a little to spare)
 var RIFLE_SOLIDS := [
 	[Transform3D(Basis(), Vector3(0, 0.0595, 0.1745)), Vector3(0.032, 0.032, 0.3375), 0.008],    # shroud
 	[Transform3D(Basis(), Vector3(0, 0.0891, 0.2695)), Vector3(0.0369, 0.0138, 0.2075), 0.003],  # fins
@@ -101,10 +110,28 @@ var RIFLE_SOLIDS := [
 	[Transform3D(Basis(), Vector3(0, -0.0153, 0.0714)), Vector3(0.017, 0.0798, 0.009), 0.003],   # magazine
 	[Transform3D(Basis(), Vector3(0, 0.0065, 0.0715)), Vector3(0.0256, 0.037, 0.0175), 0.004],   # magazine well
 	[Transform3D(Basis(), Vector3(0, 0.0305, -0.227)), Vector3(0.0322, 0.061, 0.064), 0.006],    # stock
+	[Transform3D(Basis(), Vector3(0, 0.1382, -0.023)), Vector3(0.018, 0.015, 0.065), 0.004],     # optic
+	[Transform3D(Basis(), Vector3(0, 0.109, -0.018)), Vector3(0.016, 0.0142, 0.05), 0.003],      # riser
 ]
 # Prone the support hand holds the shroud this much further back (just ahead of the magazine): at the
 # standing grip the left arm, a shoulder's width away from the rifle, would be out straight.
-const PRONE_SUPPORT_BACK := 0.15
+const PRONE_SUPPORT_BACK := 0.18
+# Prone with the rifle the chest comes down this much (the captured prone is propped up on straight arms;
+# on the elbows, with the hands on a rifle at the shoulder, the elbows couldn't reach the floor).
+const PRONE_CHEST_DROP := 0.105
+const PRONE_TURN := 0.35
+const ELBOW_RADIUS := 0.04
+# With the rifle in the shoulder the chest turns this far to the right (the left shoulder forward, the
+# head still facing the aim): squared up, the left hand couldn't reach the shroud with the butt in the
+# right shoulder.
+const BLADE := 0.5
+const MAX_PUSH := 0.12     # the most the rifle is slid forward off the chest
+const BLADE_SHARE := {"spine_01": 0.3, "spine_02": 0.35, "spine_03": 0.35, "neck_01": -0.5, "head": -0.5}
+# Where the butt plate sits from the right shoulder joint (forward along the aim, in toward the chest, up),
+# found on the skinned mesh: in the pocket in front of the shoulder, touching it, not into the collarbone,
+# the neck or the arm.
+const AIM_POCKET := Vector3(0.15, 0.02, 0.0)
+const PRONE_POCKET := Vector3(0.08, 0.02, 0.0)
 const RIFLE_MAG := Vector3(0, 0.0645, 0.0714)      # the top of the magazine
 const RIFLE_MUZZLE := Vector3(0, 0.0595, 0.548)
 const PISTOL_GRIP_R := [Vector3(-0.03, -0.01, -0.065), Vector3(0, -0.32, 0.95), Vector3(1, 0, 0)]
@@ -236,6 +263,7 @@ func _build_rifle() -> Node3D:
 	rifle_mag.name = "Mag"
 	rifle_mag.position = RIFLE_MAG
 	r.add_child(rifle_mag)
+	mag_mesh.owner = null
 	mag_mesh.get_parent().remove_child(mag_mesh)
 	mag_mesh.transform = Transform3D()
 	rifle_mag.add_child(mag_mesh)
@@ -300,6 +328,21 @@ func muzzle_global() -> Transform3D:
 
 
 ## Aiming: the weapon along the aim, its sight just in front of the right eye.
+## The rifle with its butt in the right shoulder pocket, along the aim. `at`: the butt plate's middle from
+## the shoulder joint: forward along the aim, in toward the chest, up.
+func _pocket(sk: Skeleton3D, at: Vector3) -> Transform3D:
+	var sh := sk.get_bone_global_pose(sk.find_bone("upperarm_r")).origin
+	var ch := sk.get_bone_global_pose(sk.find_bone("spine_03")).origin
+	var a := _aim_sk(sk)
+	var med := ch - sh
+	med = med - a * med.dot(a)
+	med.y = 0.0
+	med = med.normalized() if med.length() > 0.001 else Vector3.ZERO
+	var t := _frame(Vector3.ZERO, a)
+	t.origin = sh + a * at.x + med * at.y + Vector3.UP * at.z - t.basis * RIFLE_BUTT
+	return t
+
+
 func _ads_pose(sk: Skeleton3D, sight: Vector3, ahead: float) -> Transform3D:
 	var eye := _eye(sk)
 	var a := _aim_sk(sk)
@@ -324,26 +367,20 @@ func _targets(sk: Skeleton3D) -> Dictionary:
 	var ready: Transform3D
 	if weapon == "rifle":
 		if prone:
-			# the butt in the right shoulder pocket (just ahead of and in from the joint), the rifle along
-			# the aim: the elbows stay down by the chest instead of reaching out past the head
-			var sh := sk.get_bone_global_pose(sk.find_bone("upperarm_r")).origin
-			var ch := sk.get_bone_global_pose(sk.find_bone("spine_03")).origin
-			var a := _aim_sk(sk)
-			var med := ch - sh
-			med = med - a * med.dot(a)
-			med.y = 0.0
-			med = med.normalized() if med.length() > 0.001 else Vector3.ZERO
-			ready = _frame(Vector3.ZERO, a)
-			ready.origin = sh + a * 0.05 + med * 0.07 + Vector3.UP * 0.01 - ready.basis * RIFLE_BUTT
+			# the butt in the right shoulder pocket, the rifle along the aim: the elbows down on the floor
+			# instead of reaching out past the head
+			ready = _pocket(sk, PRONE_POCKET)
 		elif sprinting:
-			ready = _carry(sk, Vector3(-0.11, 1.2, 0.25), Vector3(0.55, 0.5, 0.67), Vector3(0.3, 0.6, -0.6))
+			ready = _carry(sk, Vector3(-0.15, 1.2, 0.28), Vector3(0.55, 0.5, 0.67), Vector3(0.3, 0.6, -0.6))
 		elif shouldered:
-			# in the shoulder, lower and further right than aiming: the rifle points where you look
-			# without covering the middle of the view
-			ready = _ads_pose(sk, RIFLE_SIGHT + Vector3(0.025, 0.06, -0.02), 0.07)
+			# in the shoulder pocket, pointing where you look, a little lower than aiming
+			ready = _pocket(sk, AIM_POCKET + Vector3(0, -0.02, -0.03))
 		else:
-			ready = _carry(sk, Vector3(-0.12, 1.2, 0.16), Vector3(0.3, -0.25, 0.92))
-		var ads := _ads_pose(sk, RIFLE_SIGHT, 0.07) if not prone else ready
+			# (5 cm further right than the chest's middle line, the butt clears the chest)
+			ready = _carry(sk, Vector3(-0.17, 1.2, 0.18), Vector3(0.3, -0.25, 0.92))
+		# aiming: the butt in the shoulder pocket, the rifle along your view (you don't look through or
+		# over the optic: it feeds the helmet's reticle)
+		var ads := _pocket(sk, AIM_POCKET) if not prone else ready
 		out.weapon = ready.interpolate_with(ads, _ads)
 	else:
 		if sprinting:
@@ -357,9 +394,9 @@ func _targets(sk: Skeleton3D) -> Dictionary:
 	var t := _t
 	match _action:
 		"reload":
-			var cant := _carry(sk, Vector3(-0.09, 1.2, 0.18), Vector3(0.3, -0.1, 0.95), Vector3(-0.5, 0.87, 0))
+			var cant := _carry(sk, Vector3(-0.14, 1.2, 0.2), Vector3(0.3, -0.1, 0.95), Vector3(-0.5, 0.87, 0))
 			out.weapon = cant if t < RELOAD_TIME - 0.3 else out.weapon
-			var well := (out.weapon as Transform3D) * Transform3D(Basis(), RIFLE_MAG + Vector3(0.02, -0.12, 0.01))
+			var well := (out.weapon as Transform3D) * Transform3D(Basis(), RIFLE_MAG + Vector3(0.045, -0.12, 0.01))
 			var pouch := _chest(sk, Vector3(0.2, 0.93, 0.12), Vector3(0, -1, 0.15), Vector3(0, 0, 1), "pelvis")
 			if t < 0.3:
 				pass
@@ -447,6 +484,13 @@ func _process_modification() -> void:
 	_clock += dt
 	_look(sk)
 	var armed := _armed_now()
+	var lying: bool = animator != null and animator.loco_state in ["prone", "crawl"] and animator.override_state == ""
+	_prone_w = move_toward(_prone_w, 1.0 if lying and armed and weapon == "rifle" else 0.0, dt * 3.0)
+	_prone_chest(sk)
+	var up: bool = (shouldered or aiming) and armed and weapon == "rifle" and _action == "" and not lying and animator != null \
+			and animator.loco_state != "sprint" and animator.override_state == "" and animator.mode == "ground"
+	_blade_w = move_toward(_blade_w, 1.0 if up else 0.0, dt * 3.0)
+	_blade(sk)
 	if _action != "":
 		_t += dt
 		_run_events()
@@ -456,17 +500,24 @@ func _process_modification() -> void:
 	var tg := _targets(sk)
 	# how quickly the hands and the weapon move to a new place: a jab or a throw is quicker
 	var rate: float = {"melee": 40.0, "grenade": 26.0, "swap": 18.0}.get(_action, 24.0)
-	# The smoothing's frame: the chest for poses carried on the chest; the eye and the aim for a weapon
-	# held up to the eye (shouldered or aiming), so it goes with the view and the head without lag.
+	# The smoothing's frame: the chest for poses carried on the chest; the shoulder (rifle) or the eye
+	# (pistol) and the aim for a weapon held up (shouldered, aiming, prone), so it goes with them without lag.
 	var loco: String = animator.loco_state if animator else "idle"
 	var on_eye := (shouldered or aiming) and _action == "" and armed and not loco in ["sprint", "prone", "crawl"]
 	_eye_w = move_toward(_eye_w, 1.0 if on_eye else 0.0, dt * 4.0)
 	var frame := sk.get_bone_global_pose(sk.find_bone("spine_03"))
 	if _eye_w > 0.0:
-		frame = frame.interpolate_with(_frame(eye_sk, _aim_sk(sk)), smoothstep(0.0, 1.0, _eye_w))
+		# the rifle sits in the shoulder: smoothed in the shoulder's frame along the aim (in the eye's, the
+		# head's sway against the chest walked the butt in and out of it); the pistol is held to the eye
+		var anchor := sk.get_bone_global_pose(sk.find_bone("upperarm_r")).origin if weapon == "rifle" else eye_sk
+		frame = frame.interpolate_with(_frame(anchor, _aim_sk(sk)), smoothstep(0.0, 1.0, _eye_w))
+	if _prone_w > 0.0:
+		frame = frame.interpolate_with(_frame(sk.get_bone_global_pose(sk.find_bone("upperarm_r")).origin, _aim_sk(sk)), smoothstep(0.0, 1.0, _prone_w))
 	var held := rifle if weapon == "rifle" else pistol
 	var cur := _filt(weapon, tg.weapon, rate, dt, frame)
 	cur = _sway(sk, cur, dt, loco)
+	if weapon == "rifle" and tg.rh == "weapon":
+		cur = _off_body(sk, cur, dt)
 	if _recoil > 0.0:
 		# the kick is quick on purpose, so it goes on after the smoothing
 		var kick := sin(_recoil * PI) * _recoil
@@ -476,10 +527,9 @@ func _process_modification() -> void:
 	else:
 		_pistol_T = cur
 	var grip_r: Array = RIFLE_GRIP_R if weapon == "rifle" else PISTOL_GRIP_R
-	_prone_w = move_toward(_prone_w, 1.0 if loco in ["prone", "crawl"] else 0.0, dt * 3.0)
 	var grip_l: Array = support_grip if weapon == "rifle" else PISTOL_SUPPORT_L
 	if weapon == "rifle" and _prone_w > 0.0:
-		grip_l = [(support_grip[0] as Vector3) + Vector3(0, 0, -PRONE_SUPPORT_BACK * smoothstep(0.0, 1.0, _prone_w)), support_grip[1], support_grip[2]]
+		grip_l = [(grip_l[0] as Vector3) + Vector3(0, 0, -PRONE_SUPPORT_BACK * smoothstep(0.0, 1.0, _prone_w)), grip_l[1], grip_l[2]]
 	# the hands' targets
 	var rh_target: Transform3D = cur * _wrist_T(grip_r)
 	var rh_free := false
@@ -505,11 +555,16 @@ func _process_modification() -> void:
 	# the fingers close on the rifle only while the hand is on it
 	_contact_T = cur.affine_inverse() if weapon == "rifle" else Transform3D()
 	_contact_r = weapon == "rifle" and _rh_on > 0.5
-	_contact_l = weapon == "rifle" and _lh_on > 0.5
+	_contact_l = weapon == "rifle" and tg.rh == "weapon"      # (on the shroud, or at the magazine in a reload)
 	var turn := _chest_turn(sk)
 	# the IK weights ease in and out (a linear ramp starts and stops the arm with a jolt)
-	_solve_arm(sk, "r", _rh, turn * Vector3(-1, -0.7, -0.35), smoothstep(0.0, 1.0, _rw), not rh_free)
-	_solve_arm(sk, "l", _lh, turn * support_pole, smoothstep(0.0, 1.0, _lw), true)
+	# prone, the elbows rest on the floor
+	var floor_y := NAN
+	if _prone_w > 0.0:
+		var hp := _holder().global_position
+		floor_y = (sk.global_transform.affine_inverse() * hp).y + ELBOW_RADIUS
+	_solve_arm(sk, "r", _rh, turn * Vector3(-1, -0.7, -0.35), smoothstep(0.0, 1.0, _rw), not rh_free, floor_y, _prone_w)
+	_solve_arm(sk, "l", _lh, turn * support_pole, smoothstep(0.0, 1.0, _lw), true, floor_y, _prone_w)
 	if _ads > 0.01 and _rw > 0.5:
 		_cheek(sk, _ads)
 	# where the weapons are drawn
@@ -623,7 +678,7 @@ func _filt(key: String, target: Transform3D, rate: float, dt: float, frame: Tran
 # ------------------------------------------------------------------------------------------- IK
 ## Two-bone IK for one arm: the wrist to `target` (position and hand frame), the elbow toward `pole`,
 ## weighted against the animation by w. `set_hand`: also turn the hand to the target's frame.
-func _solve_arm(sk: Skeleton3D, side: String, target: Transform3D, pole: Vector3, w: float, set_hand: bool) -> void:
+func _solve_arm(sk: Skeleton3D, side: String, target: Transform3D, pole: Vector3, w: float, set_hand: bool, floor_y := NAN, floor_w := 0.0) -> void:
 	if w <= 0.001:
 		return
 	var ua := sk.find_bone("upperarm_" + side)
@@ -660,6 +715,22 @@ func _solve_arm(sk: Skeleton3D, side: String, target: Transform3D, pole: Vector3
 	p = p.normalized()
 	var a := (l1 * l1 - l2 * l2 + d * d) / (2.0 * d)
 	var h := sqrt(maxf(l1 * l1 - a * a, 0.0))
+	if not is_nan(floor_y) and floor_w > 0.0 and h > 0.01:
+		# the elbow on the floor: where the elbow's circle (about the shoulder-wrist line) meets the
+		# floor, on the pole's side; the circle's lowest point if it doesn't reach
+		var C := S + u * a
+		var down := Vector3.DOWN - u * Vector3.DOWN.dot(u)
+		if down.length() > 1e-4:
+			var e1 := down.normalized()
+			var e2 := u.cross(e1)
+			var want := floor_y - C.y
+			# y(t) = C.y + h (cos t e1.y + sin t e2.y); e1.y < 0, e2.y = 0 (e2 is level)
+			var c := want / (h * e1.y) if absf(e1.y) > 1e-4 else 1.0
+			var t := acos(clampf(c, -1.0, 1.0))
+			var pf := e1 * cos(t) + e2 * sin(t)
+			var pb := e1 * cos(t) - e2 * sin(t)
+			var on_floor := pf if pf.dot(p) >= pb.dot(p) else pb
+			p = p.slerp(on_floor.normalized(), floor_w).normalized()
 	var E := S + u * a + p * h
 	var W := S + u * d
 	# Both arm bones from the elbow's hinge: each bone along its segment, its hinge axis across the
@@ -798,10 +869,10 @@ func _finger_clear(sk: Skeleton3D, bones: Array, base: Array, axes: Array, angle
 	for i in 3:
 		var local := Transform3D(Basis((base[i] as Quaternion) * Quaternion(axes[i], angles[i])), sk.get_bone_pose_position(bones[i]))
 		g = g * local
-		if i > from and _solid_dist(_contact_T * g.origin) < 0.008:
+		if i > from and _solid_dist(_contact_T * g.origin) < FINGER_RADIUS:
 			return false
 	var tip := g * Vector3(0, tip_len, 0)
-	return _solid_dist(_contact_T * tip) >= 0.007
+	return _solid_dist(_contact_T * tip) >= FINGER_RADIUS * 0.85
 
 
 ## Distance from a point (weapon frame) to the rifle's surface (negative inside).
@@ -851,6 +922,138 @@ func _sway(sk: Skeleton3D, cur: Transform3D, dt: float, loco: String) -> Transfo
 
 ## The look bend (look_pitch), shared out from the upper back to the head about the body's side-to-side
 ## axis. Not lying down, crawling, falling or going down (the clips there own the head).
+## The rifle slid forward along its bore just enough to keep it out of the chest, collar and neck: the
+## skin (the clothes on it too) is sampled there each frame, so whichever clip, stance or shirt, the
+## stock rests on the body instead of going into it.
+func _off_body(sk: Skeleton3D, cur: Transform3D, dt: float) -> Transform3D:
+	if _body_pts.is_empty() or not is_instance_valid(_body_mesh):
+		_sample_body(sk)
+	# checked every third frame (the push is eased anyway)
+	_body_tick = (_body_tick + 1) % 3
+	if _body_tick != 0:
+		_push = move_toward(_push, _push_want, dt * (0.6 if _push_want > _push else 0.25))
+		return cur * Transform3D(Basis(), Vector3(0, 0, _push))
+	var mats := []
+	for slot in _body_binds:
+		mats.append(sk.get_bone_global_pose(slot[0]) * (slot[1] as Transform3D))
+	var inv := (cur * Transform3D(Basis(), Vector3(0, 0, _push))).affine_inverse()
+	var deepest := 0.0
+	for pt in _body_pts:
+		var slots: PackedInt32Array = pt[0]
+		var wts: PackedFloat32Array = pt[1]
+		var v: Vector3 = pt[2]
+		var p := Vector3.ZERO
+		for j in slots.size():
+			p += ((mats[slots[j]] as Transform3D) * v) * wts[j]
+		var lp := inv * p
+		# only near the stock and the receiver (the back half of the rifle)
+		if lp.z < 0.05 and absf(lp.x) < 0.07 and lp.y > -0.1 and lp.y < 0.2:
+			deepest = minf(deepest, _solid_dist(lp))
+	# (measured where the rifle is being pushed to now: the depth still to go, on top of the push)
+	_push_want = minf(_push - deepest + 0.004, MAX_PUSH) if deepest < 0.0 else maxf(_push - 0.03, 0.0)
+	# out quickly, back in slowly
+	_push = move_toward(_push, _push_want, dt * (0.6 if _push_want > _push else 0.25))
+	return cur * Transform3D(Basis(), Vector3(0, 0, _push))
+
+
+## Skin points on the front of the chest, the right collar and the neck, from every skinned mesh on the
+## skeleton (not the first-person copies), and the skin bind each one uses.
+func _sample_body(sk: Skeleton3D) -> void:
+	_body_pts.clear()
+	_body_binds.clear()
+	_body_mesh = null
+	var keep := {}
+	for b in ["spine_02", "spine_03", "clavicle_r", "neck_01"]:
+		keep[sk.find_bone(b)] = true
+	var chest := sk.get_bone_global_rest(sk.find_bone("spine_03")).origin
+	for c in sk.get_children():
+		var mi := c as MeshInstance3D
+		if mi == null or mi.skin == null or mi.has_meta("first_person_view") or not mi.mesh is ArrayMesh:
+			continue
+		_body_mesh = mi
+		var slot_of := {}
+		var m := mi.mesh as ArrayMesh
+		for si in m.get_surface_count():
+			var a := m.surface_get_arrays(si)
+			if a[Mesh.ARRAY_BONES] == null:
+				continue
+			var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+			var bo: PackedInt32Array = a[Mesh.ARRAY_BONES]
+			var wt: PackedFloat32Array = a[Mesh.ARRAY_WEIGHTS]
+			var k: int = wt.size() / maxi(v.size(), 1)
+			for i in range(0, v.size(), 3):
+				# the front of the chest, the right side (the bind pose faces +Z, its left is +X)
+				var r := v[i] - chest
+				if r.z < 0.02 or r.x > 0.06 or r.y < -0.25 or r.y > 0.3:
+					continue
+				var top := -1
+				var tw := 0.0
+				for j in k:
+					if wt[i * k + j] > tw:
+						tw = wt[i * k + j]
+						top = bo[i * k + j]
+				if top < 0 or not keep.has(_bind_bone(sk, mi.skin, top)):
+					continue
+				var slots := PackedInt32Array()
+				var ws := PackedFloat32Array()
+				for j in k:
+					if wt[i * k + j] <= 0.0:
+						continue
+					var bind := bo[i * k + j]
+					if not slot_of.has(bind):
+						slot_of[bind] = _body_binds.size()
+						_body_binds.append([_bind_bone(sk, mi.skin, bind), mi.skin.get_bind_pose(bind)])
+					slots.append(slot_of[bind])
+					ws.append(wt[i * k + j])
+				_body_pts.append([slots, ws, v[i]])
+
+
+static func _bind_bone(sk: Skeleton3D, skin: Skin, bind: int) -> int:
+	var n := skin.get_bind_name(bind)
+	return sk.find_bone(n) if n != "" else skin.get_bind_bone(bind)
+
+
+func _blade(sk: Skeleton3D) -> void:
+	if _blade_w <= 0.0:
+		return
+	var ang := -BLADE * smoothstep(0.0, 1.0, _blade_w)
+	for b in BLADE_SHARE:
+		var bi := sk.find_bone(b)
+		if bi < 0:
+			continue
+		var g := sk.get_bone_global_pose(bi)
+		g.basis = Basis(Vector3.UP, ang * float(BLADE_SHARE[b])) * g.basis
+		sk.set_bone_global_pose(bi, g)
+
+
+func _prone_chest(sk: Skeleton3D) -> void:
+	if _prone_w <= 0.0:
+		return
+	var b2 := sk.find_bone("spine_02")
+	var g := sk.get_bone_global_pose(b2)
+	var mid := (sk.get_bone_global_pose(sk.find_bone("upperarm_l")).origin + sk.get_bone_global_pose(sk.find_bone("upperarm_r")).origin) * 0.5
+	var axis := (_chest_turn(sk) * Vector3(1, 0, 0)).normalized()
+	var r := mid - g.origin
+	var reach := (r - axis * r.dot(axis)).length()
+	if reach < 0.05:
+		return
+	var ang := asin(clampf(PRONE_CHEST_DROP * smoothstep(0.0, 1.0, _prone_w) / reach, 0.0, 0.5))
+	# the way that lowers the shoulders
+	if (Basis(axis, ang) * r).y > (Basis(axis, -ang) * r).y:
+		ang = -ang
+	g.basis = Basis(axis, ang) * g.basis
+	sk.set_bone_global_pose(b2, g)
+	# and the shoulders turned on the floor, the left one forward, like a shooter lying at an angle to
+	# the line of fire (square on, the left hand couldn't reach the rifle with its elbow down); the head
+	# turned back past straight at the neck, so it sits left of the stock, and the face along the rifle
+	var turn := -PRONE_TURN * smoothstep(0.0, 1.0, _prone_w)
+	for b in [["spine_03", 1.0], ["neck_01", -1.4], ["head", 0.4]]:
+		var bi := sk.find_bone(b[0])
+		var gb := sk.get_bone_global_pose(bi)
+		gb.basis = Basis(Vector3.UP, turn * float(b[1])) * gb.basis
+		sk.set_bone_global_pose(bi, gb)
+
+
 func _look(sk: Skeleton3D) -> void:
 	if absf(look_pitch) < 0.001 or animator == null:
 		return
