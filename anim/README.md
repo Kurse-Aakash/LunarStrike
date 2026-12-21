@@ -119,14 +119,15 @@ turns; 0 for none) and `muzzle_global()`.
 The weapon layer is a skeleton modifier after the hit flinch: the weapon's placement comes first (carried
 on the chest at hip ready and when sprinting, but turned mostly with the body's heading, so a crouch or a
 lean doesn't point the muzzle at the floor; its sight 7 cm in front of the right eye when aiming, lying
-forward at eye level when prone), then the right hand goes to the grip and the left to the handguard by
+forward at eye level when prone), then the right hand goes to the grip and the left to the shroud by
 two-bone IK (elbows out and down, the collarbone rolling forward near the end of reach, the fingers curled
-round; the left palm against the handguard's lower left side, the fingers round under it, the thumb
+round; the left palm against the shroud's lower left side, the fingers round under it, the thumb
 forward along it, the elbow tucked down). The two arm bones are built from the elbow's hinge, and the
 hand's twist about the forearm is shared half and half between the forearm and the wrist: the rig has
 no twist bones, so a wrist taking it all wrings its skin. The support grip keeps that twist near what the
 captured motion shows (about -45 degrees; palm straight up needed ~130), and the weapon is drawn where the right hand holds it. Recoil is additive on the placement; firing
-also makes a muzzle flash, a tracer and an ejected case.
+also makes a muzzle flash and a tracer (and an ejected case from the pistol). The rifle is the LC-20C
+([`weapons/`](../weapons/README.md)); its grips, sight line, muzzle and magazine are `RIFLE_*` in `weapon_rig.gd`.
 
 Tests: `anim/tests/test_states.gd` (every state, the hands on the grips, the aim along the sight line).
 

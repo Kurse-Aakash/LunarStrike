@@ -77,19 +77,20 @@ in follow mode, driven by the controller.
   whole body, on `body_render_layer` (layer 20). The copy shares the skin, the materials and the wound
   overlay, so wounds show on it, and it's rebuilt when a limb is severed. The body's weapons are drawn
   for everyone. Leave layers 18 and 19 out of any other camera (the kill cam does).
-  - The camera sits at the eye the weapon rig lines the sights up with. Aiming puts the body's red-dot
-    sight on the crosshair (you look through the open tube at the dot). At the hip the rifle stays in
+  - The camera sits at the eye the weapon rig lines the sights up with. Aiming brings the body's rifle (the
+    LC-20C, see [`weapons/`](../weapons/README.md)) up under your eye: you look 2.5 cm over its optic,
+    which feeds the helmet; the reticle in the middle of the view is the helmet's. At the hip the rifle stays in
     the shoulder, 10 cm under the eye and 6 cm to its right, pointing where you look.
   - A little sway (`WeaponRig.sway`, 1 by default, 0 for none): the rifle bobs with your steps, drifts
     with your breathing and trails a turn of the view by up to 2.5°, a quarter of it when aiming.
   - The body's upper back, neck and head bend up and down with your view (`WeaponRig.look_pitch`), so
     looking down you see your arms, legs and feet past the rifle, and others see where you look.
-  - Your shots still leave from the centre of the view. The body's rifle flashes, ejects and kicks.
+  - Your shots still leave from the centre of the view. The body's rifle flashes and kicks (a coilgun: no spent case).
   - The camera is placed once the body's pose is final for the frame (on `skeleton_updated`), from the
     same eye the rifle is placed from that frame, so the rifle and hands hold still in your view.
   - Your shadow: your camera doesn't draw the body, nor so its shadow; a shadow-only copy of the
     whole body (head too), on layer 18, casts it in your view.
-  - Off: the body is invisible to you and the view-model rifle (layer 19) is drawn instead.
+  - Off: the body is invisible to you and a view-model LC-20C (layer 19) is drawn instead.
 - **Hit like anyone.** `player.shot_by(from, dir, damage)` is how an enemy shoots you. The round is traced
   through your hitboxes, bones and organs exactly as on a target, and carries on through an arm into the
   chest. A round through the heart stops it, one through a lung cuts your breathing, one through a

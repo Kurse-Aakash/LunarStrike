@@ -67,15 +67,22 @@ var _rest := {}
 var _swap_to := ""
 
 # --- weapon geometry (weapon space: +Z forward along the barrel, +Y up, origin at the grip)
-const RIFLE_GRIP_R := [Vector3(-0.035, 0.03, -0.075), Vector3(0, -0.42, 0.91), Vector3(1, 0, 0)]   # wrist, fingers, palm
-# The support hand on the handguard (y 0.03..0.09, z 0.25..0.49, 5.8 cm wide): the palm against its lower
+# The LC-20C (weapons/lc20c.glb): the bore on y 0.0595, the shroud round it 6.4 cm across from z -0.163 (the
+# stock's front) to the muzzle brake at 0.548; the pistol grip 5 cm wide, raked 19 degrees, its top at the
+# origin; the magazine in front of it; the optic (a sensor that feeds the helmet: its back face is a
+# status screen, not an eyepiece) on a riser on top, 0.153 at its highest.
+const RIFLE_SCENE := preload("res://weapons/lc20c.glb")
+const RIFLE_GRIP_R := [Vector3(-0.045, 0.03, -0.075), Vector3(0, -0.42, 0.91), Vector3(1, 0, 0)]   # wrist, fingers, palm
+# The support hand on the shroud (y 0.028..0.091, z 0.25..0.49, 6.4 cm wide): the palm against its lower
 # left side (turned 35 degrees up from underneath), the fingers 10 degrees across it, to curl round under
 # to the right side; the thumb along the left. Palm straight up asked the forearm for ~130 degrees of
 # supination from the bind pose (the wrist skin wrung); this needs about 45, like the captured motion.
-const RIFLE_FORE_L := [Vector3(0.0405, 0.0249, 0.2361), Vector3(-0.142, -0.100, 0.985), Vector3(-0.574, 0.819, 0.000)]
-const RIFLE_SIGHT := Vector3(0, 0.13, -0.06)
-const RIFLE_MAG := Vector3(0, -0.03, 0.115)
-const RIFLE_MUZZLE := Vector3(0, 0.07, 0.64)
+const RIFLE_FORE_L := [Vector3(0.0435, 0.0249, 0.2361), Vector3(-0.142, -0.100, 0.985), Vector3(-0.574, 0.819, 0.000)]
+# Aiming you look over the optic (the reticle is drawn by the helmet, from the optic's feed), 2.5 cm above its
+# top so it fills no more than the bottom of the view; the eye 7 cm behind this point, 5 cm behind the optic.
+const RIFLE_SIGHT := Vector3(0, 0.178, -0.068)
+const RIFLE_MAG := Vector3(0, 0.0645, 0.0714)      # the top of the magazine
+const RIFLE_MUZZLE := Vector3(0, 0.0595, 0.548)
 const PISTOL_GRIP_R := [Vector3(-0.03, -0.01, -0.065), Vector3(0, -0.32, 0.95), Vector3(1, 0, 0)]
 const PISTOL_SUPPORT_L := [Vector3(0.045, -0.055, -0.03), Vector3(-0.45, -0.25, 0.86), Vector3(-1, 0.15, 0)]
 const PISTOL_SIGHT := Vector3(0, 0.095, 0.0)
@@ -196,38 +203,18 @@ func _cyl(parent: Node3D, r: float, length: float, pos: Vector3, mat: Material) 
 
 
 func _build_rifle() -> Node3D:
-	var r := Node3D.new()
+	# The LC-20C coilgun (weapons/lc20c.glb, exported from weapons/source/LC-20C_rifle.blend by
+	# weapons/tools/export_lc20c.py already in this frame): one mesh for the rifle, one for the magazine.
+	var r := (RIFLE_SCENE.instantiate() as Node3D)
 	r.name = "Rifle"
-	var metal := _mat(Color(0.13, 0.13, 0.14), 0.45, 0.7)
-	var poly := _mat(Color(0.2, 0.19, 0.16), 0.8, 0.0)
-	_box(r, Vector3(0.05, 0.075, 0.36), Vector3(0, 0.065, 0.10), metal)          # receiver
-	_box(r, Vector3(0.058, 0.06, 0.24), Vector3(0, 0.06, 0.37), poly)            # handguard
-	_cyl(r, 0.011, 0.18, Vector3(0, 0.07, 0.57), metal)                          # barrel
-	_box(r, Vector3(0.045, 0.1, 0.25), Vector3(0, 0.035, -0.19), poly)           # stock
-	_box(r, Vector3(0.03, 0.1, 0.045), Vector3(0, -0.02, 0.0), poly, Vector3(-18, 0, 0))   # pistol grip
-	_box(r, Vector3(0.02, 0.012, 0.05), Vector3(0, 0.106, 0.06), metal)          # sight mount (below the tube)
-	# a red-dot sight: an open tube on the sight line (you look through it when aiming) with the dot
-	# at its front
-	var tube := _cyl(r, 0.019, 0.12, Vector3(0, 0.13, 0.06), metal.duplicate())
-	(tube.mesh as CylinderMesh).cap_top = false
-	(tube.mesh as CylinderMesh).cap_bottom = false
-	(tube.material_override as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
-	var dot := MeshInstance3D.new()
-	var dm := SphereMesh.new()
-	dm.radius = 0.0012
-	dm.height = 0.0024
-	dot.mesh = dm
-	var dmat := StandardMaterial3D.new()
-	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	dmat.albedo_color = Color(1.0, 0.1, 0.05)
-	dot.material_override = dmat
-	dot.position = Vector3(0, 0.13, 0.115)
-	r.add_child(dot)
+	var mag_mesh := r.find_child("LC20C_Mag", true, false) as MeshInstance3D
 	rifle_mag = Node3D.new()
 	rifle_mag.name = "Mag"
 	rifle_mag.position = RIFLE_MAG
-	_box(rifle_mag, Vector3(0.028, 0.16, 0.065), Vector3(0, -0.07, 0.01), metal, Vector3(12, 0, 0))
 	r.add_child(rifle_mag)
+	mag_mesh.get_parent().remove_child(mag_mesh)
+	mag_mesh.transform = Transform3D()
+	rifle_mag.add_child(mag_mesh)
 	return r
 
 
@@ -847,6 +834,8 @@ func _flash() -> void:
 	tracer.global_transform = Transform3D(_frame(Vector3.ZERO, fwd).basis, muzzle + fwd * 6.5)
 	for n in [light, flash, tracer]:
 		get_tree().create_timer(0.06).timeout.connect(n.queue_free)
+	if weapon == "rifle":
+		return        # a coilgun: the slug leaves no case
 	# a spent case out of the right side
 	var case := RigidBody3D.new()
 	case.collision_layer = 0
@@ -872,10 +861,16 @@ func _drop_mag() -> void:
 	body.mass = 0.4
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
-	bs.size = Vector3(0.03, 0.16, 0.065)
+	bs.size = Vector3(0.034, 0.16, 0.018)
 	cs.shape = bs
+	cs.position = Vector3(0, -0.08, 0)        # the magazine hangs below its origin
 	body.add_child(cs)
-	_box(body, Vector3(0.028, 0.16, 0.065), Vector3.ZERO, _mat(Color(0.13, 0.13, 0.14), 0.45, 0.7))
+	for c in rifle_mag.get_children():
+		if c is MeshInstance3D:
+			var mi := MeshInstance3D.new()
+			mi.mesh = (c as MeshInstance3D).mesh
+			mi.layers = (c as MeshInstance3D).layers
+			body.add_child(mi)
 	root.add_child(body)
 	body.global_transform = rifle_mag.global_transform
 	get_tree().create_timer(6.0).timeout.connect(body.queue_free)

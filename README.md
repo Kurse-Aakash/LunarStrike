@@ -26,6 +26,8 @@ A Godot 4.5 gore and ballistics system for MakeHuman characters, with a basic fi
   run, careful and crouched movement, limps, crawling, stumbles, falls. A controller picks clips from the
   medical state (limping on a hurt leg, crawling when paralysed), adds hit flinches and hands over to the
   ragdoll. See [`anim/README.md`](anim/README.md).
+- **`weapons/`:** the LC-20C coilgun, the rifle everyone carries, exported from its Blender source into the
+  weapon rig's frame. See [`weapons/README.md`](weapons/README.md).
 - **`showcase/`:** scripted demo scenes (kill cam, wounds, shot resolution and medical, treatment, ribcage, x-ray sections) and the scripts that built the
   character in Blender with MPFB. See [`showcase/README.md`](showcase/README.md).
 
@@ -37,16 +39,19 @@ Godot **4.5** or newer. The project uses Jolt Physics, set in `project.godot`.
 
 ```
 godot --headless --path . -s res://gore/tests/test_gore.gd        # wounds, severing (43 checks)
-godot --headless --path . -s res://gore/tests/test_internals.gd   # ribcage, volumes, joints, organs, fracture, shots, kill cam (72)
+godot --headless --path . -s res://gore/tests/test_internals.gd   # ribcage, volumes, joints, organs, fracture, shots, kill cam (73)
 godot --headless --path . -s res://gore/tests/test_medical.gd     # medical, inventory, treatment (50)
 godot --headless --path . -s res://gore/tests/test_ragdoll.gd     # joint limits (34)
-godot --headless --path . -s res://anim/tests/test_animation.gd    # mocap animation (25)
+godot --headless --path . -s res://anim/tests/test_animation.gd    # mocap animation (36)
+godot --headless --path . -s res://anim/tests/test_states.gd       # movement and weapon states, hands on the rifle (43)
 godot --headless --path . -s res://gore/tests/bench_hitboxes.gd  # hitbox and shot timings
-godot --headless --path . -s res://fps/test_fps.gd                # FPS controller, treatment, pickups, debug view (30)
+godot --headless --path . -s res://fps/test_fps.gd                # FPS controller, treatment, pickups, debug view (32)
+godot --headless --path . -s res://fps/test_player_body.gd        # the player's own body, first person (34)
 ```
 
 ## Credits
 
+- **Rifle:** the LC-20C model from `weapons/source/LC-20C_rifle.blend`.
 - **Character:** made with MakeHuman / MPFB. MakeHuman's system assets are CC0.
 - **Anatomy:** bone and organ meshes from BodyParts3D, © The Database Center for Life Science, CC BY 4.0.
   See [`gore/anatomy/CREDITS.md`](gore/anatomy/CREDITS.md).

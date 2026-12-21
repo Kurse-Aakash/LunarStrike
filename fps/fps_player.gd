@@ -86,6 +86,7 @@ var _shape: CollisionShape3D
 var _gun: Node3D
 var _flash: OmniLight3D
 var _crosshair: Control
+var _reticle: Control
 var _busy_killcam: GoreKillCam
 ## The player's own health (ACE3-style medical simulation).
 var medical: GoreMedical
@@ -129,27 +130,19 @@ func _build() -> void:
 	camera.near = 0.03
 	_head.add_child(camera)
 	camera.current = true
-	# A simple rifle: receiver, barrel and scope, held at the lower right.
+	# The view-model rifle (when the body isn't drawn in first person): the LC-20C, held at the lower right.
 	_gun = Node3D.new()
 	_gun.position = Vector3(0.18, -0.17, -0.35)
 	camera.add_child(_gun)
-	var gm := StandardMaterial3D.new()
-	gm.albedo_color = Color(0.12, 0.12, 0.13)
-	gm.metallic = 0.7
-	gm.roughness = 0.4
-	for part in [[Vector3(0.05, 0.07, 0.42), Vector3(0, 0, 0)], [Vector3(0.022, 0.022, 0.45), Vector3(0, 0.015, -0.42)],
-			[Vector3(0.04, 0.045, 0.2), Vector3(0, 0.07, -0.02)], [Vector3(0.045, 0.12, 0.07), Vector3(0, -0.07, 0.12)]]:
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = part[0]
-		bm.material = gm
-		mi.mesh = bm
-		mi.position = part[1]
-		_gun.add_child(mi)
-	for mi in _gun.get_children():
+	var lc := WeaponRig.RIFLE_SCENE.instantiate() as Node3D
+	# weapon frame -> view: turned to point down -Z, its sight line on the camera's axis when aiming
+	# (the gun then sits at (0, -0.105, -0.3), the sight 7 cm ahead of the eye)
+	lc.transform = Transform3D(Basis(Vector3.UP, PI), Vector3(0, 0.105, 0.23) - Basis(Vector3.UP, PI) * WeaponRig.RIFLE_SIGHT)
+	_gun.add_child(lc)
+	for mi in lc.find_children("*", "VisualInstance3D", true, false):
 		(mi as VisualInstance3D).layers = view_model_render_layer
 	muzzle = Node3D.new()
-	muzzle.position = Vector3(0, 0.015, -0.66)
+	muzzle.position = lc.transform * WeaponRig.RIFLE_MUZZLE
 	_gun.add_child(muzzle)
 	_flash = OmniLight3D.new()
 	_flash.light_color = Color(1.0, 0.75, 0.4)
@@ -170,6 +163,19 @@ func _build() -> void:
 		for d in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
 			_crosshair.draw_line(c + d * gap, c + d * (gap + 8.0), col, 2.0)
 		_crosshair.draw_circle(c, 1.5, col))
+	# Aiming the rifle: its optic feeds the helmet, which draws the reticle (you look over the optic).
+	_reticle = Control.new()
+	_reticle.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_reticle.visible = false
+	layer.add_child(_reticle)
+	_reticle.draw.connect(func():
+		var c := _reticle.size * 0.5
+		var col := Color(0.48, 0.91, 0.88, 0.9)
+		_reticle.draw_arc(c, 11.0, 0.0, TAU, 48, col, 1.5, true)
+		for d in [Vector2.RIGHT, Vector2.LEFT, Vector2.DOWN]:
+			_reticle.draw_line(c + d * 15.0, c + d * 24.0, col, 1.5, true)
+		_reticle.draw_circle(c, 1.4, col))
 	# Medical: own vitals, a pain / blood-loss vignette, and the treatment panel.
 	medical = GoreMedical.new()
 	add_child(medical)
@@ -601,6 +607,8 @@ func _process(delta: float) -> void:
 		look(Vector2(0, back))
 	_gun.position.z += _recoil_kick * 2.0
 	_crosshair.visible = not aiming
+	var rifle_up := body_anim == null or body_anim.weapon == null or body_anim.weapon.weapon == "rifle"
+	_reticle.visible = aiming and rifle_up and is_conscious()
 	_crosshair.queue_redraw()
 	# Pain and blood loss darken the view; unconscious, it goes black.
 	var dim := 0.0 if is_conscious() else 0.97

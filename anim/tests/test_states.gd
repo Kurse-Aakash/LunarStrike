@@ -172,6 +172,10 @@ func run() -> void:
 	w.reload()
 	await secs(0.8)
 	check(w.state == "reload" and w._mag_at == "hand", "reload: the magazine in the left hand")
+	var mag_mesh := w.rifle_mag.find_child("LC20C_Mag", true, false)
+	var lh_pos := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("hand_l")).origin
+	check(mag_mesh != null and w.rifle_mag.global_position.distance_to(lh_pos) < 0.15,
+			"the LC-20C's own magazine goes with the hand (%.0f cm from the wrist)" % (w.rifle_mag.global_position.distance_to(lh_pos) * 100.0))
 	await secs(2.0)
 	check(w.state == "hip ready" and w._mag_at == "rifle", "reload done, magazine back in the rifle")
 	w.swap()
