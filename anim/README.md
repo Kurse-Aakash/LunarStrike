@@ -110,6 +110,11 @@ animator doesn't move the holder; it paces the gait to the speed, turns the hips
 and falls and lands with the controller. `anim.revive()` gets a ragdolled body up again (from prone),
 and `drop_weapon = false` keeps the rifle slung when it goes down (see `FPSPlayer`).
 
+For a first-person body, the weapon rig has: `eye_sk` (the eye the sights line up with, skeleton space:
+put the camera at `skeleton.global_transform * eye_sk`), `shouldered` (the rifle carried in the shoulder
+under the sight line instead of low at the hip), `look_pitch` (radians, down positive: the upper back,
+neck and head bend with the view) and `muzzle_global()`.
+
 The weapon layer is a skeleton modifier after the hit flinch: the weapon's placement comes first (carried
 on the chest at hip ready and when sprinting, but turned mostly with the body's heading, so a crouch or a
 lean doesn't point the muzzle at the floor; its sight 7 cm in front of the right eye when aiming, lying

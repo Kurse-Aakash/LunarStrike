@@ -30,6 +30,15 @@ func aim(p: FPSPlayer, at: Vector3) -> void:
 	p._recoil_kick = 0.0
 
 
+## Aims, lets the body's head (and so the camera, at its eye) settle into the new pitch, aims again.
+func aim_settled(p: FPSPlayer, at: Vector3) -> void:
+	for i in 4:
+		aim(p, at)
+		await process_frame
+		await process_frame
+	aim(p, at)
+
+
 func run() -> void:
 	var scene: Node = (load("res://fps/fps_demo.tscn") as PackedScene).instantiate()
 	scene.animate_targets = false   # (still targets: these checks aim at fixed points; see test_animation.gd)
@@ -93,7 +102,7 @@ func run() -> void:
 	var knee_v: Node3D = (GoreVolumes.build(g2).filter(func(v): return v.name == "knee left")[0] as Dictionary).node
 	p.global_position = g2.get_parent().global_position + Vector3(0.2, 0, 3.0)
 	await physics_frame
-	aim(p, knee_v.global_transform.origin)
+	await aim_settled(p, knee_v.global_transform.origin)
 	await physics_frame
 	p._cooldown = 0.0
 	var rk := p.fire()

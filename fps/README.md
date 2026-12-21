@@ -71,9 +71,19 @@ in follow mode, driven by the controller.
 - **Animated from the controller.** The gait is picked and paced to your real speed, and the hips turn
   toward a sideways move (up to 70° off the view). Crouching crouches, leaving the floor falls, and the
   landing plays when you're back on it. The body's rifle is raised along your view when you aim.
-- **Not drawn for you.** The body, its weapons and its wounds are on `body_render_layer` (layer 20), which
-  your camera leaves out. The first-person rifle is on `view_model_render_layer` (layer 19): leave that
-  out of any other camera, which then sees the body's own rifle.
+- **Seen in first person** (`first_person_body`, on). You look out of the body's own eye and hold its own
+  rifle: no separate view-model gun. Your camera draws a copy of the body without the head and neck
+  (hair, eyes and brows left out), on `first_person_render_layer` (layer 18); everyone else draws the
+  whole body, on `body_render_layer` (layer 20). The copy shares the skin, the materials and the wound
+  overlay, so wounds show on it, and it's rebuilt when a limb is severed. The body's weapons are drawn
+  for everyone. Leave layers 18 and 19 out of any other camera (the kill cam does).
+  - The camera sits at the eye the weapon rig lines the sights up with. Aiming puts the body's red-dot
+    sight on the crosshair (you look through the open tube at the dot). At the hip the rifle stays in
+    the shoulder, 10 cm under the eye and 6 cm to its right, pointing where you look.
+  - The body's upper back, neck and head bend up and down with your view (`WeaponRig.look_pitch`), so
+    looking down you see your arms, legs and feet past the rifle, and others see where you look.
+  - Your shots still leave from the centre of the view. The body's rifle flashes, ejects and kicks.
+  - Off: the body is invisible to you and the view-model rifle (layer 19) is drawn instead.
 - **Hit like anyone.** `player.shot_by(from, dir, damage)` is how an enemy shoots you. The round is traced
   through your hitboxes, bones and organs exactly as on a target, and carries on through an arm into the
   chest. A round through the heart stops it, one through a lung cuts your breathing, one through a
@@ -84,7 +94,8 @@ in follow mode, driven by the controller.
   from prone.
 - Your own rounds and the treatment ray pass through your own hitboxes.
 
-Tests: `fps/test_player_body.gd`. Film: `showcase/player_body_demo.tscn`.
+Tests: `fps/test_player_body.gd`. Films: `showcase/player_body_demo.tscn` (from outside),
+`showcase/first_person_demo.tscn` (your view).
 
 ## Medical (ACE3-style)
 

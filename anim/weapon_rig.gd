@@ -18,6 +18,16 @@ var state := "hip ready"
 ## Aim: world direction to aim along when aiming (zero: straight ahead of the character).
 var aim_dir := Vector3.ZERO
 var aiming := false
+## Carry the rifle in the shoulder just below the sight line instead of low at the hip (a player's
+## own body seen in first person: the rifle stays in view and hip fire leaves from near the view).
+var shouldered := false
+## The eye the sights line up with (skeleton space; it tips onto the stock with the head when aiming).
+## Updated with the pose each frame: put a first-person camera at sk.global_transform * eye_sk.
+var eye_sk := Vector3.ZERO
+## Looking up or down (radians, down positive): the upper back, neck and head bend with the view, so the
+## body looks where its eyes do (a first-person player looking down sees past the chest).
+var look_pitch := 0.0
+const LOOK_SHARE := {"spine_02": 0.12, "spine_03": 0.18, "neck_01": 0.3, "head": 0.4}
 
 var rifle: Node3D
 var pistol: Node3D
@@ -180,8 +190,24 @@ func _build_rifle() -> Node3D:
 	_cyl(r, 0.011, 0.18, Vector3(0, 0.07, 0.57), metal)                          # barrel
 	_box(r, Vector3(0.045, 0.1, 0.25), Vector3(0, 0.035, -0.19), poly)           # stock
 	_box(r, Vector3(0.03, 0.1, 0.045), Vector3(0, -0.02, 0.0), poly, Vector3(-18, 0, 0))   # pistol grip
-	_box(r, Vector3(0.02, 0.045, 0.05), Vector3(0, 0.115, 0.08), metal)          # scope mount
-	_cyl(r, 0.019, 0.17, Vector3(0, 0.135, 0.06), metal)                         # scope
+	_box(r, Vector3(0.02, 0.012, 0.05), Vector3(0, 0.106, 0.06), metal)          # sight mount (below the tube)
+	# a red-dot sight: an open tube on the sight line (you look through it when aiming) with the dot
+	# at its front
+	var tube := _cyl(r, 0.019, 0.12, Vector3(0, 0.13, 0.06), metal.duplicate())
+	(tube.mesh as CylinderMesh).cap_top = false
+	(tube.mesh as CylinderMesh).cap_bottom = false
+	(tube.material_override as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
+	var dot := MeshInstance3D.new()
+	var dm := SphereMesh.new()
+	dm.radius = 0.0012
+	dm.height = 0.0024
+	dot.mesh = dm
+	var dmat := StandardMaterial3D.new()
+	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dmat.albedo_color = Color(1.0, 0.1, 0.05)
+	dot.material_override = dmat
+	dot.position = Vector3(0, 0.13, 0.115)
+	r.add_child(dot)
 	rifle_mag = Node3D.new()
 	rifle_mag.name = "Mag"
 	rifle_mag.position = RIFLE_MAG
@@ -231,12 +257,25 @@ func _chest(sk: Skeleton3D, grip: Vector3, fwd: Vector3, up := Vector3.UP, bone 
 	return _frame(o, turn * fwd, turn * up)
 
 
-## Aiming: the weapon along the aim, its sight just in front of the right eye.
-func _ads_pose(sk: Skeleton3D, sight: Vector3, ahead: float) -> Transform3D:
+## The right eye (skeleton space), where it will be once the head has tipped onto the stock (_cheek,
+## applied after the IK).
+func _eye(sk: Skeleton3D) -> Vector3:
 	var hg := sk.get_bone_global_pose(sk.find_bone("head"))
 	var hturn: Basis = (hg.basis * (_rest["head"] as Transform3D).basis.inverse()).orthonormalized()
-	# the eye where it will be once the head has tipped onto the stock (_cheek, applied after the IK)
-	var eye := hg.origin + _cheek_turn(sk, _ads) * hturn * Vector3(-0.034, 0.075, 0.095)
+	return hg.origin + _cheek_turn(sk, _ads) * hturn * Vector3(-0.034, 0.075, 0.095)
+
+
+## The held weapon's muzzle (world), for effects that start there.
+func muzzle_global() -> Transform3D:
+	var held := rifle if weapon == "rifle" else pistol
+	if held == null:
+		return Transform3D()
+	return held.global_transform * Transform3D(Basis(), RIFLE_MUZZLE if weapon == "rifle" else PISTOL_MUZZLE)
+
+
+## Aiming: the weapon along the aim, its sight just in front of the right eye.
+func _ads_pose(sk: Skeleton3D, sight: Vector3, ahead: float) -> Transform3D:
+	var eye := _eye(sk)
 	var a := _aim_sk(sk)
 	var t := _frame(Vector3.ZERO, a)
 	t.origin = eye + a * ahead - t.basis * sight
@@ -266,6 +305,10 @@ func _targets(sk: Skeleton3D) -> Dictionary:
 			ready.origin = hd + Vector3.UP * 0.1 + a * 0.16 + Vector3(-0.03, 0, 0) - ready.basis * RIFLE_SIGHT
 		elif sprinting:
 			ready = _carry(sk, Vector3(-0.11, 1.2, 0.25), Vector3(0.55, 0.5, 0.67), Vector3(0.3, 0.6, -0.6))
+		elif shouldered:
+			# in the shoulder, the sight 10 cm under the eye and 6 cm to its right: the rifle points
+		# where you look without covering the middle of the view
+			ready = _ads_pose(sk, RIFLE_SIGHT + Vector3(0.06, 0.1, -0.02), 0.07)
 		else:
 			ready = _carry(sk, Vector3(-0.12, 1.2, 0.16), Vector3(0.3, -0.25, 0.92))
 		var ads := _ads_pose(sk, RIFLE_SIGHT, 0.07) if not prone else ready
@@ -273,6 +316,8 @@ func _targets(sk: Skeleton3D) -> Dictionary:
 	else:
 		if sprinting:
 			ready = _carry(sk, Vector3(-0.06, 1.12, 0.24), Vector3(0.1, -0.75, 0.65))
+		elif shouldered:
+			ready = _ads_pose(sk, PISTOL_SIGHT + Vector3(0.0, 0.12, 0.0), 0.36)
 		else:
 			ready = _carry(sk, Vector3(-0.05, 1.16, 0.28), Vector3(0.05, -0.4, 0.91))
 		var ads := _ads_pose(sk, PISTOL_SIGHT, 0.38)
@@ -368,11 +413,13 @@ func _process_modification() -> void:
 		_setup(sk)
 	var dt := minf(get_process_delta_time() if is_inside_tree() else 0.016, 0.05)
 	_clock += dt
+	_look(sk)
 	var armed := _armed_now()
 	if _action != "":
 		_t += dt
 		_run_events()
 	_ads = move_toward(_ads, 1.0 if (aiming and _action == "" and animator.loco_state != "sprint") else 0.0, dt * 5.0)
+	eye_sk = _eye(sk)
 	_recoil = maxf(_recoil - dt * 9.0, 0.0)
 	var tg := _targets(sk)
 	# how quickly the hands and the weapon move to a new place: a jab or a throw is quicker
@@ -616,6 +663,24 @@ func _curl(sk: Skeleton3D, side: String, frame: Basis, w: float) -> void:
 			q = q * Basis(lb)
 			var a := (q.inverse() * axis_h).normalized()
 			sk.set_bone_pose_rotation(b, lb * Quaternion(a, angles[i] * w))
+
+
+## The look bend (look_pitch), shared out from the upper back to the head about the body's side-to-side
+## axis. Not lying down, crawling, falling or going down (the clips there own the head).
+func _look(sk: Skeleton3D) -> void:
+	if absf(look_pitch) < 0.001 or animator == null:
+		return
+	if animator.override_state != "" or animator.mode != "ground" or animator.loco_state in ["prone", "crawl"]:
+		return
+	var p := clampf(look_pitch, deg_to_rad(-70.0), deg_to_rad(80.0))
+	var axis := (_chest_turn(sk) * Vector3(1, 0, 0)).normalized()
+	for b in LOOK_SHARE:
+		var bi := sk.find_bone(b)
+		if bi < 0:
+			continue
+		var g := sk.get_bone_global_pose(bi)
+		g.basis = Basis(axis, p * float(LOOK_SHARE[b])) * g.basis
+		sk.set_bone_global_pose(bi, g)
 
 
 ## Cheek on the stock: the head tips down and toward the right shoulder a little.

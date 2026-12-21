@@ -46,10 +46,49 @@ func run() -> void:
 	check(p.body_gore._hitbox_bodies.size() > 10, "the body has hitboxes (%d)" % p.body_gore._hitbox_bodies.size())
 	GoreInternals.ensure(p.body_gore)
 	check(GoreInternals.organ_nodes(p.body_gore).size() > 5, "and organs (%d)" % GoreInternals.organ_nodes(p.body_gore).size())
-	var vis := p.body.get_parent().find_children("*", "VisualInstance3D", true, false)
-	check(vis.size() > 0 and vis.all(func(v): return (v as VisualInstance3D).layers == p.body_render_layer),
-			"every part of the body and its weapons is on its own render layer (%d)" % vis.size())
-	check(p.camera.cull_mask & p.body_render_layer == 0, "which your own camera doesn't draw")
+	# what each camera draws
+	var sk0 := p.body_gore.skeleton
+	var originals := sk0.get_children().filter(func(c): return c is MeshInstance3D and (c as MeshInstance3D).skin != null and not c.has_meta("first_person_view"))
+	var twins := sk0.get_children().filter(func(c): return c.has_meta("first_person_view"))
+	check(originals.all(func(m): return (m as VisualInstance3D).layers == p.body_render_layer), "the body's own meshes are drawn by other cameras only")
+	check(p.camera.cull_mask & p.body_render_layer == 0 and p.camera.cull_mask & p.first_person_render_layer != 0, "your camera draws the first-person copy instead")
+	var tnames := twins.map(func(t): return String(t.name))
+	check(tnames.has("FirstPerson_Body") and tnames.has("FirstPerson_Body_male_casualsuit03") and tnames.has("FirstPerson_Body_shoes02"), "a first-person copy of the body, clothes and shoes: %s" % [tnames])
+	check(not tnames.any(func(n): return n.contains("Eye") or n.contains("eyebrow") or n.contains("eyelash") or n.contains("short02")), "none of the hair, eyes, brows or lashes")
+	check(twins.all(func(t): return (t as VisualInstance3D).layers == p.first_person_render_layer), "drawn by your camera only")
+	var neck_y := sk0.get_bone_global_rest(sk0.find_bone("neck_01")).origin.y
+	var top := -INF
+	var fb := twins.filter(func(t): return t.name == "FirstPerson_Body")[0] as MeshInstance3D
+	for si in fb.mesh.get_surface_count():
+		var arr := fb.mesh.surface_get_arrays(si)
+		var vv: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		for i in (arr[Mesh.ARRAY_INDEX] as PackedInt32Array):
+			top = maxf(top, vv[i].y)
+	var head_rest_y := sk0.get_bone_global_rest(sk0.find_bone("head")).origin.y
+	check(top < head_rest_y, "with no head: its highest point %.2f m, below the head joint %.2f m (neck %.2f)" % [top, head_rest_y, neck_y])
+	var rig := p.body_anim.weapon
+	var weapons := p.body.get_parent().find_children("*", "VisualInstance3D", true, false).filter(func(v): return rig.rifle.is_ancestor_of(v))
+	check(weapons.size() > 0 and weapons.all(func(v): return (v as VisualInstance3D).layers & p.first_person_render_layer == 0 and (v as VisualInstance3D).layers & 1 != 0),
+			"the body's rifle is drawn for everyone (%d parts)" % weapons.size())
+	check(not p._gun.visible, "and the separate view-model rifle is gone")
+	await frames(3)
+	var eye: Vector3 = sk0.global_transform * rig.eye_sk
+	var headb: Vector3 = sk0.global_transform * sk0.get_bone_global_pose(sk0.find_bone("head")).origin
+	check(p.camera.global_position.distance_to(eye) < 0.02 and p.camera.global_position.distance_to(headb) < 0.2,
+			"the camera is at the body's eye (%.1f cm off; %.1f cm from the head joint)" % [p.camera.global_position.distance_to(eye) * 100, p.camera.global_position.distance_to(headb) * 100])
+	# at the hip the rifle points where you look; aiming, its sight is on the crosshair
+	var fwd := -p.camera.global_basis.z
+	var muzzle_dir: Vector3 = rig.rifle.global_basis.z.normalized()
+	check(muzzle_dir.dot(fwd) > 0.97, "at the hip, the rifle points where you look (%.0f° off)" % rad_to_deg(acos(clampf(muzzle_dir.dot(fwd), -1, 1))))
+	Input.action_press("fps_aim")
+	await physics(45)
+	var sight: Vector3 = rig.rifle.global_transform * WeaponRig.RIFLE_SIGHT
+	var rel := sight - p.camera.global_position
+	var along := rel.dot(-p.camera.global_basis.z)
+	var off_line := (rel - (-p.camera.global_basis.z) * along).length()
+	Input.action_release("fps_aim")
+	check(along > 0.02 and off_line < 0.015, "aiming, the body's rifle sight is on your crosshair (%.1f cm ahead, %.1f cm off the line)" % [along * 100, off_line * 100])
+	await physics(20)
 
 	# --- follows the controller
 	var sk := p.body_gore.skeleton

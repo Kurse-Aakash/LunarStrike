@@ -645,7 +645,8 @@ func _update_states() -> void:
 			elif stance_mode == "crouch":
 				loco_state = "crouch walk" if moving else "crouch idle"
 			elif moving:
-				loco_state = "sprint" if _go == "run" else "walk"
+				# (followed: a fast walk can play the run clip; it's a sprint only when sprinting)
+				loco_state = "sprint" if _go == "run" and (sprint or not follow) else "walk"
 			else:
 				loco_state = "idle"
 			if moving and not (_go in ["walk", "run", "crouch_walk", "prone_crawl"]):

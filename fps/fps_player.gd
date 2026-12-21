@@ -9,8 +9,9 @@
 ## The player has the same physical body as the other characters (`physical_body`): the MakeHuman
 ## model with its GoreComponent (hitboxes, skeleton, organs) and a CharacterAnimator following this
 ## controller. Rounds that hit it (`shot_by`) are traced through its bones and organs like anyone's; the
-## body's medical model is the player's own (`medical`). Your own camera doesn't render the body; when
-## you go down the camera moves to its head, and if you come round you get up again.
+## body's medical model is the player's own (`medical`). In first person (`first_person_body`) you see
+## the body without its head, from its own eye, holding its own rifle; when you go down the camera
+## stays on its head, and if you come round you get up again.
 ##
 ## Input actions are created at startup if the project doesn't define them, so it works as a drop-in.
 class_name FPSPlayer
@@ -50,9 +51,15 @@ extends CharacterBody3D
 @export_file("*.glb", "*.tscn") var body_model := "res://makehuman_male.glb"
 ## Render layer for your own body: your camera doesn't draw it (other cameras do).
 @export_flags_3d_render var body_render_layer: int = 1 << 19
-## Render layer for the first-person rifle on the camera (the view model): other cameras should leave
-## it out of their cull mask, as they see the body's own rifle instead.
+## Render layer for the first-person rifle on the camera (the view model, used only without
+## first_person_body): other cameras should leave it out of their cull mask.
 @export_flags_3d_render var view_model_render_layer: int = 1 << 18
+## See your own body in first person: a copy of it without the head and neck (render layer below,
+## drawn only by your camera), the camera at the body's eye, and the body's own arms and rifle in
+## place of the view model. Off: the body is invisible to you and the view-model rifle is shown.
+@export var first_person_body := true
+## Render layer for that headless copy: other cameras should leave it out (they draw the whole body).
+@export_flags_3d_render var first_person_render_layer: int = 1 << 17
 
 @export_group("Kill cam")
 @export var killcam_enabled := true
@@ -209,15 +216,118 @@ func _build_body() -> void:
 	medical.state_changed.connect(body_gore._on_medical_state)
 	body.add_child(body_gore)
 	camera.cull_mask &= ~body_render_layer
+	if first_person_body:
+		_gun.visible = false          # the body's own rifle instead
+		camera.near = 0.02            # the camera sits in the head: the shoulders and the stock are close
 	for n in root.find_children("*", "VisualInstance3D", true, false):
 		_hide_own(n)
 
 
-## Your own camera doesn't draw your body (or anything later added to it: wounds, its weapons, which
-## the weapon rig puts beside the body under BodyRoot).
+## Which cameras draw what of the body (also for anything added later):
+## - the headless first-person copy: your camera only (first_person_render_layer);
+## - the body itself, its organs, bones and wounds: other cameras only (body_render_layer);
+## - its weapons and their effects (beside the body under BodyRoot): everyone in first person,
+##   else other cameras only.
 func _hide_own(n: Node) -> void:
-	if body and n is VisualInstance3D and body.get_parent().is_ancestor_of(n):
-		(n as VisualInstance3D).layers = body_render_layer
+	if body == null or not n is VisualInstance3D or not body.get_parent().is_ancestor_of(n):
+		return
+	var vi := n as VisualInstance3D
+	if n.has_meta("first_person_view"):
+		vi.layers = first_person_render_layer
+	elif first_person_body and not body.is_ancestor_of(n):
+		pass                                   # weapons: drawn for everyone
+	else:
+		vi.layers = body_render_layer
+
+
+## The body as you see it in first person: each skinned mesh copied without the triangles on the head
+## and neck (hair, eyebrows, eyes and lashes not at all), sharing the skin, the materials and the wound
+## overlay, so wounds show on it too. Rebuilt when a limb is severed (that cuts the meshes).
+func _build_first_person_view() -> void:
+	var sk := body_gore.skeleton
+	for c in sk.get_children():
+		if c.has_meta("first_person_view"):
+			sk.remove_child(c)
+			c.queue_free()
+	var head := {}
+	var stack := [sk.find_bone("neck_01")]
+	while not stack.is_empty():
+		var b: int = stack.pop_back()
+		if b < 0:
+			continue
+		head[b] = true
+		stack.append_array(Array(sk.get_bone_children(b)))
+	for c in sk.get_children():
+		var mi := c as MeshInstance3D
+		if mi == null or mi.skin == null or mi.mesh == null or not mi.visible:
+			continue
+		var twin := _without_head(mi, head, sk)
+		if twin == null:
+			continue
+		twin.name = "FirstPerson_" + mi.name
+		twin.set_meta("first_person_view", true)
+		sk.add_child(twin)
+		twin.skeleton = NodePath("..")
+		twin.transform = mi.transform
+
+
+## A copy of a skinned mesh instance without the triangles whose corners are mostly weighted to the
+## `head` bones (null if nothing is left).
+func _without_head(mi: MeshInstance3D, head: Dictionary, sk: Skeleton3D) -> MeshInstance3D:
+	var head_bind := {}
+	for i in mi.skin.get_bind_count():
+		var b := mi.skin.get_bind_bone(i)
+		if b < 0:
+			b = sk.find_bone(mi.skin.get_bind_name(i))
+		if head.has(b):
+			head_bind[i] = true
+	var am := ArrayMesh.new()
+	var mats := []
+	for si in mi.mesh.get_surface_count():
+		var arrays := mi.mesh.surface_get_arrays(si)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+		var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+		var n := verts.size()
+		if n == 0 or bones.is_empty():
+			continue
+		var k := bones.size() / n
+		var hw := PackedFloat32Array()
+		hw.resize(n)
+		for v in n:
+			var w := 0.0
+			for j in k:
+				if head_bind.has(bones[v * k + j]):
+					w += weights[v * k + j]
+			hw[v] = w
+		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(n))
+		var keep := PackedInt32Array()
+		for t in range(0, idx.size() - 2, 3):
+			if hw[idx[t]] + hw[idx[t + 1]] + hw[idx[t + 2]] < 1.2:     # under 0.4 on average
+				keep.append(idx[t])
+				keep.append(idx[t + 1])
+				keep.append(idx[t + 2])
+		if keep.is_empty():
+			continue
+		arrays[Mesh.ARRAY_INDEX] = keep
+		# keep the custom channels' formats (the wound overlay's data) and the 8-weight skinning
+		var fmt: int = (mi.mesh as ArrayMesh).surface_get_format(si)
+		var flags := Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS if k == 8 else 0
+		for c in 4:
+			var shift := Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT + c * Mesh.ARRAY_FORMAT_CUSTOM_BITS
+			flags |= ((fmt >> shift) & Mesh.ARRAY_FORMAT_CUSTOM_MASK) << shift
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
+		mats.append(mi.get_active_material(si))
+	if am.get_surface_count() == 0:
+		return null
+	var twin := MeshInstance3D.new()
+	twin.mesh = am
+	twin.skin = mi.skin
+	for si in mats.size():
+		twin.set_surface_override_material(si, mats[si])
+	twin.material_overlay = mi.material_overlay
+	twin.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # the body itself casts them
+	return twin
 
 
 ## The body's hitboxes (your own shots and the treatment ray pass through them).
@@ -245,6 +355,10 @@ func _update_body(delta: float) -> void:
 		body_anim.stumble_chance = 0.0
 		body.add_child(body_anim)
 		body_anim.start_following()
+		if first_person_body:
+			body_anim.weapon.shouldered = true
+			_build_first_person_view()
+			body_gore.region_severed.connect(func(_r): _build_first_person_view.call_deferred())
 	body_anim.follow_velocity = velocity
 	body_anim.follow_on_floor = is_on_floor()
 	body_anim.sprint = Input.is_action_pressed("fps_sprint") and velocity.length() > walk_speed + 0.5
@@ -252,6 +366,7 @@ func _update_body(delta: float) -> void:
 	if body_anim.weapon:
 		body_anim.weapon.aiming = Input.is_action_pressed("fps_aim") and is_conscious()
 		body_anim.weapon.aim_dir = -camera.global_basis.z
+		body_anim.weapon.look_pitch = -_pitch       # the body looks up and down with you
 	# Down: the camera goes with the head. Up again: back to the eyes, and the body gets up.
 	var ragdolled: bool = body_gore._ragdolled
 	if ragdolled and not _down:
@@ -300,7 +415,7 @@ func _get_up() -> void:
 	_down = false
 	camera.top_level = false
 	camera.transform = Transform3D()
-	_gun.visible = true
+	_gun.visible = not first_person_body
 	body_anim.revive()
 
 
@@ -455,6 +570,7 @@ func _process(delta: float) -> void:
 		return
 	var aiming := Input.is_action_pressed("fps_aim")
 	camera.fov = lerpf(camera.fov, ads_fov if aiming else _base_fov, minf(delta * 12.0, 1.0))
+	_place_first_person_camera()
 	_gun.position = _gun.position.lerp(Vector3(0.0, -0.105, -0.3) if aiming else Vector3(0.18, -0.17, -0.35), minf(delta * 12.0, 1.0))
 	# Recoil recovers.
 	if _recoil_kick > 0.0:
@@ -586,6 +702,17 @@ func _killcam_active() -> bool:
 	return _busy_killcam != null and is_instance_valid(_busy_killcam)
 
 
+## In first person, the camera at the body's eye (where the weapon rig lines the sights up), and the
+## muzzle (kill cam, effects) at the body's rifle.
+func _place_first_person_camera() -> void:
+	if not first_person_body or body_anim == null or _down or body_anim.weapon == null:
+		return
+	var w := body_anim.weapon
+	if w.eye_sk != Vector3.ZERO:
+		camera.global_position = body_gore.skeleton.global_transform * w.eye_sk
+	muzzle.global_transform = w.muzzle_global()
+
+
 ## Fires one round from the centre of the view. Returns what it hit:
 ## {position, normal, collider, gore (or null), report (internal hits), killcam (bool)}.
 func fire() -> Dictionary:
@@ -593,6 +720,8 @@ func fire() -> Dictionary:
 		return {}
 	_cooldown = fire_interval
 	_flash.light_energy = 6.0
+	if first_person_body and body_anim and body_anim.weapon:
+		body_anim.weapon.fire()       # the body's rifle: flash, case, kick
 	var from := camera.global_position
 	var dir := -camera.global_basis.z
 	# Recoil kicks the view after the round has left.
@@ -639,6 +768,8 @@ func _hit_gore(gore: GoreComponent, hit: Dictionary, dir: Vector3, out: Dictiona
 		get_tree().current_scene.add_child(_busy_killcam)
 		_busy_killcam.play(gore, muzzle.global_position, entry + dir * 0.05, damage,
 				{"ricochet_chance": ricochet_chance, "side": 1.0 if randf() < 0.5 else -1.0, "sever": severs_limbs})
+		if _busy_killcam._cam:       # an outside view: the whole body, not your first-person copy
+			_busy_killcam._cam.cull_mask &= ~(first_person_render_layer | view_model_render_layer)
 		_busy_killcam.finished.connect(func(r): hit_character.emit(gore, r))
 		return
 	# Entry wound, organs and struck bones on the path, cavity cone, fragments out through the exit.
