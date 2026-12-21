@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cnpfvpqa6d0q4"
-path="res://.godot/imported/makehuman_male_male_casualsuit03_normal.png-701b299c85bef1e2de39582323f70078.ctex"
+uid="uid://c40c6sdocd2db"
+path="res://.godot/imported/makehuman_male_male_casualsuit06_normal.png-fe739c6cd7a98c0cf6ec67bb7c0ab036.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "f0e654f1f4e976d4929ecad892860560"
+"md5": "bc8c7a229521bcf0dc289be25164e386"
 }
 
 [deps]
 
-source_file="res://makehuman_male_male_casualsuit03_normal.png"
-dest_files=["res://.godot/imported/makehuman_male_male_casualsuit03_normal.png-701b299c85bef1e2de39582323f70078.ctex"]
+source_file="res://makehuman_male_male_casualsuit06_normal.png"
+dest_files=["res://.godot/imported/makehuman_male_male_casualsuit06_normal.png-fe739c6cd7a98c0cf6ec67bb7c0ab036.ctex"]
 
 [params]
 

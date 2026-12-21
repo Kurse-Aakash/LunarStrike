@@ -9,7 +9,7 @@ and plays a scripted sequence of hits, a dismemberment and a ragdoll death (abou
 
 ```
 python make_male.py makehuman_male.glb \
-    clothes/male_casualsuit03/male_casualsuit03.mhclo clothes/shoes02/shoes02.mhclo \
+    clothes/male_casualsuit06/male_casualsuit06.mhclo clothes/shoes02/shoes02.mhclo \
     Hair:hair/short02/short02.mhclo Eyebrows:eyebrows/eyebrow001/eyebrow001.mhclo \
     Eyelashes:eyelashes/eyelashes01/eyelashes01.mhclo
 ```
@@ -22,7 +22,7 @@ It:
 - bakes the body shape;
 - exports a skinned `.glb`.
 
-Set `SKIN=path/to/skin_diffuse.png` to use a skin texture, and `RENDER=preview.png` to also get a Cycles render.
+He wears `male_casualsuit06` (a white t-shirt and jeans). Set `SKIN=path/to/skin_diffuse.png` to use a skin texture, and `RENDER=preview.png` to also get a Cycles render.
 
 The clothes, hair and skin here came from MakeHuman 1.1's system assets (Ubuntu's `makehuman-data` package).
 That package stores meshes in a compiled `.npz` form; `npz2obj.py` rebuilds the `.obj` files that the `.mhclo` files expect.

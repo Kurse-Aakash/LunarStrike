@@ -113,7 +113,8 @@ and `drop_weapon = false` keeps the rifle slung when it goes down (see `FPSPlaye
 For a first-person body, the weapon rig has: `eye_sk` (the eye the sights line up with, skeleton space:
 put the camera at `skeleton.global_transform * eye_sk`), `shouldered` (the rifle carried in the shoulder
 under the sight line instead of low at the hip), `look_pitch` (radians, down positive: the upper back,
-neck and head bend with the view) and `muzzle_global()`.
+neck and head bend with the view), `sway` (a little bob with the steps, breathing and a trail behind
+turns; 0 for none) and `muzzle_global()`.
 
 The weapon layer is a skeleton modifier after the hit flinch: the weapon's placement comes first (carried
 on the chest at hip ready and when sprinting, but turned mostly with the body's heading, so a crouch or a

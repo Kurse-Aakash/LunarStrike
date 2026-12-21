@@ -27,6 +27,12 @@ var eye_sk := Vector3.ZERO
 ## Looking up or down (radians, down positive): the upper back, neck and head bend with the view, so the
 ## body looks where its eyes do (a first-person player looking down sees past the chest).
 var look_pitch := 0.0
+## A little sway (1 = normal, 0 = none): the weapon bobs with the steps, drifts with the breathing and
+## trails a turn of the view a touch. A quarter of it when aiming.
+var sway := 1.0
+var _sway_phase := 0.0
+var _sway_trail := Vector2.ZERO     # radians: yaw, pitch the weapon trails the aim by
+var _last_aim := Vector3.ZERO
 var _eye_w := 0.0                  # how far the smoothing frame has moved from the chest to the eye
 var _rh_on := 0.0                  # how far each hand is held exactly on its grip (vs smoothed)
 var _lh_on := 0.0
@@ -437,6 +443,7 @@ func _process_modification() -> void:
 		frame = frame.interpolate_with(_frame(eye_sk, _aim_sk(sk)), smoothstep(0.0, 1.0, _eye_w))
 	var held := rifle if weapon == "rifle" else pistol
 	var cur := _filt(weapon, tg.weapon, rate, dt, frame)
+	cur = _sway(sk, cur, dt, loco)
 	if _recoil > 0.0:
 		# the kick is quick on purpose, so it goes on after the smoothing
 		var kick := sin(_recoil * PI) * _recoil
@@ -679,6 +686,35 @@ func _curl(sk: Skeleton3D, side: String, frame: Basis, w: float) -> void:
 			q = q * Basis(lb)
 			var a := (q.inverse() * axis_h).normalized()
 			sk.set_bone_pose_rotation(b, lb * Quaternion(a, angles[i] * w))
+
+
+## The sway (see `sway`), about the eye along the aim, so it reads the same however you hold it.
+func _sway(sk: Skeleton3D, cur: Transform3D, dt: float, loco: String) -> Transform3D:
+	var aim := _aim_sk(sk)
+	# trail a turn of the view: the weapon lags the aim a little, then catches up
+	if _last_aim != Vector3.ZERO and dt > 0.0:
+		var yaw := atan2(aim.x, aim.z) - atan2(_last_aim.x, _last_aim.z)
+		yaw = wrapf(yaw, -PI, PI)
+		var pitch := asin(clampf(aim.y, -1, 1)) - asin(clampf(_last_aim.y, -1, 1))
+		var want := Vector2(clampf(-yaw / dt * 0.02, -0.045, 0.045), clampf(-pitch / dt * 0.02, -0.045, 0.045))
+		_sway_trail = _sway_trail.lerp(want, 1.0 - exp(-dt * 12.0))
+	_last_aim = aim
+	var k := sway * lerpf(1.0, 0.25, _ads)
+	if k <= 0.0 or loco in ["prone", "crawl"] or (animator and animator.override_state != ""):
+		return cur
+	var spd: float = animator.speed if animator else 0.0
+	var m := clampf(spd / 1.5, 0.0, 1.5)
+	_sway_phase += dt * TAU * (0.8 + 0.4 * spd)               # a stride: two steps
+	var t := _clock
+	var off := Vector3(0.004 * m * sin(_sway_phase),                                  # side to side
+			-0.003 * m * (1.0 - cos(2.0 * _sway_phase)) + 0.0015 * sin(t * TAU * 0.25),  # the steps, breathing
+			0.0)
+	var rot := Basis(Vector3(0, 0, 1), deg_to_rad(0.8) * m * sin(_sway_phase))       # a slight roll
+	rot = Basis(Vector3(1, 0, 0), deg_to_rad(0.3) * sin(t * TAU * 0.25) + _sway_trail.y) * rot
+	rot = Basis(Vector3(0, 1, 0), _sway_trail.x) * rot
+	var e := _frame(eye_sk, aim)
+	var q := Quaternion().slerp(rot.get_rotation_quaternion(), k)
+	return e * Transform3D(Basis(q), off * k) * e.affine_inverse() * cur
 
 
 ## The look bend (look_pitch), shared out from the upper back to the head about the body's side-to-side

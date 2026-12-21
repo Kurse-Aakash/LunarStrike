@@ -80,6 +80,8 @@ in follow mode, driven by the controller.
   - The camera sits at the eye the weapon rig lines the sights up with. Aiming puts the body's red-dot
     sight on the crosshair (you look through the open tube at the dot). At the hip the rifle stays in
     the shoulder, 10 cm under the eye and 6 cm to its right, pointing where you look.
+  - A little sway (`WeaponRig.sway`, 1 by default, 0 for none): the rifle bobs with your steps, drifts
+    with your breathing and trails a turn of the view by up to 2.5°, a quarter of it when aiming.
   - The body's upper back, neck and head bend up and down with your view (`WeaponRig.look_pitch`), so
     looking down you see your arms, legs and feet past the rifle, and others see where you look.
   - Your shots still leave from the centre of the view. The body's rifle flashes, ejects and kicks.
