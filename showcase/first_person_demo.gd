@@ -12,6 +12,8 @@ var _events := []
 var _pitch_to := 0.0       # degrees; the view eases toward it
 var _yaw_rate := 0.0       # degrees per second
 var _firing := false
+var _bench_on := false
+var _rows := []            # FPBENCH: the hands and the rifle in the camera's frame, each frame
 
 
 func _ready() -> void:
@@ -51,10 +53,39 @@ func _process(delta: float) -> void:
 			caption.text = e[1]
 			(e[2] as Callable).call()
 	t += delta
+	if OS.get_environment("FPBENCH") != "" and not _bench_on and p.body_anim.weapon:
+		_bench_on = true
+		var sk := p.body_gore.skeleton
+		sk.skeleton_updated.connect(func():
+			var inv := p.camera.global_transform.affine_inverse()
+			var row := [t, caption.text]
+			for b in ["hand_r", "hand_l"]:
+				row.append(inv * (sk.global_transform * sk.get_bone_global_pose(sk.find_bone(b)).origin))
+			row.append(inv * p.body_anim.weapon.rifle.global_position)
+			_rows.append(row))
 	var pitch := rad_to_deg(p._pitch)
 	var step := clampf(_pitch_to - pitch, -90.0 * delta, 90.0 * delta)
 	p.look(Vector2(deg_to_rad(_yaw_rate * delta), -deg_to_rad(step)))
 	if _firing and int(t * 30) % 4 == 0:
 		p.fire()
 	if t > 17.0:
+		if OS.get_environment("FPBENCH") != "":
+			# shake: frame-to-frame change in velocity (second difference), in mm, per part of the film
+			var by := {}
+			for i in range(2, _rows.size()):
+				var cap: String = _rows[i][1]
+				if not by.has(cap):
+					by[cap] = [[], [], []]
+				for k in 3:
+					var a: Vector3 = _rows[i][k + 2]
+					var b: Vector3 = _rows[i - 1][k + 2]
+					var c: Vector3 = _rows[i - 2][k + 2]
+					by[cap][k].append((a - 2.0 * b + c).length() * 1000.0)
+			for cap in by:
+				var line := "%-55s" % cap.left(55)
+				for k in 3:
+					var v: Array = by[cap][k]
+					v.sort()
+					line += "  %s p50 %5.1f p95 %5.1f" % [["hand_r", "hand_l", "rifle"][k], v[v.size() / 2], v[int(v.size() * 0.95)]]
+				print(line)
 		get_tree().quit()

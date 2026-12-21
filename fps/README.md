@@ -83,6 +83,10 @@ in follow mode, driven by the controller.
   - The body's upper back, neck and head bend up and down with your view (`WeaponRig.look_pitch`), so
     looking down you see your arms, legs and feet past the rifle, and others see where you look.
   - Your shots still leave from the centre of the view. The body's rifle flashes, ejects and kicks.
+  - The camera is placed once the body's pose is final for the frame (on `skeleton_updated`), from the
+    same eye the rifle is placed from that frame, so the rifle and hands hold still in your view.
+  - Your shadow: your camera doesn't draw the body, nor so its shadow; a shadow-only copy of the
+    whole body (head too), on layer 18, casts it in your view.
   - Off: the body is invisible to you and the view-model rifle (layer 19) is drawn instead.
 - **Hit like anyone.** `player.shot_by(from, dir, damage)` is how an enemy shoots you. The round is traced
   through your hitboxes, bones and organs exactly as on a target, and carries on through an arm into the

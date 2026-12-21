@@ -259,7 +259,7 @@ func _build_first_person_view() -> void:
 		stack.append_array(Array(sk.get_bone_children(b)))
 	for c in sk.get_children():
 		var mi := c as MeshInstance3D
-		if mi == null or mi.skin == null or mi.mesh == null or not mi.visible:
+		if mi == null or mi.skin == null or mi.mesh == null or not mi.visible or mi.has_meta("first_person_view"):
 			continue
 		var twin := _without_head(mi, head, sk)
 		if twin == null:
@@ -269,6 +269,22 @@ func _build_first_person_view() -> void:
 		sk.add_child(twin)
 		twin.skeleton = NodePath("..")
 		twin.transform = mi.transform
+	# Your shadow: your camera doesn't draw the body (and so not its shadow either), so a shadow-only
+	# copy of all of it, head and hair too, casts it for your view.
+	for c in sk.get_children():
+		var mi := c as MeshInstance3D
+		if mi == null or mi.skin == null or mi.mesh == null or not mi.visible or mi.has_meta("first_person_view"):
+			continue
+		var sh := MeshInstance3D.new()
+		sh.name = "FirstPersonShadow_" + mi.name
+		sh.set_meta("first_person_view", true)
+		sh.set_meta("shadow_only", true)
+		sh.mesh = mi.mesh
+		sh.skin = mi.skin
+		sh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		sk.add_child(sh)
+		sh.skeleton = NodePath("..")
+		sh.transform = mi.transform
 
 
 ## A copy of a skinned mesh instance without the triangles whose corners are mostly weighted to the
@@ -358,6 +374,9 @@ func _update_body(delta: float) -> void:
 		if first_person_body:
 			body_anim.weapon.shouldered = true
 			_build_first_person_view()
+			# the camera goes to the eye once the body's pose is final for the frame (placed earlier it
+			# would be a frame behind the rifle, which is placed from the same eye)
+			body_gore.skeleton.skeleton_updated.connect(_place_first_person_camera)
 			body_gore.region_severed.connect(func(_r): _build_first_person_view.call_deferred())
 	body_anim.follow_velocity = velocity
 	body_anim.follow_on_floor = is_on_floor()
@@ -365,7 +384,7 @@ func _update_body(delta: float) -> void:
 	body_anim.set_stance("crouch" if _crouched else "stand")
 	if body_anim.weapon:
 		body_anim.weapon.aiming = Input.is_action_pressed("fps_aim") and is_conscious()
-		body_anim.weapon.aim_dir = -camera.global_basis.z
+		body_anim.weapon.aim_dir = -_head.global_basis.z
 		body_anim.weapon.look_pitch = -_pitch       # the body looks up and down with you
 	# Down: the camera goes with the head. Up again: back to the eyes, and the body gets up.
 	var ragdolled: bool = body_gore._ragdolled
@@ -570,7 +589,10 @@ func _process(delta: float) -> void:
 		return
 	var aiming := Input.is_action_pressed("fps_aim")
 	camera.fov = lerpf(camera.fov, ads_fov if aiming else _base_fov, minf(delta * 12.0, 1.0))
-	_place_first_person_camera()
+	if body_anim and body_anim.weapon and not _down:
+		# the view as it is this frame (mouse look comes after the physics step)
+		body_anim.weapon.aim_dir = -_head.global_basis.z
+		body_anim.weapon.look_pitch = -_pitch
 	_gun.position = _gun.position.lerp(Vector3(0.0, -0.105, -0.3) if aiming else Vector3(0.18, -0.17, -0.35), minf(delta * 12.0, 1.0))
 	# Recoil recovers.
 	if _recoil_kick > 0.0:

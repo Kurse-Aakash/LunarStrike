@@ -27,6 +27,9 @@ var eye_sk := Vector3.ZERO
 ## Looking up or down (radians, down positive): the upper back, neck and head bend with the view, so the
 ## body looks where its eyes do (a first-person player looking down sees past the chest).
 var look_pitch := 0.0
+var _eye_w := 0.0                  # how far the smoothing frame has moved from the chest to the eye
+var _rh_on := 0.0                  # how far each hand is held exactly on its grip (vs smoothed)
+var _lh_on := 0.0
 const LOOK_SHARE := {"spine_02": 0.12, "spine_03": 0.18, "neck_01": 0.3, "head": 0.4}
 
 var rifle: Node3D
@@ -423,10 +426,17 @@ func _process_modification() -> void:
 	_recoil = maxf(_recoil - dt * 9.0, 0.0)
 	var tg := _targets(sk)
 	# how quickly the hands and the weapon move to a new place: a jab or a throw is quicker
-	var rate: float = {"melee": 55.0, "grenade": 34.0}.get(_action, 24.0)
-	var chest := sk.get_bone_global_pose(sk.find_bone("spine_03"))
+	var rate: float = {"melee": 40.0, "grenade": 26.0, "swap": 18.0}.get(_action, 24.0)
+	# The smoothing's frame: the chest for poses carried on the chest; the eye and the aim for a weapon
+	# held up to the eye (shouldered or aiming), so it goes with the view and the head without lag.
+	var loco: String = animator.loco_state if animator else "idle"
+	var on_eye := (shouldered or aiming) and _action == "" and armed and not loco in ["sprint", "prone", "crawl"]
+	_eye_w = move_toward(_eye_w, 1.0 if on_eye else 0.0, dt * 4.0)
+	var frame := sk.get_bone_global_pose(sk.find_bone("spine_03"))
+	if _eye_w > 0.0:
+		frame = frame.interpolate_with(_frame(eye_sk, _aim_sk(sk)), smoothstep(0.0, 1.0, _eye_w))
 	var held := rifle if weapon == "rifle" else pistol
-	var cur := _filt(weapon, tg.weapon, rate, dt, chest)
+	var cur := _filt(weapon, tg.weapon, rate, dt, frame)
 	if _recoil > 0.0:
 		# the kick is quick on purpose, so it goes on after the smoothing
 		var kick := sin(_recoil * PI) * _recoil
@@ -449,8 +459,14 @@ func _process_modification() -> void:
 	var lh_target: Transform3D = cur * _wrist_T(grip_l)
 	if tg.lh is Transform3D:
 		lh_target = tg.lh
-	_rh = _filt("rh", rh_target, rate, dt, chest)
-	_lh = _filt("lh", lh_target, rate, dt, chest)
+	# A hand on the weapon is exactly on its grip (smoothing it again would let it slide about on the
+	# weapon); the smoothing carries it to and from anywhere else (the pouch, a throw, the holster).
+	var rh_grip: Transform3D = cur * _wrist_T(grip_r)
+	var lh_grip: Transform3D = cur * _wrist_T(grip_l)
+	_rh_on = move_toward(_rh_on, 1.0 if tg.rh == "weapon" else 0.0, dt * 4.0)
+	_lh_on = move_toward(_lh_on, 0.0 if tg.lh is Transform3D else 1.0, dt * 4.0)
+	_rh = _filt("rh", rh_target, rate, dt, frame).interpolate_with(rh_grip, smoothstep(0.0, 1.0, _rh_on))
+	_lh = _filt("lh", lh_target, rate, dt, frame).interpolate_with(lh_grip, smoothstep(0.0, 1.0, _lh_on))
 	_lw = move_toward(_lw, (float(tg.lw) if armed else 0.0), dt * 3.0)
 	_rw = move_toward(_rw, (1.0 if armed else 0.0), dt * 3.0)
 	var turn := _chest_turn(sk)

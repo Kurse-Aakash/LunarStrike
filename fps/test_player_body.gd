@@ -49,13 +49,16 @@ func run() -> void:
 	# what each camera draws
 	var sk0 := p.body_gore.skeleton
 	var originals := sk0.get_children().filter(func(c): return c is MeshInstance3D and (c as MeshInstance3D).skin != null and not c.has_meta("first_person_view"))
-	var twins := sk0.get_children().filter(func(c): return c.has_meta("first_person_view"))
+	var twins := sk0.get_children().filter(func(c): return c.has_meta("first_person_view") and not c.has_meta("shadow_only"))
+	var shadows := sk0.get_children().filter(func(c): return c.has_meta("shadow_only"))
 	check(originals.all(func(m): return (m as VisualInstance3D).layers == p.body_render_layer), "the body's own meshes are drawn by other cameras only")
 	check(p.camera.cull_mask & p.body_render_layer == 0 and p.camera.cull_mask & p.first_person_render_layer != 0, "your camera draws the first-person copy instead")
 	var tnames := twins.map(func(t): return String(t.name))
 	check(tnames.has("FirstPerson_Body") and tnames.has("FirstPerson_Body_male_casualsuit03") and tnames.has("FirstPerson_Body_shoes02"), "a first-person copy of the body, clothes and shoes: %s" % [tnames])
 	check(not tnames.any(func(n): return n.contains("Eye") or n.contains("eyebrow") or n.contains("eyelash") or n.contains("short02")), "none of the hair, eyes, brows or lashes")
 	check(twins.all(func(t): return (t as VisualInstance3D).layers == p.first_person_render_layer), "drawn by your camera only")
+	check(shadows.size() == originals.size() and shadows.all(func(t): return (t as GeometryInstance3D).cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY and (t as VisualInstance3D).layers == p.first_person_render_layer),
+			"and a shadow-only copy of the whole body casts your shadow in your view (%d)" % shadows.size())
 	var neck_y := sk0.get_bone_global_rest(sk0.find_bone("neck_01")).origin.y
 	var top := -INF
 	var fb := twins.filter(func(t): return t.name == "FirstPerson_Body")[0] as MeshInstance3D

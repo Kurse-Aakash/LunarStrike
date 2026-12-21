@@ -144,10 +144,13 @@ sets parameters on it, so nothing playing is restarted:
   the difference in pelvis height and given the push-off's speed, so the pelvis carries straight on up.
 - **Touchdown** is called a frame early (the tree shows a new clip from the next frame), and the landing
   starts where its pelvis is as low as the falling body's will be, so it carries on down into the knees.
-- **Hands and weapon:** each new target (a reload step, a swap, the throw, aiming) is reached through three
-  smoothing stages in the chest's frame: the speed rises and falls smoothly instead of jumping at the
-  start, while the hands still move with the body at once. The IK weights ease in and out. Recoil goes on
-  after the smoothing, so it stays sharp.
+- **Hands and weapon:** each new weapon placement (a reload step, a swap, the throw, aiming) is reached
+  through three smoothing stages: the speed rises and falls smoothly instead of jumping at the start.
+  The stages work in the chest's frame for poses carried on the chest, and in the eye's and aim's frame
+  for a weapon up at the eye (shouldered or aiming), so it goes with the view without lag. A hand on the
+  weapon is held exactly on its grip (smoothing it again let it slide about on the weapon); the
+  smoothing only carries a hand to and from elsewhere (the pouch, a throw, the holster). The IK weights
+  ease in and out. Recoil goes on after the smoothing, so it stays sharp.
 
 `anim/tests/bench_transitions.gd` measures it over a 20 s patrol with a limp coming on: jerk of the head and
 hands, and planted-foot slide. With hard clip switches: head p99 132, max 344; hands max 451; foot slide
