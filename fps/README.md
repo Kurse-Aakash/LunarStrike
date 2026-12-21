@@ -78,9 +78,10 @@ in follow mode, driven by the controller.
   overlay, so wounds show on it, and it's rebuilt when a limb is severed. The body's weapons are drawn
   for everyone. Leave layers 18 and 19 out of any other camera (the kill cam does).
   - The camera sits at the eye the weapon rig lines the sights up with. Aiming brings the body's rifle (the
-    LC-20C, see [`weapons/`](../weapons/README.md)) up under your eye: you look 2.5 cm over its optic,
-    which feeds the helmet; the reticle in the middle of the view is the helmet's. At the hip the rifle stays in
-    the shoulder, 10 cm under the eye and 6 cm to its right, pointing where you look.
+    LC-20C, see [`weapons/`](../weapons/README.md)) tight into the shoulder, pointing where you look, its optic
+    6.5 cm under your eye and 3.5 cm to the right: you don't look through or over the optic, which feeds the
+    helmet; the view zooms and the reticle in the middle of it is the helmet's. At the hip the rifle stays in
+    the shoulder, lower and further right.
   - A little sway (`WeaponRig.sway`, 1 by default, 0 for none): the rifle bobs with your steps, drifts
     with your breathing and trails a turn of the view by up to 2.5°, a quarter of it when aiming.
   - The body's upper back, neck and head bend up and down with your view (`WeaponRig.look_pitch`), so

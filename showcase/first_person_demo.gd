@@ -36,7 +36,7 @@ func _ready() -> void:
 	_at(5.0, "Walking, looking down", func(): Input.action_press("fps_forward"))
 	_at(7.5, "Crouching", func(): Input.action_release("fps_forward"); Input.action_press("fps_crouch"))
 	_at(9.5, "Turning", func(): Input.action_release("fps_crouch"); _pitch_to = -35.0; _yaw_rate = 60.0)
-	_at(11.0, "Aiming down the body's own sights", func(): _yaw_rate = 0.0; _pitch_to = -2.0; Input.action_press("fps_aim"))
+	_at(11.0, "Aiming: the rifle tight in the shoulder, the helmet's reticle (the optic feeds it)", func(): _yaw_rate = 0.0; _pitch_to = -2.0; Input.action_press("fps_aim"))
 	_at(13.0, "Firing", func(): _firing = true)
 	_at(15.0, "Back to the hip", func(): _firing = false; Input.action_release("fps_aim"))
 

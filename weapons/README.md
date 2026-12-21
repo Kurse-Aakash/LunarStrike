@@ -5,7 +5,8 @@
 The rifle. A coilgun: a long shroud over the coil stack with cooling fins on top, a muzzle brake, a
 stick magazine of slugs in a clear case in front of the pistol grip, and a sensor optic on a riser. The
 optic has a laser rangefinder and links to the helmet: its back face is a status screen (rounds, range,
-zoom, charge), not an eyepiece, so aiming you look over it and the helmet draws the reticle.
+zoom, charge), not an eyepiece: aiming, the rifle comes into the shoulder below the eye, nobody looks
+through or over the optic, and the helmet draws the reticle.
 
 - `source/LC-20C_rifle.blend`: the model as supplied (Godot skips the folder: `.gdignore`). Its embedded
   scripts are never run.
@@ -27,7 +28,11 @@ Its geometry in the weapon frame (metres), as `weapon_rig.gd` uses it:
 |---|---|
 | bore | y 0.0595, the muzzle at z 0.548 (`RIFLE_MUZZLE`) |
 | shroud | 6.4 cm across, z -0.163 to 0.512; the butt at z -0.291 |
-| pistol grip | 5 cm wide, raked 19°, its top at the origin; the right hand's wrist in `RIFLE_GRIP_R` |
-| support hand | on the shroud's lower left side, 24 cm ahead of the grip (`RIFLE_FORE_L`) |
+| pistol grip | 5 cm wide, raked 19°, its top at the origin; the right hand in `RIFLE_GRIP_R` (web high on the back, knuckles at the front edge) |
+| support hand | on the shroud's lower left side, the fingers across and under it (`RIFLE_FORE_L`); prone, 15 cm further back |
 | magazine | top at (0, 0.0645, 0.071) (`RIFLE_MAG`), 16 cm long |
-| optic | top at y 0.153; aiming, the eye is on the line 2.5 cm above it (`RIFLE_SIGHT`, y 0.178) |
+| optic | top at y 0.153 (`RIFLE_OPTIC_TOP`); aiming, the eye is 6.5 cm above it and 3.5 cm to its left, off the optic (`RIFLE_SIGHT`, the point 7 cm ahead of the eye) |
+| butt | (0, 0.03, -0.291) (`RIFLE_BUTT`), in the right shoulder when prone |
+
+The fingers close on `RIFLE_SOLIDS` in `weapon_rig.gd`, rounded boxes for the shroud, fins, pistol grip,
+magazine, magazine well and stock.

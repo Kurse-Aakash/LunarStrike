@@ -89,8 +89,15 @@ func run() -> void:
 	var rel := sight - p.camera.global_position
 	var along := rel.dot(-p.camera.global_basis.z)
 	var off_line := (rel - (-p.camera.global_basis.z) * along).length()
+	var aim_dir: Vector3 = rig.rifle.global_basis.z.normalized()
+	var optic: Vector3 = rig.rifle.global_transform * WeaponRig.RIFLE_OPTIC_TOP - p.camera.global_position
+	var optic_off := (optic - (-p.camera.global_basis.z) * optic.dot(-p.camera.global_basis.z)).length()
+	var aimed_ok := aim_dir.dot(-p.camera.global_basis.z) > cos(deg_to_rad(1.5))
+	var reticle_on: bool = p._reticle.visible
 	Input.action_release("fps_aim")
-	check(along > 0.02 and off_line < 0.015, "aiming, the body's rifle sight is on your crosshair (%.1f cm ahead, %.1f cm off the line)" % [along * 100, off_line * 100])
+	check(along > 0.02 and off_line < 0.015 and aimed_ok, "aiming, the body's rifle comes into the shoulder pointing where you look (%.1f° off)" % rad_to_deg(acos(clampf(aim_dir.dot(-p.camera.global_basis.z), -1, 1))))
+	check(optic_off > 0.06, "you don't look through or over the optic: it's %.1f cm off your line of sight" % (optic_off * 100))
+	check(reticle_on, "the helmet draws the reticle")
 	await physics(20)
 
 	# --- follows the controller
