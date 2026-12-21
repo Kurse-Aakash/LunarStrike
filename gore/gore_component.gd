@@ -111,6 +111,8 @@ const EXCLUDE_KEYWORDS := [
 ## Bone fragments blown out of the body collide with the ground and lie there (true), or pass through
 ## it and are freed a few seconds later (false: nothing piles up, and they cost no physics contacts).
 @export var bone_fragments_land := false
+## Scales the bone fragments' horizontal speed out of the exit (1 = 3 to 8 m/s along the shot).
+@export_range(0.0, 1.0) var fragment_horizontal_speed := 0.35
 @export var max_active_bleeds := 12
 ## Torn skin, clothing and tissue at bullet wounds (GoreTearout).
 @export var show_tearout := true

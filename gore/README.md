@@ -304,7 +304,7 @@ How the shot is resolved:
 - **Bones break only when the direct path strikes them.** A bone that only reaches into the cone stays
   whole. A struck bone swaps to its pre-baked fracture, and its splinters, with any of its fragments that
   lie inside the cone, are blown out through the exit as debris that tumbles out and falls on through
-  the floor, freed 3 s later (`bone_fragments_land = true` on the GoreComponent makes them land and lie
+  the floor (sideways at 1 to 2.8 m/s, `fragment_horizontal_speed` 0.35 of the full 3 to 8 m/s), freed 3 s later (`bone_fragments_land = true` on the GoreComponent makes them land and lie
   there instead, for `debris_lifetime`). A round between the ribs throws no fragments.
 - **The wounds:** the entry, then the exit (an avulsion in the medical model when bone was struck).
 

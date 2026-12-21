@@ -376,6 +376,8 @@ func run() -> void:
 			if ((frags[i] as Node3D).global_position - p0[i]).dot(sdir) > 0.05:
 				outward += 1
 		check(outward >= frags.size() * 0.6, "fragments fly out along the shot (%d of %d)" % [outward, frags.size()])
+		var fast := frags.filter(func(f): return is_instance_valid(f) and Vector2((f as RigidBody3D).linear_velocity.x, (f as RigidBody3D).linear_velocity.z).length() > 8.0 * gore.fragment_horizontal_speed + 0.01)
+		check(fast.is_empty(), "fragments leave at most %.1f m/s sideways" % (8.0 * gore.fragment_horizontal_speed))
 		for i in 120:
 			await physics_frame
 		var below := frags.filter(func(f): return is_instance_valid(f) and (f as Node3D).global_position.y < -0.5)

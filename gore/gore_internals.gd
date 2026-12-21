@@ -675,7 +675,10 @@ static func _eject(gore: GoreComponent, cmi: MeshInstance3D, centre: Vector3, di
 	piece.global_transform = cmi.global_transform
 	cmi.visible = false   # it left the body
 	var spread := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.35
-	body.linear_velocity = (dir.normalized() + spread).normalized() * randf_range(3.0, 8.0) + Vector3.UP * 0.6
+	var v := (dir.normalized() + spread).normalized() * randf_range(3.0, 8.0) + Vector3.UP * 0.6
+	v.x *= gore.fragment_horizontal_speed     # mostly a spray out of the wound, not a long throw
+	v.z *= gore.fragment_horizontal_speed
+	body.linear_velocity = v
 	body.angular_velocity = Vector3(randf_range(-25, 25), randf_range(-25, 25), randf_range(-25, 25))
 	if not gore.bone_fragments_land:
 		gore._free_later(body, FRAGMENT_FALL_TIME)   # well below the floor by then
