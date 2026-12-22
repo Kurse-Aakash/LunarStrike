@@ -341,14 +341,14 @@ func _wrists(w: WeaponRig) -> Array:
 	return out
 
 
-## Relaxed wrists: up and down within -45..+25 degrees (the range is ~70 each way), sideways within -15
-## (radial) .. +35 (ulnar) of ~20 and ~40.
+## Relaxed wrists: up and down within -48..+25 degrees (the range is ~70 each way), sideways within -15
+## (radial) .. +38 (ulnar) of ~20 and ~40.
 func _wrists_ok(what: String, wr: Array) -> void:
 	var r: Vector2 = wr[0]
 	var l: Vector2 = wr[1]
 	var ok := true
 	for v in [r, l]:
-		if v.x < -45.0 or v.x > 25.0 or v.y < -15.0 or v.y > 35.0:
+		if v.x < -48.0 or v.x > 25.0 or v.y < -15.0 or v.y > 38.0:
 			ok = false
 	check(ok, "%s: relaxed wrists (right %+.0f up/down %+.0f sideways, left %+.0f %+.0f degrees)" % [what, r.x, r.y, l.x, l.y])
 

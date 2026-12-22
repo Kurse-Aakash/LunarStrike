@@ -47,6 +47,7 @@ var _solid_inv := []
 var _blade_w := 0.0                # 0..1: the rifle up in the shoulder (the chest turned, see _blade)
 var _prone_w := 0.0
 var relax_hands := true
+var relax_support := true
 var prone_grip: Array = RIFLE_PRONE_L       # the support hand's grip prone            # settle the hands on their grips where the wrists are easiest (see _relax_grip)
 var _grip_last := {}
 var _tips := {}                    # each hand's finger joints and tips as last closed, in the rifle's frame
@@ -94,12 +95,11 @@ const RIFLE_SCENE := preload("res://weapons/lc20c.glb")
 # The right hand on the pistol grip: the web high on its back, the palm along its right side, the knuckles at
 # its front edge (found by search on the skinned mesh: the palm and fingers on the grip, not into it).
 const RIFLE_GRIP_R := [Vector3(-0.0690, -0.0294, -0.1080), Vector3(0.0993, -0.0174, 0.9949), Vector3(0.9801, -0.1712, -0.1008)]   # wrist, fingers, palm
-# The support hand on the shroud (6.4 cm across, its axis at y 0.0595): the palm against its lower left side
-# (30 degrees round from underneath), the fingers 30 degrees across it so they wrap under to the right side
-# (they close until they meet it: see _curl), the thumb along the left. Found by search on the skinned mesh
-# over the hip and aimed poses: nothing into the rifle, the wrist least bent. Prone (RIFLE_PRONE_L) the hand
-# is back by the magazine and further under (15 degrees round), so the elbow rests on the floor.
-const RIFLE_FORE_L := [Vector3(0.0587, 0.0178, 0.1980), Vector3(-0.4330, -0.2500, 0.8660), Vector3(-0.5000, 0.8660, -0.0000)]
+# The support hand on the shroud (6.4 cm across, its axis at y 0.0595): the palm cupped under its lower left
+# side (55 degrees round from underneath), the fingers 50 degrees across it, closing round under it to the
+# right side (see _curl), the thumb along the left. Prone (RIFLE_PRONE_L) the hand is back by the magazine
+# and further under (15 degrees round), so the elbow rests on the floor.
+const RIFLE_FORE_L := [Vector3(0.0743, 0.0636, 0.2514), Vector3(-0.4394, -0.6275, 0.6428), Vector3(-0.8192, 0.5736, -0.0000)]
 const RIFLE_PRONE_L := [Vector3(0.0459, 0.0040, 0.1080), Vector3(-0.4830, -0.1294, 0.8660), Vector3(-0.2588, 0.9659, -0.0000)]
 # Aiming you don't look through or over the optic: it feeds the helmet, which draws the reticle; the rifle
 # comes into the shoulder pocket (AIM_POCKET). RIFLE_SIGHT is where the view-model rifle (when the body isn't
@@ -550,7 +550,7 @@ func _process_modification() -> void:
 	if weapon == "rifle" and relax_hands:
 		if tg.rh == "weapon":
 			grip_r = _relax_grip(sk, "r", cur, grip_r, pole_r, floor_y, dt)
-		if not (tg.lh is Transform3D):
+		if not (tg.lh is Transform3D) and relax_support:
 			grip_l = _relax_grip(sk, "l", cur, grip_l, pole_l, floor_y, dt)
 
 	grip_r_now = grip_r
@@ -873,8 +873,8 @@ func _relax_grip(sk: Skeleton3D, side: String, cur: Transform3D, grip: Array, po
 	# A step of local search each frame from where the hand is (a grid every frame cost ~30 ms): it, and
 	# a step each way in each freedom; the hand moves to the best if that is clearly better.
 	var now: Vector3 = _elbow_p.get(key, Vector3.ZERO)
-	var lo := Vector3(-16.0, -32.0 if side == "l" else 0.0, -0.08 if side == "l" else 0.0)
-	var hi := Vector3(16.0, 16.0 if side == "l" else 0.0, 0.16 if side == "l" else 0.0)
+	var lo := Vector3(-16.0, 0.0, -0.08 if side == "l" else 0.0)
+	var hi := Vector3(16.0, 0.0, 0.16 if side == "l" else 0.0)
 	if side == "r" and _prone_w > 0.5:
 		# (prone, the right hand turned back further lays the trigger finger into the magazine well)
 		lo.x = -8.0
@@ -1006,8 +1006,28 @@ func _curl(sk: Skeleton3D, side: String, frame: Basis, w: float) -> void:
 			var least := [-0.25, -0.1, -0.1] if f != "thumb" else [-1.0, -0.8, -0.5]
 			var parent_g := sk.get_bone_global_pose(sk.get_bone_parent(bones[0]))
 			var tip_len := (sk.get_bone_pose_position(bones[2]) as Vector3).length() * 0.9
-			# each joint closes, the rest of the finger straight past it, until the finger touches
-			for i in 3:
+			# The support fingers wrap the shroud like a hand round a bar: each joint closes until the
+			# next joint (the fingertip, for the last) meets it, so each bone lies along it; if that
+			# leaves some later part in it, the base backs off a little and the rest close again.
+			var wrapped := false
+			if side == "l" and f != "thumb":
+				var wmost := [1.6, 1.6, 1.2]
+				var cap: float = wmost[0]
+				var wa: Array = angles.duplicate()
+				for attempt in 6:
+					for i in 3:
+						wa[i] = _close_to_next(sk, bones, base, axes, wa, parent_g, tip_len, i, cap if i == 0 else wmost[i], least[i])
+					if _finger_clear(sk, bones, base, axes, wa, parent_g, tip_len, 0):
+						wrapped = true
+						angles = wa
+						# (a finger that closed all the way without meeting the shroud would make a fist
+						# beside it: it curls loosely instead, as a hand at rest does)
+						if is_equal_approx(wa[0], wmost[0]) and is_equal_approx(wa[1], wmost[1]):
+							angles = [0.85, 0.9, 0.55]
+						break
+					cap = maxf(wa[0] - 0.12, least[0])
+			# otherwise each joint closes, the rest of the finger straight past it, until the finger touches
+			for i in (0 if wrapped else 3):
 				var trial: Array = angles.duplicate()
 				for k in range(i, 3):
 					trial[k] = 0.0
@@ -1050,6 +1070,39 @@ func _curl(sk: Skeleton3D, side: String, frame: Basis, w: float) -> void:
 
 func tip_len_f(sk: Skeleton3D, b3: int) -> float:
 	return (sk.get_bone_pose_position(b3) as Vector3).length() * 0.9
+
+
+## The most joint `i` closes (up to `most`, down to `least`) with the point just past it (the next joint,
+## or the fingertip) clear of the rifle.
+func _close_to_next(sk: Skeleton3D, bones: Array, base: Array, axes: Array, angles: Array, parent_g: Transform3D, tip_len: float, i: int, most: float, least: float) -> float:
+	var trial: Array = angles.duplicate()
+	for k in range(i + 1, 3):
+		trial[k] = 0.0
+	trial[i] = most
+	if _next_clear(sk, bones, base, axes, trial, parent_g, tip_len, i):
+		return most
+	var lo := least
+	var hi := most
+	trial[i] = lo
+	if not _next_clear(sk, bones, base, axes, trial, parent_g, tip_len, i):
+		return least
+	for it in 7:
+		trial[i] = (lo + hi) * 0.5
+		if _next_clear(sk, bones, base, axes, trial, parent_g, tip_len, i):
+			lo = trial[i]
+		else:
+			hi = trial[i]
+	return lo
+
+
+## Whether the point just past joint `i` (the next joint, or the fingertip) is clear of the rifle.
+func _next_clear(sk: Skeleton3D, bones: Array, base: Array, axes: Array, angles: Array, parent_g: Transform3D, tip_len: float, i: int) -> bool:
+	var g := parent_g
+	for k in mini(i + 2, 3):
+		g = g * Transform3D(Basis((base[k] as Quaternion) * Quaternion(axes[k], angles[k])), sk.get_bone_pose_position(bones[k]))
+	if i < 2:
+		return _solid_dist(_contact_T * g.origin) >= FINGER_RADIUS
+	return _solid_dist(_contact_T * (g * Vector3(0, tip_len, 0))) >= FINGER_RADIUS * 0.85
 
 
 ## Whether a finger, its joints turned by `angles` (forward kinematics from its parent), keeps clear of the

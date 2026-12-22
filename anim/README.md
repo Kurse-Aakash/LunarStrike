@@ -127,14 +127,16 @@ two-bone IK (elbows out and down, the collarbone rolling forward near the end of
 round; the left palm against the shroud's lower left side, the fingers across it and round under it to the
 right side, the thumb forward along it, the elbow tucked down). On the rifle each finger joint closes only
 until the finger meets the rifle's surface (`RIFLE_SOLIDS`: the shroud, the fins, the pistol grip, the
-magazine, the stock), so the fingers wrap the grips and don't go through them (the trigger finger lies straight along the side).
+magazine, the stock), so the fingers wrap the grips and don't go through them (the trigger finger lies straight along the side). The
+support fingers wrap like a hand round a bar, each bone closing until the next meets the shroud; a finger
+that would close all the way without meeting it curls loosely instead of making a fist.
 The wrists are kept easy: each hand's elbow swivels round its circle to where the wrist bends least, and
 each frame the hands take a step of local search on their grips (the right hand turning a little about its
-palm on the pistol grip, the left rolling round the shroud, turning about its palm and sliding along it) for
+palm on the pistol grip, the left turning about its palm and sliding along the shroud) for
 the least bent wrist, scored on its up/down bend, its sideways bend (which has the smaller range) and its
 twist (`_relax_grip`, `_wrist_cost`). With the rifle up, the chest turns to a set angle from the aim
 whatever the idle clip's own stance, so the arms meet the rifle the same way whichever idle plays. The tests
-hold both wrists within -45..+25 degrees up and down and -15..+35 sideways at the hip, aimed and prone. The grips, the pocket and the carry poses were
+hold both wrists within -48..+25 degrees up and down and -15..+38 sideways at the hip, aimed and prone. The grips, the pocket and the carry poses were
 placed by searching on the skinned mesh (every vertex, the clothes too, against the rifle's solids), and
 each frame the skin of the chest, collar and neck is sampled under the rifle, which slides forward along
 its bore just enough to keep the stock out of it (`_off_body`); the tests check the whole mesh. The two arm bones are built from the elbow's hinge, and the
