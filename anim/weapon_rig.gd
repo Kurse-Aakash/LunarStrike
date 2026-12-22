@@ -46,6 +46,13 @@ var _contact_l := false
 var _solid_inv := []
 var _blade_w := 0.0                # 0..1: the rifle up in the shoulder (the chest turned, see _blade)
 var _prone_w := 0.0
+var relax_hands := true
+var prone_grip: Array = RIFLE_PRONE_L       # the support hand's grip prone            # settle the hands on their grips where the wrists are easiest (see _relax_grip)
+var _grip_last := {}
+var _tips := {}                    # each hand's finger joints and tips as last closed, in the rifle's frame
+var _elbow_p := {}                 # the eased elbow swivel and grip turn per arm (see _elbow_dir, _relax_grip)
+var grip_r_now: Array = RIFLE_GRIP_R   # the grips as settled this frame
+var grip_l_now: Array = RIFLE_FORE_L
 var _push_want := 0.0
 var _body_tick := 0
 var _push := 0.0                   # how far the rifle is slid forward to keep it out of the chest
@@ -86,13 +93,14 @@ var _swap_to := ""
 const RIFLE_SCENE := preload("res://weapons/lc20c.glb")
 # The right hand on the pistol grip: the web high on its back, the palm along its right side, the knuckles at
 # its front edge (found by search on the skinned mesh: the palm and fingers on the grip, not into it).
-const RIFLE_GRIP_R := [Vector3(-0.063, 0.015, -0.110), Vector3(0, -0.5076, 0.8616), Vector3(0.9801, -0.1712, -0.1008)]   # wrist, fingers, palm
+const RIFLE_GRIP_R := [Vector3(-0.0690, -0.0294, -0.1080), Vector3(0.0993, -0.0174, 0.9949), Vector3(0.9801, -0.1712, -0.1008)]   # wrist, fingers, palm
 # The support hand on the shroud (6.4 cm across, its axis at y 0.0595): the palm against its lower left side
-# (55 degrees round from underneath), the fingers 50 degrees across it so they wrap under to the right side
-# (the fingers close until they meet it: see _curl), the thumb along the left. Found by search: the wrist's
-# twist stays near what the captured motion shows (~-45 degrees); the wrist then set off the shroud
-# so the skinned palm rests on it rather than in it.
-const RIFLE_FORE_L := [Vector3(0.0907, 0.0522, 0.2554), Vector3(-0.4394, -0.6275, 0.6428), Vector3(-0.8192, 0.5736, -0.0000)]
+# (30 degrees round from underneath), the fingers 30 degrees across it so they wrap under to the right side
+# (they close until they meet it: see _curl), the thumb along the left. Found by search on the skinned mesh
+# over the hip and aimed poses: nothing into the rifle, the wrist least bent. Prone (RIFLE_PRONE_L) the hand
+# is back by the magazine and further under (15 degrees round), so the elbow rests on the floor.
+const RIFLE_FORE_L := [Vector3(0.0587, 0.0178, 0.1980), Vector3(-0.4330, -0.2500, 0.8660), Vector3(-0.5000, 0.8660, -0.0000)]
+const RIFLE_PRONE_L := [Vector3(0.0459, 0.0040, 0.1080), Vector3(-0.4830, -0.1294, 0.8660), Vector3(-0.2588, 0.9659, -0.0000)]
 # Aiming you don't look through or over the optic: it feeds the helmet, which draws the reticle; the rifle
 # comes into the shoulder pocket (AIM_POCKET). RIFLE_SIGHT is where the view-model rifle (when the body isn't
 # drawn in first person) is held 7 cm in front of the eye: the optic's top 6.5 cm under it, 3.5 cm right.
@@ -113,9 +121,6 @@ var RIFLE_SOLIDS := [
 	[Transform3D(Basis(), Vector3(0, 0.1382, -0.023)), Vector3(0.018, 0.015, 0.065), 0.004],     # optic
 	[Transform3D(Basis(), Vector3(0, 0.109, -0.018)), Vector3(0.016, 0.0142, 0.05), 0.003],      # riser
 ]
-# Prone the support hand holds the shroud this much further back (just ahead of the magazine): at the
-# standing grip the left arm, a shoulder's width away from the rifle, would be out straight.
-const PRONE_SUPPORT_BACK := 0.18
 # Prone with the rifle the chest comes down this much (the captured prone is propped up on straight arms;
 # on the elbows, with the hands on a rifle at the shoulder, the elbows couldn't reach the floor).
 const PRONE_CHEST_DROP := 0.105
@@ -529,7 +534,27 @@ func _process_modification() -> void:
 	var grip_r: Array = RIFLE_GRIP_R if weapon == "rifle" else PISTOL_GRIP_R
 	var grip_l: Array = support_grip if weapon == "rifle" else PISTOL_SUPPORT_L
 	if weapon == "rifle" and _prone_w > 0.0:
-		grip_l = [(grip_l[0] as Vector3) + Vector3(0, 0, -PRONE_SUPPORT_BACK * smoothstep(0.0, 1.0, _prone_w)), grip_l[1], grip_l[2]]
+		var pw := smoothstep(0.0, 1.0, _prone_w)
+		grip_l = [(grip_l[0] as Vector3).lerp(prone_grip[0], pw), (grip_l[1] as Vector3).slerp((prone_grip[1] as Vector3).normalized(), pw),
+				(grip_l[2] as Vector3).slerp((prone_grip[2] as Vector3).normalized(), pw)]
+	# prone, the elbows rest on the floor
+	var floor_y := NAN
+	if _prone_w > 0.0:
+		var hp := _holder().global_position
+		floor_y = (sk.global_transform.affine_inverse() * hp).y + ELBOW_RADIUS
+	var turn := _chest_turn(sk)
+	var pole_r := turn * Vector3(-1, -0.7, -0.35)
+	var pole_l := turn * support_pole
+	# Each hand settles on its grip where its wrist is easiest (see _relax_grip): the right hand turns a
+	# little about its palm on the pistol grip, the left rolls round the shroud and turns about its palm.
+	if weapon == "rifle" and relax_hands:
+		if tg.rh == "weapon":
+			grip_r = _relax_grip(sk, "r", cur, grip_r, pole_r, floor_y, dt)
+		if not (tg.lh is Transform3D):
+			grip_l = _relax_grip(sk, "l", cur, grip_l, pole_l, floor_y, dt)
+
+	grip_r_now = grip_r
+	grip_l_now = grip_l
 	# the hands' targets
 	var rh_target: Transform3D = cur * _wrist_T(grip_r)
 	var rh_free := false
@@ -556,15 +581,9 @@ func _process_modification() -> void:
 	_contact_T = cur.affine_inverse() if weapon == "rifle" else Transform3D()
 	_contact_r = weapon == "rifle" and _rh_on > 0.5
 	_contact_l = weapon == "rifle" and tg.rh == "weapon"      # (on the shroud, or at the magazine in a reload)
-	var turn := _chest_turn(sk)
 	# the IK weights ease in and out (a linear ramp starts and stops the arm with a jolt)
-	# prone, the elbows rest on the floor
-	var floor_y := NAN
-	if _prone_w > 0.0:
-		var hp := _holder().global_position
-		floor_y = (sk.global_transform.affine_inverse() * hp).y + ELBOW_RADIUS
-	_solve_arm(sk, "r", _rh, turn * Vector3(-1, -0.7, -0.35), smoothstep(0.0, 1.0, _rw), not rh_free, floor_y, _prone_w)
-	_solve_arm(sk, "l", _lh, turn * support_pole, smoothstep(0.0, 1.0, _lw), true, floor_y, _prone_w)
+	_solve_arm(sk, "r", _rh, pole_r, smoothstep(0.0, 1.0, _rw), not rh_free, floor_y, _prone_w, weapon == "rifle" and tg.rh == "weapon")
+	_solve_arm(sk, "l", _lh, pole_l, smoothstep(0.0, 1.0, _lw), true, floor_y, _prone_w, weapon == "rifle" and not (tg.lh is Transform3D))
 	if _ads > 0.01 and _rw > 0.5:
 		_cheek(sk, _ads)
 	# where the weapons are drawn
@@ -678,7 +697,7 @@ func _filt(key: String, target: Transform3D, rate: float, dt: float, frame: Tran
 # ------------------------------------------------------------------------------------------- IK
 ## Two-bone IK for one arm: the wrist to `target` (position and hand frame), the elbow toward `pole`,
 ## weighted against the animation by w. `set_hand`: also turn the hand to the target's frame.
-func _solve_arm(sk: Skeleton3D, side: String, target: Transform3D, pole: Vector3, w: float, set_hand: bool, floor_y := NAN, floor_w := 0.0) -> void:
+func _solve_arm(sk: Skeleton3D, side: String, target: Transform3D, pole: Vector3, w: float, set_hand: bool, floor_y := NAN, floor_w := 0.0, relax := false) -> void:
 	if w <= 0.001:
 		return
 	var ua := sk.find_bone("upperarm_" + side)
@@ -715,22 +734,16 @@ func _solve_arm(sk: Skeleton3D, side: String, target: Transform3D, pole: Vector3
 	p = p.normalized()
 	var a := (l1 * l1 - l2 * l2 + d * d) / (2.0 * d)
 	var h := sqrt(maxf(l1 * l1 - a * a, 0.0))
-	if not is_nan(floor_y) and floor_w > 0.0 and h > 0.01:
-		# the elbow on the floor: where the elbow's circle (about the shoulder-wrist line) meets the
-		# floor, on the pole's side; the circle's lowest point if it doesn't reach
-		var C := S + u * a
-		var down := Vector3.DOWN - u * Vector3.DOWN.dot(u)
-		if down.length() > 1e-4:
-			var e1 := down.normalized()
-			var e2 := u.cross(e1)
-			var want := floor_y - C.y
-			# y(t) = C.y + h (cos t e1.y + sin t e2.y); e1.y < 0, e2.y = 0 (e2 is level)
-			var c := want / (h * e1.y) if absf(e1.y) > 1e-4 else 1.0
-			var t := acos(clampf(c, -1.0, 1.0))
-			var pf := e1 * cos(t) + e2 * sin(t)
-			var pb := e1 * cos(t) - e2 * sin(t)
-			var on_floor := pf if pf.dot(p) >= pb.dot(p) else pb
-			p = p.slerp(on_floor.normalized(), floor_w).normalized()
+	var best := _elbow_dir(side, S, T, l1, l2, pole, floor_y, floor_w, target.basis if relax else Basis(), relax, 2)
+	var want_p: Vector3 = best[0]
+	# (eased: the best swivel can jump between two near-equal elbows)
+	var key := "swivel_" + side
+	if not _elbow_p.has(key) or not relax:
+		_elbow_p[key] = want_p
+	else:
+		_elbow_p[key] = (_elbow_p[key] as Vector3).slerp(want_p, 0.25).normalized()
+	p = (_elbow_p[key] as Vector3)
+	p = (p - u * p.dot(u)).normalized() if (p - u * p.dot(u)).length() > 1e-4 else p
 	var E := S + u * a + p * h
 	var W := S + u * d
 	# Both arm bones from the elbow's hinge: each bone along its segment, its hinge axis across the
@@ -764,6 +777,159 @@ func _solve_arm(sk: Skeleton3D, side: String, target: Transform3D, pole: Vector3
 	sk.set_bone_global_pose(ha, Transform3D(hb, W))
 	if set_hand:
 		_curl(sk, side, target.basis, w)
+
+
+## The elbow's direction off the shoulder-wrist line: toward the pole; prone, where its circle meets the floor;
+## with `relax`, swivelled round the circle (up to 90 degrees either way) to where the wrist, holding the
+## hand frame `hand` (columns palm, fingers, third), is bent least. Returns [direction, wrist cost].
+func _elbow_dir(side: String, S: Vector3, T: Vector3, l1: float, l2: float, pole: Vector3, floor_y: float, floor_w: float, hand: Basis, relax: bool, coarse := 1) -> Array:
+	var d := clampf(S.distance_to(T), absf(l1 - l2) + 0.001, l1 + l2 - 0.001)
+	var u := (T - S).normalized()
+	var p := pole - u * pole.dot(u)
+	if p.length() < 1e-4:
+		p = u.cross(Vector3.RIGHT)
+	p = p.normalized()
+	var a := (l1 * l1 - l2 * l2 + d * d) / (2.0 * d)
+	var h := sqrt(maxf(l1 * l1 - a * a, 0.0))
+	var C := S + u * a
+	if not is_nan(floor_y) and floor_w > 0.0 and h > 0.01:
+		# the elbow on the floor: where the elbow's circle (about the shoulder-wrist line) meets the
+		# floor, on the pole's side; the circle's lowest point if it doesn't reach
+		var down := Vector3.DOWN - u * Vector3.DOWN.dot(u)
+		if down.length() > 1e-4:
+			var e1 := down.normalized()
+			var e2 := u.cross(e1)
+			var want := floor_y - C.y
+			# y(t) = C.y + h (cos t e1.y + sin t e2.y); e1.y < 0, e2.y = 0 (e2 is level)
+			var c := want / (h * e1.y) if absf(e1.y) > 1e-4 else 1.0
+			var t := acos(clampf(c, -1.0, 1.0))
+			var pf := e1 * cos(t) + e2 * sin(t)
+			var pb := e1 * cos(t) - e2 * sin(t)
+			var on_floor := pf if pf.dot(p) >= pb.dot(p) else pb
+			if relax:
+				# of the two places the elbow meets the floor, the one easier on the wrist
+				var cf := _wrist_cost(side, S, C + pf * h, T, hand) + (0.0 if pf.dot(p) >= pb.dot(p) else 0.3)
+				var cb := _wrist_cost(side, S, C + pb * h, T, hand) + (0.0 if pb.dot(p) > pf.dot(p) else 0.3)
+				on_floor = pf if cf <= cb else pb
+			p = p.slerp(on_floor.normalized(), floor_w).normalized()
+		# (an elbow that can't reach the floor from this grip costs too)
+		var lift := maxf((C + p * h).y - floor_y - 0.01, 0.0) / 0.02
+		return [p, _wrist_cost(side, S, C + p * h, T, hand) + lift * lift if relax else 0.0]
+	if not relax:
+		return [p, 0.0]
+	var best_p := p
+	var best_c := INF
+	for i in range(-9, 10, coarse):
+		var sw := deg_to_rad(10.0 * i)
+		var pi := p.rotated(u, sw)
+		var c := _wrist_cost(side, S, C + pi * h, T, hand) + 0.25 * sw * sw
+		if c < best_c:
+			best_c = c
+			best_p = pi
+	return [best_p, best_c]
+
+
+## How bent a wrist is when the forearm runs elbow E to wrist W and the hand holds the frame `hand`
+## (columns palm normal, fingers, third): 0 at a slight extension and a slight ulnar lean (the relaxed
+## grip), growing with the square of each angle past it; sideways bending counts double (it has the
+## smaller range: ~20 degrees radial, ~30 ulnar, against ~70 each way up and down).
+func _wrist_cost(side: String, S: Vector3, E: Vector3, W: Vector3, hand: Basis) -> float:
+	var d := (W - E).normalized()
+	var n := hand.x.normalized()
+	var f := hand.y.normalized()
+	var t := n.cross(f)
+	var flex := atan2(-d.dot(n), d.dot(f))
+	var dev := atan2(-d.dot(t), d.dot(f)) * (1.0 if side == "r" else -1.0)    # + ulnar
+	var fc := (flex + deg_to_rad(10.0)) / deg_to_rad(30.0)
+	var dc := (dev - deg_to_rad(5.0)) / deg_to_rad(12.0)
+	# and the hand's turn about the forearm (shared by the forearm and the wrist, see _solve_arm): from
+	# the forearm as the elbow's hinge leaves it, untwisted, to the palm wanted
+	var hn := (E - S).cross(W - E)
+	var tc := 0.0
+	if hn.length() > 1e-5:
+		var lb := _bone_frame(d, hn.normalized(), Vector3(0.99, 0.0, 0.16 if side == "l" else -0.16).normalized())
+		var rest_rel := (_rest["lowerarm_" + side] as Transform3D).basis.inverse() * (_rest["hand_" + side] as Transform3D).basis
+		var palm_local := (_rest["hand_" + side] as Transform3D).basis.inverse() * _rest_palm(side).x
+		var p0 := lb * rest_rel * palm_local
+		var a := p0 - d * p0.dot(d)
+		var b := n - d * n.dot(d)
+		if a.length() > 1e-4 and b.length() > 1e-4:
+			var tw := a.signed_angle_to(b, d)
+			# (the captured motion holds the rifle at about -45 left, +20 right: no cost inside 50)
+			tc = maxf(absf(tw) - deg_to_rad(50.0), 0.0) / deg_to_rad(20.0)
+	return fc * fc + dc * dc + tc * tc
+
+
+## The grip settled where the wrist is easiest: candidates turned about the palm (on the pistol grip, the
+## hand can lean along its side; on the shroud it can also roll round it), each scored with its best
+## elbow (_elbow_dir); the choice is eased so the hand doesn't jump.
+func _relax_grip(sk: Skeleton3D, side: String, cur: Transform3D, grip: Array, pole: Vector3, floor_y: float, dt: float) -> Array:
+	var S := sk.get_bone_global_pose(sk.find_bone("upperarm_" + side)).origin
+	var l1 := ((_rest["lowerarm_" + side] as Transform3D).origin - (_rest["upperarm_" + side] as Transform3D).origin).length()
+	var l2 := ((_rest["hand_" + side] as Transform3D).origin - (_rest["lowerarm_" + side] as Transform3D).origin).length()
+	var wt := _wrist_T(grip)
+	var palm := wt * Vector3(0, 0.06, 0)          # turn about the middle of the palm
+	var key := "grip_" + side
+	# A step of local search each frame from where the hand is (a grid every frame cost ~30 ms): it, and
+	# a step each way in each freedom; the hand moves to the best if that is clearly better.
+	var now: Vector3 = _elbow_p.get(key, Vector3.ZERO)
+	var lo := Vector3(-16.0, -32.0 if side == "l" else 0.0, -0.08 if side == "l" else 0.0)
+	var hi := Vector3(16.0, 16.0 if side == "l" else 0.0, 0.16 if side == "l" else 0.0)
+	if side == "r" and _prone_w > 0.5:
+		# (prone, the right hand turned back further lays the trigger finger into the magazine well)
+		lo.x = -8.0
+	now = now.clamp(lo, hi)
+	# (the hands take turns, a step every other frame each)
+	var cands := [now]
+	if (Engine.get_process_frames() % 2 == 0) != (side == "l"):
+		cands = []
+	for step in [Vector3(3.0, 0, 0), Vector3(0, 3.0, 0), Vector3(0, 0, 0.01)]:
+		for sgn in [-1.0, 1.0]:
+			var c3: Vector3 = (now + step * sgn).clamp(lo, hi)
+			if c3 != now:
+				cands.append(c3)
+	var best := now
+	var best_c := INF
+	var now_c := INF
+	for cand in cands:
+		var g := Transform3D(Basis(), Vector3(0, 0, cand.z)) * _turn_grip(wt, palm, deg_to_rad(cand.x), deg_to_rad(cand.y))
+		var target := cur * g
+		var r := _elbow_dir(side, S, target.origin, l1, l2, pole, floor_y, _prone_w, target.basis, true, 3)
+		var c: float = r[1] + 0.4 * (deg_to_rad(cand.x) ** 2 + deg_to_rad(cand.y) ** 2) + 30.0 * cand.z * cand.z
+		# the fingers as they last closed, turned with the hand: none may end up in the rifle
+		for tip in _tips.get(side, []):
+			if _solid_dist(g * (_grip_last.get(side, wt) as Transform3D).affine_inverse() * (tip as Vector3)) < FINGER_RADIUS:
+				c += 10.0
+		# nor the support palm (rolled round the shroud it can meet the magazine)
+		if side == "l":
+			for k in [Vector3(0, 0.02, 0), Vector3(0, 0.06, 0), Vector3(0, 0.10, 0), Vector3(0, 0.04, 0.035), Vector3(0, 0.04, -0.035), Vector3(0, 0.08, 0.035), Vector3(0, 0.08, -0.035)]:
+				var pd := _solid_dist(g * k)
+				if pd < 0.016 and pd < _solid_dist(wt * k) - 0.003:
+					c += 3.0
+		if cand == now:
+			now_c = c
+		if c < best_c:
+			best_c = c
+			best = cand
+	if not cands.is_empty() and best_c < now_c - 0.01:
+		now = best
+	_elbow_p[key] = now
+	var g := Transform3D(Basis(), Vector3(0, 0, now.z)) * _turn_grip(wt, palm, deg_to_rad(now.x), deg_to_rad(now.y))
+	_grip_last[side] = g
+	return [g.origin, g.basis.y, g.basis.x]
+
+
+## A grip frame (wrist transform) leant by `lean` about its palm normal through `palm`, and rolled by
+## `roll` round the shroud's axis (the support hand).
+func _turn_grip(wt: Transform3D, palm: Vector3, lean: float, roll: float) -> Transform3D:
+	var g := wt
+	if lean != 0.0:
+		var ax := wt.basis.x.normalized()
+		g = Transform3D(Basis(ax, lean), palm) * Transform3D(Basis(), -palm) * g
+	if roll != 0.0:
+		var c := Vector3(0, 0.0595, g.origin.z)
+		g = Transform3D(Basis(Vector3(0, 0, 1), roll), c) * Transform3D(Basis(), -c) * g
+	return g
 
 
 ## A bone's basis with its own Y along `along` and its local `hinge` axis along `n` (n across `along`).
@@ -814,6 +980,7 @@ func _curl(sk: Skeleton3D, side: String, frame: Basis, w: float) -> void:
 			g1.basis = Basis(turn) * g1.basis
 			sk.set_bone_global_pose(t1, g1)
 	var contact := _contact_r if side == "r" else _contact_l
+	var tips_now := []
 	var axis_h := hb.inverse() * axis_world
 	for f in ["index", "middle", "ring", "pinky", "thumb"]:
 		var bones := []
@@ -833,33 +1000,56 @@ func _curl(sk: Skeleton3D, side: String, frame: Basis, w: float) -> void:
 		var angles := [most[0] * w, most[1] * w, most[2] * w]
 		if contact:
 			most = [1.15, 1.35, 0.85] if f != "thumb" else [0.3, 0.5, 0.35]
-			var least := [-0.25, -0.1, -0.1] if f != "thumb" else [-0.6, -0.6, -0.4]
+			if side == "r" and f == "index":
+				# the trigger finger lies straight along the side, above the trigger guard (off the trigger)
+				most = [0.2, 0.15, 0.1]
+			var least := [-0.25, -0.1, -0.1] if f != "thumb" else [-1.0, -0.8, -0.5]
 			var parent_g := sk.get_bone_global_pose(sk.get_bone_parent(bones[0]))
 			var tip_len := (sk.get_bone_pose_position(bones[2]) as Vector3).length() * 0.9
+			# each joint closes, the rest of the finger straight past it, until the finger touches
 			for i in 3:
-				# close joint i (the joints past it straight) until the finger past it touches; then the
-				# next joint closes on from there
-				# (a bisection: the most it can close and stay clear, to within ~1 degree)
 				var trial: Array = angles.duplicate()
 				for k in range(i, 3):
 					trial[k] = 0.0
 				trial[i] = most[i]
 				var a: float = most[i]
 				if not _finger_clear(sk, bones, base, axes, trial, parent_g, tip_len, i):
-					var lo: float = least[i]
-					var hi: float = most[i]
-					for it in 6:
-						trial[i] = (lo + hi) * 0.5
-						if _finger_clear(sk, bones, base, axes, trial, parent_g, tip_len, i):
-							lo = trial[i]
-						else:
-							hi = trial[i]
-					a = lo
+					trial[i] = least[i]
+					if _finger_clear(sk, bones, base, axes, trial, parent_g, tip_len, i):
+						var lo: float = least[i]
+						var hi: float = most[i]
+						for it in 6:
+							trial[i] = (lo + hi) * 0.5
+							if _finger_clear(sk, bones, base, axes, trial, parent_g, tip_len, i):
+								lo = trial[i]
+							else:
+								hi = trial[i]
+						a = lo
+					else:
+						# opened, it is still in the rifle (the hand turned it into it): close it
+						# further instead, to the first angle that clears
+						for it in 10:
+							a += 0.12
+							trial[i] = a
+							if _finger_clear(sk, bones, base, axes, trial, parent_g, tip_len, i):
+								break
 				angles[i] = a
 		for i in 3:
 			angles[i] = angles[i] * (w if contact else 1.0)
 		for i in 3:
 			sk.set_bone_pose_rotation(bones[i], (base[i] as Quaternion) * Quaternion(axes[i], angles[i]))
+		if contact and f != "thumb":
+			# where this finger's middle and last joints ended, in the rifle's frame (see _relax_grip)
+			var g2 := sk.get_bone_global_pose(bones[1]).origin
+			var g3 := sk.get_bone_global_pose(bones[2]).origin
+			tips_now.append(_contact_T * g2)
+			tips_now.append(_contact_T * (g3 + (g3 - g2).normalized() * tip_len_f(sk, bones[2])))
+	if contact:
+		_tips[side] = tips_now
+
+
+func tip_len_f(sk: Skeleton3D, b3: int) -> float:
+	return (sk.get_bone_pose_position(b3) as Vector3).length() * 0.9
 
 
 ## Whether a finger, its joints turned by `angles` (forward kinematics from its parent), keeps clear of the
@@ -931,7 +1121,7 @@ func _off_body(sk: Skeleton3D, cur: Transform3D, dt: float) -> Transform3D:
 	# checked every third frame (the push is eased anyway)
 	_body_tick = (_body_tick + 1) % 3
 	if _body_tick != 0:
-		_push = move_toward(_push, _push_want, dt * (0.6 if _push_want > _push else 0.25))
+		_push = move_toward(_push, _push_want, dt * 0.6)
 		return cur * Transform3D(Basis(), Vector3(0, 0, _push))
 	var mats := []
 	for slot in _body_binds:
@@ -950,21 +1140,25 @@ func _off_body(sk: Skeleton3D, cur: Transform3D, dt: float) -> Transform3D:
 		if lp.z < 0.05 and absf(lp.x) < 0.07 and lp.y > -0.1 and lp.y < 0.2:
 			deepest = minf(deepest, _solid_dist(lp))
 	# (measured where the rifle is being pushed to now: the depth still to go, on top of the push)
-	_push_want = minf(_push - deepest + 0.004, MAX_PUSH) if deepest < 0.0 else maxf(_push - 0.03, 0.0)
+	_push_want = minf(_push - deepest + 0.004, MAX_PUSH) if deepest < 0.0 else maxf(_push - 0.05, 0.0)
 	# out quickly, back in slowly
-	_push = move_toward(_push, _push_want, dt * (0.6 if _push_want > _push else 0.25))
+	_push = move_toward(_push, _push_want, dt * 0.6)
 	return cur * Transform3D(Basis(), Vector3(0, 0, _push))
 
 
-## Skin points on the front of the chest, the right collar and the neck, from every skinned mesh on the
+## Skin points on the front of the chest and the neck, from every skinned mesh on the
 ## skeleton (not the first-person copies), and the skin bind each one uses.
 func _sample_body(sk: Skeleton3D) -> void:
 	_body_pts.clear()
 	_body_binds.clear()
 	_body_mesh = null
 	var keep := {}
-	for b in ["spine_02", "spine_03", "clavicle_r", "neck_01"]:
+	for b in ["spine_02", "spine_03", "neck_01"]:
 		keep[sk.find_bone(b)] = true
+	# the collarbones count toward the trunk (the top of the chest is skinned partly to them), but skin
+	# mostly on them is left out: they roll forward as the hands reach, so it would chase a rifle slid
+	# forward
+	var collar := {sk.find_bone("clavicle_l"): true, sk.find_bone("clavicle_r"): true}
 	var chest := sk.get_bone_global_rest(sk.find_bone("spine_03")).origin
 	for c in sk.get_children():
 		var mi := c as MeshInstance3D
@@ -981,10 +1175,10 @@ func _sample_body(sk: Skeleton3D) -> void:
 			var bo: PackedInt32Array = a[Mesh.ARRAY_BONES]
 			var wt: PackedFloat32Array = a[Mesh.ARRAY_WEIGHTS]
 			var k: int = wt.size() / maxi(v.size(), 1)
-			for i in range(0, v.size(), 3):
+			for i in v.size():
 				# the front of the chest, the right side (the bind pose faces +Z, its left is +X)
 				var r := v[i] - chest
-				if r.z < 0.02 or r.x > 0.06 or r.y < -0.25 or r.y > 0.3:
+				if r.z < -0.04 or r.x > 0.12 or r.y < -0.35 or r.y > 0.35:
 					continue
 				var top := -1
 				var tw := 0.0
@@ -993,6 +1187,20 @@ func _sample_body(sk: Skeleton3D) -> void:
 						tw = wt[i * k + j]
 						top = bo[i * k + j]
 				if top < 0 or not keep.has(_bind_bone(sk, mi.skin, top)):
+					continue
+				# only skin that moves with the chest and neck alone (not with an arm, which follows the
+				# rifle: skin moved by it would chase the rifle forward)
+				var on_trunk := 0.0
+				var on_collar := 0.0
+				for j in k:
+					if wt[i * k + j] <= 0.0:
+						continue
+					var bb := _bind_bone(sk, mi.skin, bo[i * k + j])
+					if keep.has(bb):
+						on_trunk += wt[i * k + j]
+					elif collar.has(bb):
+						on_collar += wt[i * k + j]
+				if on_trunk + on_collar < 0.97 or on_collar > 0.3:
 					continue
 				var slots := PackedInt32Array()
 				var ws := PackedFloat32Array()
@@ -1016,7 +1224,16 @@ static func _bind_bone(sk: Skeleton3D, skin: Skin, bind: int) -> int:
 func _blade(sk: Skeleton3D) -> void:
 	if _blade_w <= 0.0:
 		return
-	var ang := -BLADE * smoothstep(0.0, 1.0, _blade_w)
+	# turned to BLADE right of the aim, from however the clip has the chest (the idles differ: one
+	# stands half turned), so the shoulders sit the same way to the rifle whichever plays
+	var fwd := _chest_turn(sk) * Vector3(0, 0, 1)
+	fwd.y = 0.0
+	var a := _aim_sk(sk)
+	a.y = 0.0
+	var now := 0.0
+	if fwd.length() > 0.01 and a.length() > 0.01:
+		now = a.normalized().signed_angle_to(fwd.normalized(), Vector3.UP)
+	var ang := clampf(-BLADE - now, -0.9, 0.5) * smoothstep(0.0, 1.0, _blade_w)
 	for b in BLADE_SHARE:
 		var bi := sk.find_bone(b)
 		if bi < 0:

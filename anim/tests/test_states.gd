@@ -147,7 +147,7 @@ func run() -> void:
 	# --- the weapon layer
 	var w := anim.weapon
 	w.aim(true)
-	await secs(0.6)
+	await secs(1.2)
 	check(w.state == "aiming", "aiming")
 	await _hands_on("rifle aimed")
 	var rf := anim.weapon.rifle.global_basis.z.normalized()
@@ -303,13 +303,13 @@ func _prone_rifle() -> void:
 			low = minf(low, (w.rifle.global_transform * pt).y)
 		var hd: Vector3 = P.call("head")
 		var lbend := rad_to_deg((P.call("lowerarm_l") - P.call("upperarm_l")).angle_to(P.call("hand_l") - P.call("lowerarm_l")))
-		var lwant: Vector3 = w.rifle.global_transform * ((WeaponRig.RIFLE_FORE_L[0] as Vector3) - Vector3(0, 0, WeaponRig.PRONE_SUPPORT_BACK))
+		var lwant: Vector3 = w.rifle.global_transform * (w.grip_l_now[0] as Vector3)
 		var elbows := Vector2(P.call("lowerarm_r").y, P.call("lowerarm_l").y)
 		# the skull (a 9 cm ball 9 cm up the head bone) off the rifle: the face isn't pushed into the optic
 		var hg := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("head"))
 		var skull: Vector3 = hg * (hg.basis.inverse() * (hg.basis.y.normalized() * 0.09))
 		var head_gap: float = w._solid_dist(w.rifle.global_transform.affine_inverse() * skull) - 0.09
-		res.append([butt.distance_to(sh), bend, low, w.rifle.global_transform.affine_inverse() * hd, hr.distance_to(w.rifle.global_transform * (WeaponRig.RIFLE_GRIP_R[0] as Vector3)), lbend, P.call("hand_l").distance_to(lwant), elbows, head_gap])
+		res.append([butt.distance_to(sh), bend, low, w.rifle.global_transform.affine_inverse() * hd, hr.distance_to(w.rifle.global_transform * (w.grip_r_now[0] as Vector3)), lbend, P.call("hand_l").distance_to(lwant), elbows, head_gap, _wrists(w)])
 	sk.skeleton_updated.connect(cb)
 	await frames(3)
 	sk.skeleton_updated.disconnect(cb)
@@ -319,8 +319,38 @@ func _prone_rifle() -> void:
 	check(el.x < WeaponRig.ELBOW_RADIUS + 0.025 and el.y < WeaponRig.ELBOW_RADIUS + 0.025, "prone: both elbows on the floor (the joints %.0f and %.0f cm up; the arm is %.0f cm thick there)" % [el.x * 100, el.y * 100, WeaponRig.ELBOW_RADIUS * 200])
 	check(d[0] < 0.15 and d[1] > 35.0, "prone: the butt in the shoulder (%.0f cm from the joint), the right elbow bent (%.0f deg)" % [d[0] * 100, d[1]])
 	check(d[8] > -0.01, "prone: the head off the rifle and its optic (%.1f cm clear)" % (d[8] * 100))
+	_wrists_ok("prone", d[9])
 	check(d[2] > 0.0, "prone: the rifle clear of the floor (its lowest point %.0f cm up)" % (d[2] * 100))
 	check(d[5] > 25.0 and d[6] < 0.04, "prone: the left hand on the shroud by the magazine (%.1f cm off), its elbow bent (%.0f deg), not reaching out" % [d[6] * 100, d[5]])
+
+
+## Both wrists' bend (called in skeleton_updated): [flexion (+) / extension (-), ulnar (+) / radial (-)] per
+## hand, in degrees: the forearm's line against the hand's (palm normal, fingers).
+func _wrists(w: WeaponRig) -> Array:
+	var sk := g.skeleton
+	var out := []
+	for side in ["r", "l"]:
+		var la := sk.get_bone_global_pose(sk.find_bone("lowerarm_" + side))
+		var ha := sk.get_bone_global_pose(sk.find_bone("hand_" + side))
+		var d := (ha.origin - la.origin).normalized()
+		var P := w._palm_now(sk, side).basis
+		var n := P.x.normalized()
+		var f := P.y.normalized()
+		var t := n.cross(f)
+		out.append(Vector2(rad_to_deg(atan2(-d.dot(n), d.dot(f))), rad_to_deg(atan2(-d.dot(t), d.dot(f))) * (1.0 if side == "r" else -1.0)))
+	return out
+
+
+## Relaxed wrists: up and down within -45..+25 degrees (the range is ~70 each way), sideways within -15
+## (radial) .. +35 (ulnar) of ~20 and ~40.
+func _wrists_ok(what: String, wr: Array) -> void:
+	var r: Vector2 = wr[0]
+	var l: Vector2 = wr[1]
+	var ok := true
+	for v in [r, l]:
+		if v.x < -45.0 or v.x > 25.0 or v.y < -15.0 or v.y > 35.0:
+			ok = false
+	check(ok, "%s: relaxed wrists (right %+.0f up/down %+.0f sideways, left %+.0f %+.0f degrees)" % [what, r.x, r.y, l.x, l.y])
 
 
 func _hands_on(what: String) -> void:
@@ -329,8 +359,8 @@ func _hands_on(what: String) -> void:
 	var cb := func():
 		var w := anim.weapon
 		var held := w.rifle if w.weapon == "rifle" else w.pistol
-		var gr: Array = WeaponRig.RIFLE_GRIP_R if w.weapon == "rifle" else WeaponRig.PISTOL_GRIP_R
-		var gl: Array = WeaponRig.RIFLE_FORE_L if w.weapon == "rifle" else WeaponRig.PISTOL_SUPPORT_L
+		var gr: Array = w.grip_r_now if w.weapon == "rifle" else WeaponRig.PISTOL_GRIP_R
+		var gl: Array = w.grip_l_now if w.weapon == "rifle" else WeaponRig.PISTOL_SUPPORT_L
 		var want_r := held.global_transform * (gr[0] as Vector3)
 		var want_l := held.global_transform * (gl[0] as Vector3)
 		var hr := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("hand_r")).origin
@@ -364,7 +394,7 @@ func _hands_on(what: String) -> void:
 							if fn != "thumb":
 								tips.append(w._solid_dist(t3))
 						prev = p
-		res.append([hr.distance_to(want_r), hl.distance_to(want_l), palm, tip, rad_to_deg(wrapf(2.0 * atan2(tq.y, tq.w), -PI, PI)), deepest, tips])
+		res.append([hr.distance_to(want_r), hl.distance_to(want_l), palm, tip, rad_to_deg(wrapf(2.0 * atan2(tq.y, tq.w), -PI, PI)), deepest, tips, _wrists(w)])
 	sk.skeleton_updated.connect(cb)
 	await frames(3)
 	sk.skeleton_updated.disconnect(cb)
@@ -375,7 +405,7 @@ func _hands_on(what: String) -> void:
 		var palm: Vector3 = d[2]
 		var tip: Vector3 = d[3]
 		print("    %s: left palm %s, middle fingertip %s (weapon frame, cm)" % [what, (palm * 100).snapped(Vector3.ONE * 0.1), (tip * 100).snapped(Vector3.ONE * 0.1)])
-		check(palm.y > -0.015 and palm.y < 0.04 and palm.x > 0.0 and palm.x < 0.08 and palm.z > 0.2 and palm.z < 0.45,
+		check(palm.y > -0.025 and palm.y < 0.04 and palm.x > 0.0 and palm.x < 0.08 and palm.z > 0.15 and palm.z < 0.5,
 				"%s: the left palm on the shroud's lower left side" % what)
 		var tips: Array = d[6]
 		var on := 0
@@ -387,3 +417,4 @@ func _hands_on(what: String) -> void:
 		# (no twist bones: past ~55 degrees the wrist's skin visibly wrings; the captured motion stays
 		# within about -40..+10)
 		check(absf(d[4]) < 55.0, "%s: the left wrist isn't wrung (twist %.0f degrees)" % [what, d[4]])
+		_wrists_ok(what, d[7])

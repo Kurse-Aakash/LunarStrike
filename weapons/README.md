@@ -28,8 +28,8 @@ Its geometry in the weapon frame (metres), as `weapon_rig.gd` uses it:
 |---|---|
 | bore | y 0.0595, the muzzle at z 0.548 (`RIFLE_MUZZLE`) |
 | shroud | 6.4 cm across, z -0.163 to 0.512; the butt at z -0.291 |
-| pistol grip | 5 cm wide, raked 19°, its top at the origin; the right hand in `RIFLE_GRIP_R` (web high on the back, knuckles at the front edge) |
-| support hand | on the shroud's lower left side, the fingers across and under it (`RIFLE_FORE_L`); prone, 18 cm further back |
+| pistol grip | 5 cm wide, raked 19°, its top at the origin; the right hand in `RIFLE_GRIP_R` (palm along its side, knuckles at the front edge, the trigger finger straight along the side) |
+| support hand | on the shroud's lower left side, the fingers across and under it (`RIFLE_FORE_L`); prone, back by the magazine and further under (`RIFLE_PRONE_L`) |
 | magazine | top at (0, 0.0645, 0.071) (`RIFLE_MAG`), 16 cm long |
 | optic | top at y 0.153 (`RIFLE_OPTIC_TOP`); nobody looks through it |
 | butt | (0, 0.03, -0.291) (`RIFLE_BUTT`): aiming and prone, in the right shoulder pocket (`AIM_POCKET`, `PRONE_POCKET`) |
