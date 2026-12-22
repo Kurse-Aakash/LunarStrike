@@ -2057,9 +2057,9 @@ func _fitted_cap_for_joint(root: int, outward: float, fallback_radius: float) ->
 		var crow := []
 		for i in bins:
 			var a := -PI + (i + 0.5) * TAU / bins
-			var ff := clampf(f + float(rings[ri][2]) * wave.call(h, a) + (rng.randf_range(-0.02, 0.02) if f > 0.0 else 0.0), 0.0, 1.0)
-			# the skin's own edge: retracted unevenly, with small nicks
-			var rr: float = radii[i] * ff * (1.0 + (0.07 * wave.call(rim_h, a) + rng.randf_range(-0.03, 0.02) if ri == rings.size() - 1 else 0.0))
+			var ff := clampf(f + float(rings[ri][2]) * wave.call(h, a), 0.0, 1.0)
+			# the skin's own edge: retracted unevenly (in smooth waves: random per-point nicks read as jaggies)
+			var rr: float = radii[i] * ff * (1.0 + (0.07 * wave.call(rim_h, a) if ri == rings.size() - 1 else 0.0))
 			if ri == rings.size() - 1:
 				rim_r[i] = rr
 			var y := dome * (1.0 - ff * ff)
@@ -2067,10 +2067,11 @@ func _fitted_cap_for_joint(root: int, outward: float, fallback_radius: float) ->
 				var da := absf(wrapf(a - float(bg[0]), -PI, PI))
 				var dr := absf(ff - float(bg[1]))
 				y += outward * float(bg[3]) * exp(-(da * da) / (float(bg[2]) * float(bg[2])) - dr * dr / 0.03)
-			y += outward * mean * 0.05 * rng.randf_range(-1.0, 1.0) * ff * (1.0 - ff) * 4.0
+			y += outward * mean * 0.05 * wave.call(h, a * 1.7 + 1.0) * ff * (1.0 - ff) * 4.0
 			row.append(Vector3(cos(a) * rr, y, sin(a) * rr))
 			var c: Color = rings[ri][1]
-			crow.append(c.lerp(blood, rng.randf_range(0.0, 0.45)) if ri < rings.size() - 2 else c.lerp(blood, rng.randf_range(0.1, 0.5)))
+			var bl: float = 0.5 + 0.5 * wave.call(h, a * 1.3 + 2.0)
+			crow.append(c.lerp(blood, bl * 0.45) if ri < rings.size() - 2 else c.lerp(blood, 0.1 + bl * 0.4))
 		pts.append(row)
 		cols.append(crow)
 	for ri in range(0, rings.size() - 1):
@@ -2079,27 +2080,9 @@ func _fitted_cap_for_joint(root: int, outward: float, fallback_radius: float) ->
 			for k in [[ri, i], [ri + 1, i], [ri, j], [ri, j], [ri + 1, i], [ri + 1, j]]:
 				st.set_color(cols[k[0]][k[1]])
 				st.add_vertex(pts[k[0]][k[1]])
-	# Shreds of muscle hanging out of the cut.
-	for k in rng.randi_range(5, 9):
-		var a := rng.randf() * TAU
-		var f := rng.randf_range(0.3, 0.85)
-		var ri := radii[int((a / TAU) * bins) % bins]
-		var base := Vector3(cos(a - PI) * ri * f, dome * (1.0 - f * f), sin(a - PI) * ri * f)
-		var radial := Vector3(base.x, 0, base.z).normalized()
-		var tip := base + Vector3(0, outward * mean * rng.randf_range(0.3, 0.8), 0) + radial * mean * rng.randf_range(-0.05, 0.15) \
-				+ Vector3(rng.randf_range(-1, 1), 0, rng.randf_range(-1, 1)) * mean * 0.08
-		var side := radial.cross(Vector3.UP).normalized() * mean * rng.randf_range(0.1, 0.25)
-		var mid := base.lerp(tip, 0.55) + radial * mean * rng.randf_range(-0.05, 0.08)
-		# a blunt, torn end, not a point
-		var t0 := tip - side * rng.randf_range(0.2, 0.5)
-		var t1 := tip + side * rng.randf_range(0.2, 0.5) + Vector3(0, outward * mean * rng.randf_range(-0.15, 0.1), 0)
-		for q in [[base - side, flesh_mid], [base + side, flesh_mid], [mid + side * 0.7, flesh_hi], [base - side, flesh_mid], [mid + side * 0.7, flesh_hi], [mid - side * 0.7, flesh_hi],
-				[mid - side * 0.7, flesh_hi], [mid + side * 0.7, flesh_hi], [t1, blood], [mid - side * 0.7, flesh_hi], [t1, blood], [t0, blood]]:
-			st.set_color(q[1])
-			st.add_vertex(q[0])
-	# Torn layers round the edge: each cut layer (the clothes over the skin) torn ragged and peeled
-	# outward, coloured from its own texture where it was cut, bloodied at the root. Cloth tears in
-	# strips with notches and loose threads; skin in a short, uneven margin.
+	# Torn layers round the edge: each cut layer (the clothes over the skin) peeled outward in a lip
+	# whose reach wanders in smooth waves, coloured from its own texture where it was cut, bloodied at
+	# the root. Cloth peels further than skin.
 	var layers := _cut_layers.duplicate()
 	layers.sort_custom(func(x, y): return float(x[0]) > float(y[0]))
 	var outer_r: float = float(layers[0][0]) if not layers.is_empty() else 1.0
@@ -2141,67 +2124,30 @@ func _fitted_cap_for_joint(root: int, outward: float, fallback_radius: float) ->
 					ring_col[i] = (bin_c[b2] as Color) / float(bin_n[b2])
 					break
 		fringe = true
-		var tear: float = mean * (0.45 if cloth else 0.4)
-		var flare := 0.5 if cloth else 0.45
-		# the torn edge's reach round the ring: a slow wander, strips torn long, notches torn short
+		var tear: float = mean * (0.3 if cloth else 0.2)
+		var flare := 0.45 if cloth else 0.35
+		# the torn lip's reach round the ring: smooth waves only (no teeth, notches or threads)
 		var lh: Array = wav.call(3)
 		var reach := PackedFloat32Array()
-		reach.resize(bins * 2)
-		for k in bins * 2:
-			var a := -PI + (k * 0.5 + 0.25) * TAU / bins
-			reach[k] = tear * clampf(0.45 + 0.3 * wave.call(lh, a) + rng.randf_range(-0.25, 0.25), 0.05, 1.2)
-		for n_strip in (rng.randi_range(2, 4) if cloth else rng.randi_range(1, 3)):
-			var k0 := rng.randi_range(0, bins * 2 - 1)
-			var wd := rng.randi_range(2, 6)
-			var gain := rng.randf_range(1.6, 2.6)
-			for k in wd:
-				reach[(k0 + k) % (bins * 2)] *= gain * (0.85 + 0.3 * rng.randf())
-		for n_notch in rng.randi_range(3, 7):
-			var k0 := rng.randi_range(0, bins * 2 - 1)
-			for k in rng.randi_range(1, 3):
-				reach[(k0 + k) % (bins * 2)] *= rng.randf_range(0.05, 0.3)
+		reach.resize(bins)
+		for i in bins:
+			var a := -PI + (i + 0.5) * TAU / bins
+			reach[i] = tear * clampf(0.55 + 0.4 * wave.call(lh, a), 0.15, 1.0)
 		var lift := -outward * mean * 0.02
 		for i in bins:
 			var j := (i + 1) % bins
-			var a0 := -PI + (i + 0.5) * TAU / bins
-			var a1 := -PI + (i + 1.5) * TAU / bins
-			var r0: float = rim_r[i] * scale * 1.01
-			var r1: float = rim_r[j] * scale * 1.01
-			var p0 := Vector3(cos(a0) * r0, lift, sin(a0) * r0)
-			var p1 := Vector3(cos(a1) * r1, lift, sin(a1) * r1)
-			var tips := []
-			for h in 2:
-				var k := i * 2 + h
-				var at := lerpf(a0, a1, h * 0.5 + rng.randf_range(-0.15, 0.15))
-				var rr: float = lerpf(r0, r1, h * 0.5) * (1.0 + flare * reach[k] / maxf(mean, 1e-4))
-				tips.append(Vector3(cos(at) * rr, lift + outward * reach[k] * rng.randf_range(0.6, 0.95), sin(at) * rr))
-			var k2 := (j * 2) % (bins * 2)
-			var rr2: float = r1 * (1.0 + flare * reach[k2] / maxf(mean, 1e-4))
-			var at2 := a1 + rng.randf_range(-0.1, 0.1) * TAU / bins
-			var t2 := Vector3(cos(at2) * rr2, lift + outward * reach[k2] * 0.8, sin(at2) * rr2)
-			var c0: Color = (ring_col[i] as Color).srgb_to_linear()
-			var c1: Color = (ring_col[j] as Color).srgb_to_linear()
-			var root0 := c0.lerp(blood, 0.6)
-			var root1 := c1.lerp(blood, 0.6)
-			var tip_c := c0.lerp(blood, 0.15 if cloth else 0.3).darkened(rng.randf_range(0.0, 0.2))
-			for q in [[p0, root0], [p1, root1], [tips[1], tip_c], [p0, root0], [tips[1], tip_c], [tips[0], tip_c],
-					[p1, root1], [t2, tip_c], [tips[1], tip_c]]:
+			var ends := []
+			for k in [i, j]:
+				var a: float = -PI + (k + 0.5) * TAU / bins
+				var r: float = rim_r[k] * scale * 1.01
+				var rt: float = r * (1.0 + flare * reach[k] / maxf(mean, 1e-4))
+				var c: Color = (ring_col[k] as Color).srgb_to_linear()
+				ends.append([Vector3(cos(a) * r, lift, sin(a) * r), Vector3(cos(a) * rt, lift + outward * reach[k] * 0.8, sin(a) * rt),
+						c.lerp(blood, 0.6), c.lerp(blood, 0.15 if cloth else 0.3)])
+			for q in [[ends[0][0], ends[0][2]], [ends[1][0], ends[1][2]], [ends[1][1], ends[1][3]],
+					[ends[0][0], ends[0][2]], [ends[1][1], ends[1][3]], [ends[0][1], ends[0][3]]]:
 				fr.set_color(q[1])
 				fr.add_vertex(q[0])
-		if cloth:
-			# loose threads hanging from the torn edge
-			for n_th in rng.randi_range(4, 9):
-				var i := rng.randi_range(0, bins - 1)
-				var a := -PI + (i + 0.5) * TAU / bins
-				var r: float = rim_r[i] * scale * 1.02
-				var base := Vector3(cos(a) * r, lift + outward * reach[i * 2] * 0.5, sin(a) * r)
-				var tip := base + Vector3(cos(a) * mean * rng.randf_range(0.05, 0.3), outward * tear * rng.randf_range(0.8, 2.0),
-						sin(a) * mean * rng.randf_range(0.05, 0.3))
-				var sd := Vector3(-sin(a), 0, cos(a)) * 0.0012
-				var tc: Color = (ring_col[i] as Color).srgb_to_linear()
-				for q in [base - sd, base + sd, tip]:
-					fr.set_color(tc)
-					fr.add_vertex(q)
 	st.generate_normals()
 	var mi_cap := MeshInstance3D.new()
 	var am: ArrayMesh = st.commit()
