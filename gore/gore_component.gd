@@ -88,6 +88,10 @@ const EXCLUDE_KEYWORDS := [
 ## Clothing and skin are drawn from both sides, so the inside of a cut sleeve shows fabric
 ## instead of a see-through hole.
 @export var double_sided := true
+## Rounds tear real holes through the body (GoreCavity): voxel wound channels cut out of the skin and
+## clothing, with torn walls inside and the bones and organs showing. Opaque skin and clothing
+## materials are swapped for a shader that draws them the same way and cuts the holes.
+@export var cavities := true
 
 @export_group("Health")
 @export var max_health := 100.0
@@ -349,6 +353,8 @@ func sever_region(region: StringName, fling := Vector3.ZERO) -> void:
 			if is_instance_valid(bn):
 				bn.queue_free()
 			_bones.erase(b)
+	if has_meta("gore_cavity"):
+		GoreCavity.of(self).severed(bone_set)
 	# Ragdoll bones of the severed limb would keep colliding invisibly.
 	for pb in skeleton.find_children("*", "PhysicalBone3D", true, false):
 		if bone_set.has((pb as PhysicalBone3D).get_bone_id()):
@@ -583,6 +589,15 @@ func _prepare_mesh(mi: MeshInstance3D) -> void:
 			mi.set_surface_override_material(s, overrides[s])
 	for i in bs_values.size():
 		mi.set_blend_shape_value(i, bs_values[i])
+	var flesh := []
+	if cavities:
+		for s in surf_count:
+			var m := mi.get_active_material(s) as BaseMaterial3D
+			if m and m.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+				var fm := GoreCavity.flesh_material(m)
+				mi.set_surface_override_material(s, fm)
+				surfaces[s].material = fm
+				flesh.append(fm)
 	if double_sided:
 		for s in surf_count:
 			var m := mi.get_active_material(s) as BaseMaterial3D
@@ -620,6 +635,7 @@ func _prepare_mesh(mi: MeshInstance3D) -> void:
 		"mi": mi,
 		"material": mat,
 		"surfaces": surfaces,
+		"flesh": flesh,
 		"binds": binds,
 		"bind_bone": bind_bone,
 		"bone_bind": bone_bind,
@@ -1405,6 +1421,8 @@ func apply_through_shot(entry: Vector3, exit: Vector3, dir: Vector3, damage: flo
 			struck.append(h.name)
 			GoreInternals.break_bone(self, h.node, h.entry, dir, entry, end, radii.x, r_end, has_exit, budget)
 	report["bones_broken"] = struck
+	if cavities and bone >= 0 and not _is_severed(bone):
+		GoreCavity.of(self).carve(bone, entry, end, radii.x, r_end, has_exit, not struck.is_empty())
 	# Organs in the cavity's reach (not on the path).
 	report["organs_cone"] = GoreInternals.cone_organs(self, entry, end, radii.x, r_end, report.organs)
 	if _debug:
@@ -1524,7 +1542,7 @@ func _is_clothing(mi: MeshInstance3D) -> bool:
 ## A material's albedo texture as an image small enough to sample on the CPU (cached), or null.
 var _albedo_images := {}
 func _albedo_image(mat: Variant) -> Image:
-	var bm := mat as BaseMaterial3D
+	var bm := _base_material(mat)
 	if bm == null or bm.albedo_texture == null:
 		return null
 	var key := bm.get_instance_id()
@@ -1541,11 +1559,18 @@ func _albedo_image(mat: Variant) -> Image:
 	return img
 
 
+## The StandardMaterial3D behind a material (a cavity-cutting ShaderMaterial keeps it as "base").
+static func _base_material(mat: Variant) -> BaseMaterial3D:
+	if mat is ShaderMaterial and (mat as ShaderMaterial).has_meta("base"):
+		return (mat as ShaderMaterial).get_meta("base")
+	return mat as BaseMaterial3D
+
+
 func _surface_color(mi: MeshInstance3D) -> Color:
 	var fallback := Color(0.72, 0.52, 0.42)
 	if mi == null or mi.mesh == null or mi.mesh.get_surface_count() == 0:
 		return fallback
-	var mat := mi.get_active_material(0) as BaseMaterial3D
+	var mat := _base_material(mi.get_active_material(0))
 	if mat == null:
 		return fallback
 	var key := mat.get_instance_id()
@@ -1818,7 +1843,7 @@ func _cut_edge_points(bone_set: Dictionary, root: int = -1) -> PackedVector3Arra
 					var uv := uvs[vi]
 					var px := img.get_pixel(clampi(int(fposmod(uv.x, 1.0) * img.get_width()), 0, img.get_width() - 1),
 							clampi(int(fposmod(uv.y, 1.0) * img.get_height()), 0, img.get_height() - 1))
-					var mat := surf.get("material") as BaseMaterial3D
+					var mat := _base_material(surf.get("material"))
 					out_col.append(px * (mat.albedo_color if mat else Color.WHITE))
 				else:
 					out_col.append(flat)
@@ -2267,7 +2292,7 @@ func _build_severed_piece(bone_set: Dictionary, joint_world: Vector3, bone_dir: 
 			arrays[Mesh.ARRAY_INDEX] = out_idx
 			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
 					Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
-			am.surface_set_material(am.get_surface_count() - 1, surf.material)
+			am.surface_set_material(am.get_surface_count() - 1, GoreCavity.piece_material(surf.material))
 		if am.get_surface_count() > 0:
 			pieces.append([md, am])
 

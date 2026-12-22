@@ -8,6 +8,8 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_back, diffuse_burley, specular_schlick_ggx;
 
+#include "res://gore/gore_cavity.gdshaderinc"
+
 const int MAX_WOUNDS = 16;
 
 uniform int wound_count = 0;
@@ -33,9 +35,11 @@ uniform float max_drip_length = 0.3;    // metres, at full severity
 uniform float dry_time = 40.0;          // seconds until blood looks fully dried
 
 varying vec3 rest_pos;
+varying vec3 world_pos;
 
 void vertex() {
 	rest_pos = CUSTOM0.xyz;
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 float hash13(vec3 p3) {
@@ -74,6 +78,10 @@ float fbm(vec3 p) {
 }
 
 void fragment() {
+	// (the skin under it is gone where a round carved the tissue away: no blood painted in the air)
+	if (cav_carved(world_pos) > 0.5) {
+		discard;
+	}
 	float blood = 0.0;
 	float core = 0.0;
 	float tissue = 0.0;     // exit wounds are full of torn tissue, not a dark hole

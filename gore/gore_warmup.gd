@@ -51,8 +51,10 @@ static func warm(gore: GoreComponent) -> void:
 	bone_cut.shader = load(GoreInternals.BONE_CUT_SHADER_PATH)
 	var skin := ShaderMaterial.new()
 	skin.shader = GoreKillCam.SKIN_SHADER
+	var wall := ShaderMaterial.new()
+	wall.shader = GoreCavity.WALL_SHADER
 	var box := BoxMesh.new()
-	for m in [organ, bone_cut, skin, GoreInternals.inner_material(), GoreBones.bone_material(), GoreBones.cartilage_material()]:
+	for m in [organ, bone_cut, skin, wall, GoreInternals.inner_material(), GoreBones.bone_material(), GoreBones.cartilage_material()]:
 		meshes.append([box, m])
 	_add(holder, meshes)
 	# Particle emitters (multimesh pipelines) of each blood type, and a floor splat.

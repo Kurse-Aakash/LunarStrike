@@ -368,7 +368,9 @@ func _shoulder_update(sk: Skeleton3D, dt: float) -> void:
 	var local := f.inverse() * (sh - eye_sk)
 	if _sh_off == Vector3.INF or _sh_off.distance_to(local) > 0.25:
 		_sh_off = local      # (the first frame, or a jump: a teleport, getting up)
-	_sh_off = _sh_off.lerp(local, 1.0 - exp(-dt * 3.0))
+	# (slow while aiming, when the view must be steadiest; quicker at the hip, so the upper arm swaying
+	# with the idle doesn't push into the stock)
+	_sh_off = _sh_off.lerp(local, 1.0 - exp(-dt * lerpf(10.0, 3.0, _ads)))
 	_sh_sk = eye_sk + f * _sh_off
 
 
@@ -753,6 +755,8 @@ func _solve_arm(sk: Skeleton3D, side: String, target: Transform3D, pole: Vector3
 	var h := sqrt(maxf(l1 * l1 - a * a, 0.0))
 	var best := _elbow_dir(side, S, T, l1, l2, pole, floor_y, floor_w, target.basis if relax else Basis(), relax, 2)
 	var want_p: Vector3 = best[0]
+	if relax and weapon == "rifle":
+		want_p = _clear_of_rifle(S, u, a, h, d, want_p)
 	# (eased: the best swivel can jump between two near-equal elbows)
 	var key := "swivel_" + side
 	if not _elbow_p.has(key) or not relax:
@@ -794,6 +798,36 @@ func _solve_arm(sk: Skeleton3D, side: String, target: Transform3D, pole: Vector3
 	sk.set_bone_global_pose(ha, Transform3D(hb, W))
 	if set_hand:
 		_curl(sk, side, target.basis, w)
+
+
+## How far the arm with its elbow toward `pp` goes into the rifle (metres summed over a few points
+## along the upper arm and the forearm, each with the limb's radius).
+func _arm_in_rifle(S: Vector3, u: Vector3, a: float, h: float, d: float, pp: Vector3) -> float:
+	var E := S + u * a + pp * h
+	var W := S + u * d
+	var pen := 0.0
+	for e in [[S.lerp(E, 0.45), 0.042], [S.lerp(E, 0.65), 0.041], [S.lerp(E, 0.85), 0.039], [E.lerp(W, 0.25), 0.036]]:
+		pen += maxf(float(e[1]) - _solid_dist(_contact_T * (e[0] as Vector3)), 0.0)
+	return pen
+
+
+## The elbow swung round its circle by the least that takes the upper arm and forearm out of the
+## rifle (the wrist-easiest elbow can lay the upper arm against the stock at the hip).
+func _clear_of_rifle(S: Vector3, u: Vector3, a: float, h: float, d: float, pp: Vector3) -> Vector3:
+	var best := pp
+	var best_pen := _arm_in_rifle(S, u, a, h, d, pp)
+	if best_pen <= 0.0:
+		return pp
+	for k in range(1, 7):
+		for sgn in [1.0, -1.0]:
+			var q := pp.rotated(u, sgn * deg_to_rad(8.0 * k))
+			var pen := _arm_in_rifle(S, u, a, h, d, q)
+			if pen < best_pen - 1e-4:
+				best_pen = pen
+				best = q
+		if best_pen <= 0.0:
+			break
+	return best
 
 
 ## The elbow's direction off the shoulder-wrist line: toward the pole; prone, where its circle meets the floor;

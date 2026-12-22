@@ -17,6 +17,9 @@ const VARIANTS := 12
 static var _exit_meshes: Array[ArrayMesh] = []
 static var _cloth_meshes: Array[ArrayMesh] = []
 static var _entry_meshes: Array[ArrayMesh] = []
+# open in the middle, for a character whose rounds tear real holes (GoreComponent.cavities): the lip
+# and flaps round the hole, not a crater plugging it
+static var _exit_open: Array[ArrayMesh] = []
 
 
 ## Adds torn tissue at a wound. normal: outward (an exit wound's is the bullet's direction).
@@ -24,12 +27,14 @@ static var _entry_meshes: Array[ArrayMesh] = []
 ## long_axis / aspect: the wound's elongation (as drawn by the wound overlay).
 static func spawn(gore: GoreComponent, bone: int, pos: Vector3, normal: Vector3, radius: float,
 		exit: bool, surface_color: Color, cloth := false, long_axis := Vector3.ZERO, aspect := 1.0) -> MeshInstance3D:
+	if gore.cavities and not exit:
+		return null      # (the hole itself, and the overlay's raw margin round it, are the entry wound)
 	_ensure_meshes()
 	var mi := MeshInstance3D.new()
 	mi.name = "Tearout"
 	var list := _entry_meshes
 	if exit:
-		list = _cloth_meshes if cloth else _exit_meshes
+		list = _cloth_meshes if cloth else (_exit_open if gore.cavities else _exit_meshes)
 	mi.mesh = list[randi() % list.size()]
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat := ShaderMaterial.new()
@@ -73,6 +78,8 @@ static func _ensure_meshes() -> void:
 	for v in VARIANTS:
 		rng.seed = 1000 + v
 		_exit_meshes.append(_build_skin(rng, true))
+		rng.seed = 1000 + v
+		_exit_open.append(_build_skin(rng, true, true))
 		rng.seed = 3000 + v
 		_cloth_meshes.append(_build_cloth(rng))
 		if v < 6:
@@ -83,7 +90,7 @@ static func _ensure_meshes() -> void:
 # ---------------------------------------------------------------------------------- skin
 
 ## Unit hole, +Z outward. COLOR.r = tissue (0 flap, 0.5 fat, 1 muscle), COLOR.g = depth.
-static func _build_skin(rng: RandomNumberGenerator, exit: bool) -> ArrayMesh:
+static func _build_skin(rng: RandomNumberGenerator, exit: bool, open := false) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# An irregular outline: the radius wobbles round the hole (a few random harmonics).
@@ -95,7 +102,7 @@ static func _build_skin(rng: RandomNumberGenerator, exit: bool) -> ArrayMesh:
 		for h in harm:
 			r += float(h[2]) * sin(float(h[0]) * a + float(h[1]))
 		return r
-	_core(st, rng, exit, rim)
+	_core(st, rng, exit, rim, open)
 	if exit:
 		# Tears radiate mostly from the two ends of the long (X) axis, plus a few elsewhere.
 		var n := rng.randi_range(2, 5)
@@ -108,7 +115,7 @@ static func _build_skin(rng: RandomNumberGenerator, exit: bool) -> ArrayMesh:
 
 ## The torn tissue: a crater with a ragged, everted lip of muscle and fat (uneven all round, higher
 ## on one side) around the dark wound channel, set off-centre in the hole.
-static func _core(st: SurfaceTool, rng: RandomNumberGenerator, exit: bool, rim: Callable) -> void:
+static func _core(st: SurfaceTool, rng: RandomNumberGenerator, exit: bool, rim: Callable, open := false) -> void:
 	var rings := 7
 	var segs := 28
 	var h := 0.22 if exit else 0.1
@@ -145,7 +152,7 @@ static func _core(st: SurfaceTool, rng: RandomNumberGenerator, exit: bool, rim: 
 			var depth := 1.0 - smoothstep(0.15, 0.5, rho)
 			row.append([Vector3(p2.x, p2.y, z), p2 * 0.25, Color(kind, depth, 0.0)])
 		grid.append(row)
-	for i in rings:
+	for i in range(4 if open else 0, rings):
 		for j in segs:
 			var j2 := (j + 1) % segs
 			_tri(st, grid[i][j], grid[i + 1][j], grid[i][j2])
