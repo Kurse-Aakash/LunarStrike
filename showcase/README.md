@@ -66,16 +66,3 @@ SEED=9 godot --path . --rendering-driver opengl3 --rendering-method gl_compatibi
     --write-movie out/f.png --fixed-fps 30 --quit-after 100 res://showcase/stump_still.tscn
 ```
 
-## Wound cavities
-
-`cavity_demo.tscn`: rounds tear real holes through a standing target (the chest from the entry side and
-the exit side, a thigh through the femur), then a tight burst into the fallen body merges into one torn
-crater. `cavity_still.tscn`: close-ups of the entry and exit of a chest, thigh and forearm wound.
-
-```
-godot --path . --rendering-driver opengl3 --rendering-method gl_compatibility \
-    --write-movie out/f.png --fixed-fps 30 res://showcase/cavity_demo.tscn
-```
-
-`blowout_still.tscn`: rounds through the middle of a thigh (breaking the femur) and an upper arm, filmed
-from the exit side as the wound bursts open and lays the broken bone bare.

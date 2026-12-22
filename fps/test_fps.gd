@@ -218,9 +218,8 @@ func run() -> void:
 	# The player's own wounds: limping slows you.
 	p.take_hit("left_leg", "velocity", 0.6, 0.6)
 	check(p.medical.limping() and not p.medical.can_sprint(), "player leg wound: limping")
-	# (exit wounds' torn skin, and with wound cavities the holes torn through the body)
-	var torn := scene.find_children("*", "MeshInstance3D", true, false).filter(func(m): return String(m.name).contains("Tearout") or String(m.name).begins_with("Cavity"))
-	check(torn.size() >= 1, "torn tissue at the wounds (%d)" % torn.size())
+	var torn := scene.find_children("*", "MeshInstance3D", true, false).filter(func(m): return String(m.name).contains("Tearout"))
+	check(torn.size() >= 1, "torn tissue at the wounds")
 
 	# Scenery.
 	p._cooldown = 0.0

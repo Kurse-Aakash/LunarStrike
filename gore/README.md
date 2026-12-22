@@ -17,8 +17,6 @@ Requires **Godot 4.3 or newer** (tested on 4.5.1, in both Forward+ and Compatibi
 | `gore_organs.gd` | Generates internal organs fitted to the torso and head (brain, lungs, heart, airway, oesophagus, aorta, liver, stomach, spleen, pancreas, kidneys, intestines, bladder). `GoreOrgans.build(gore, visible)`. |
 | `gore_ragdoll_builder.gd` | Optional: builds a ragdoll from the hitboxes with one call: one body per major segment, anatomical joint limits (knees and elbows are hinges; hips, shoulders, ankles, wrists, neck and spine have their normal ranges), and body parts that collide with each other so the corpse can't fold through itself. |
 | `gore_blood.gd` | `GoreBlood`: wound sprays (entry back-spatter, exit spray with mist and tissue fragments, slash fans), pulsing arterial bleeds, and splats where droplets land. |
-| `gore_cavity.gd`, `gore_flesh.gdshader`, `gore_cavity_wall.gdshader`, `gore_cavity.gdshaderinc` | `GoreCavity`: voxel wound cavities, real holes each round tears through the body (see "Wound cavities" below). |
-| `tests/test_cavity.gd` | Self-test for the wound cavities (15 checks). |
 | `gore_tearout.gd`, `gore_tearout.gdshader` | `GoreTearout`: torn skin or clothing and tissue at bullet wounds (flaps peeled outward around torn muscle and fat at exits, a small puncture at entries). |
 | `gore_internals.gd` | `GoreInternals`: traces a shot through the bones and organs, breaks bones with pre-baked fracture variants, opens wound channels in organs, and reports what was hit (per-organ lethality). |
 | `gore_killcam.gd` | `GoreKillCam`: the slow-motion x-ray kill cam (chase cam, x-ray switch, bullet path through the body, effects as it passes, then the kill). |
@@ -140,6 +138,12 @@ as it lies: everything the component places from the skeleton uses the pose as d
 from each skeleton update, after the ragdoll and any IK), not `get_bone_global_pose()`, which outside an
 update is the animation's pose from before the modifiers (on a corpse, standing where it fell from).
 `showcase/corpse_demo.tscn` films it.
+
+**Skin under the clothes.** The character is exported with its whole skin (`showcase/make_male.py`
+with `KEEP_SKIN=1`): MakeHuman normally deletes the skin that clothing covers, which leaves the body
+hollow under the shirt and jeans, so a cut shows nothing under the cloth. The covered skin sits 5 mm
+inside the cloth so it never pokes through, and is marked in a vertex colour (red 0) so the hitboxes
+are still fitted to what you see.
 
 ## Hair and transparent clothing
 
@@ -298,57 +302,6 @@ Engine notes, from testing on a 2-core machine with software rendering (lavapipe
 - **Godot's triangle tests reject tiny triangles.** `TriangleMesh` and `Geometry3D` miss hits on
   millimetre-sized triangles because they use a fixed epsilon. The trace therefore builds its BVH at 100×
   scale.
-
-## Wound cavities (voxel destruction)
-
-With `cavities` on (the default), every round tears a real hole through the body: you can see into the
-wound, through a through-and-through one, and, where the channel reaches them, the bones and organs that
-are really inside. A corpse shot again and again is opened up: rounds close together merge into one
-torn crater.
-
-- **The voxels.** Each wound gets a small grid (16 x 16 x 24 voxels) laid along its channel, from 3.5 cm
-  outside the entry to past the exit. The round removes tissue along a channel that stays narrow for the
-  first part of the path and opens to the 2.5x exit (`bullet_wound_radii`), wandering with smooth noise,
-  swelling in the middle of a long path through the trunk (the permanent cavity).
-- **Bone blowout.** Where the round went through bone, the bone is laid open: a pocket round the
-  strike, a trench along the bone's length (to its broken ends), and from there a wider blowout to the
-  exit, plus 3 to 5 lobes torn round the exit. The bones and organs inside a cavity's box are made
-  visible (they're hidden in the body otherwise), and with cavities on only the small splinters fly out
-  (under 4% of the largest piece); the larger pieces in the path stay in the wound, shoved toward the
-  exit and turned, so you see the shattered bone in it.
-- **Bursting open.** A new wound starts as the narrow channel and tears open outward from its axis over
-  `GoreCavity.OPEN_TIME` (0.2 s of game time, so slowly in the kill cam's slow motion). Each voxel also records whether it is inside
-  the body, from the skin and clothing round the wound (between the shell's near and far side along
-  the channel; under loose clothes the gap counts as body), so the walls never stand out past the skin.
-- **The holes.** Opaque skin and clothing materials are swapped at setup for `gore_flesh.gdshader`, which
-  draws them as their StandardMaterial3D did (albedo texture and colour, normal map, roughness,
-  specular, both sides) and drops the surface wherever tissue is gone. The skin round each hole is torn,
-  bloodied and wet; the inside of the shell next to a hole is raw. The wound overlay drops its paint
-  there too. Hair, eyes and other transparent materials are left alone.
-- **The walls.** Each cavity has a box riding the bone of the struck region nearest its channel. Its
-  shader (`gore_cavity_wall.gdshader`) marches each view ray through the voxels and draws the torn
-  surface it meets (wet muscle with fibres and clotted patches, yellow fat just under the skin), writing
-  that depth, so the bones and organs inside sort against it. A ray draws only once it has gone through
-  removed tissue: a ray meeting intact tissue first is behind unbroken skin. Overlapping cavities are
-  taken into account.
-- **Staying together.** The skin is cut against each cavity's box where its bone is that frame (the
-  boxes go to the materials every frame), so the hole and its walls line up in any pose, a ragdoll's bent
-  spine included. A severed piece keeps its look but not the body's cavities; cutting a limb off takes
-  its cavities' walls with it.
-- **Cost.** The voxels are filled on a worker thread (5 to 11 ms there on the slow test machine): on the
-  main thread a hit costs about 0.1 ms, and the hole opens a frame or two later. Up to 16 cavities a
-  body (`GoreCavity.MAX`), sharing one 3D texture atlas; the 17th reuses the oldest. The wall shader is
-  compiled during loading (`GoreWarmup`).
-- **Reading it back.** `GoreCavity.of(gore).removed_at(world_point)` says how much tissue is gone at a
-  point (0..1), right after a hit; `flush()` finishes any carving under way.
-- **Entry tearout.** With cavities on, an entry wound and a wound in clothing are the hole itself, its
-  torn margin and the overlay's raw rim; an exit through skin keeps its torn lip and flaps round the
-  hole, open in the middle.
-- **Skin under the clothes.** The character is exported with its whole skin (`make_male.py` with
-  `KEEP_SKIN=1`): MakeHuman normally deletes the skin that clothing covers, which left the body hollow
-  under the shirt and jeans. The covered skin sits 5 mm inside the cloth so it never pokes through, and
-  is marked in a vertex colour (red 0) so the hitboxes are still fitted to what you see. A hole through
-  the shirt now shows skin round the torn cloth, then the flesh.
 
 ## Blood, torn tissue and arterial bleeding
 
