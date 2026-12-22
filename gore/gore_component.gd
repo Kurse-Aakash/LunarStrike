@@ -132,6 +132,9 @@ const EXCLUDE_KEYWORDS := [
 ## this much damage severs the limb there. Bullets sever only at joints; cuts and blunt hits still wear
 ## a limb down (REGION_DEFAULTS hp).
 @export var joint_sever_damage := 30.0
+## On a corpse, how much of a round's damage wears down the limb it strikes (each limb has its health in
+## REGION_DEFAULTS): at 1, a 55-damage round takes a forearm off in one shot and a thigh in two.
+@export var corpse_limb_damage := 1.0
 
 @export_group("Medical")
 ## Simulate the character's health ACE3-style (GoreMedical): wounds bleed, blood volume, heart
@@ -314,7 +317,7 @@ func sever_region(region: StringName, fling := Vector3.ZERO) -> void:
 	# The whole subtree, including parts already cut off: triangles left straddling an earlier
 	# cut further down are still skinned to those bones and must go with this limb.
 	var bone_set := _collect_subtree(root)
-	var root_pose := skeleton.get_bone_global_pose(root)
+	var root_pose := _pose(root)
 	var joint_world := skeleton.global_transform * root_pose.origin
 	var bone_dir := (skeleton.global_basis * root_pose.basis.y).normalized()
 	var radius: float = _hitbox_radius.get(root, 0.05)
@@ -373,7 +376,7 @@ func sever_region(region: StringName, fling := Vector3.ZERO) -> void:
 		_track_stump(parent, cap)
 		# The parent's bone ends stick out of the stump, past the cap.
 		if _bones.has(parent):
-			var pw := skeleton.global_transform * skeleton.get_bone_global_pose(parent)
+			var pw := skeleton.global_transform * _pose(parent)
 			for e in _bones[parent].dist:
 				var sw := pw * Transform3D(Basis.IDENTITY, e[0])
 				var stub := GoreBones.make_stub(float(e[1]), 0.03, _stub_out(sw, cap))
@@ -440,6 +443,7 @@ func _setup() -> void:
 	_modifier = GoreDismemberModifier.new()
 	_modifier.name = "GoreDismemberModifier"
 	skeleton.add_child(_modifier)
+	skeleton.skeleton_updated.connect(_on_skeleton_updated)
 
 	_drop_mesh = SphereMesh.new()
 	_drop_mesh.radius = 0.006 * gore_scale
@@ -961,6 +965,25 @@ func _build_hitboxes() -> void:
 		_hitbox_radius[b] = radius
 
 
+## The bones as they are drawn: the pose after every skeleton modifier (the ragdoll, the arms' IK, a
+## flinch), kept from the skeleton's last update. Skeleton3D.get_bone_global_pose() read outside an update
+## gives the animation's pose from before them, so on a ragdolled corpse it is the pose it fell from,
+## standing: wounds, severed pieces and stump caps placed from it hung in the air above the body.
+var _shown_pose: Array[Transform3D] = []
+func _on_skeleton_updated() -> void:
+	var n := skeleton.get_bone_count()
+	if _shown_pose.size() != n:
+		_shown_pose.resize(n)
+	for b in n:
+		_shown_pose[b] = skeleton.get_bone_global_pose(b)
+
+
+func _pose(bone: int) -> Transform3D:
+	if bone >= 0 and bone < _shown_pose.size():
+		return _shown_pose[bone]
+	return skeleton.get_bone_global_pose(bone)
+
+
 func _get_attachment(bone: int) -> BoneAttachment3D:
 	if _attachments.has(bone) and is_instance_valid(_attachments[bone]):
 		return _attachments[bone]
@@ -1128,7 +1151,7 @@ func _add_wound(world_pos: Vector3, world_normal: Vector3, bone: int, sev: float
 	if radius > 0.0:
 		r_world = radius
 	var seed := randf() * 100.0
-	var pose := skeleton.get_bone_global_pose(bone)
+	var pose := _pose(bone)
 	var cand := _neighbor_hitbox_bones(bone)
 	var surface_pos := world_pos
 	var best_out := -INF
@@ -1390,6 +1413,16 @@ func apply_through_shot(entry: Vector3, exit: Vector3, dir: Vector3, damage: flo
 	health = hp
 	report["part"] = body_part(bone)
 	report["severed"] = sever_at_joints(report, damage, dir) if can_sever else []
+	# A corpse comes apart: rounds wear its limbs down (each takes its limb health, REGION_DEFAULTS, in
+	# damage) until the limb comes off at its root joint, wherever on the limb they strike.
+	if was_dead and can_sever and enable_dismemberment and bone >= 0 and not _is_severed(bone):
+		var region: StringName = _bone_region.get(bone, &"torso")
+		var cfg: Dictionary = REGION_DEFAULTS[_region_base(region)]
+		if bool(cfg.severable) and _region_hp.has(region) and not (report.severed as Array).has(region):
+			_region_hp[region] = float(_region_hp[region]) - damage * corpse_limb_damage
+			if float(_region_hp[region]) <= 0.0:
+				sever_region(region, dir * (1.0 + damage * 0.03))
+				(report.severed as Array).append(region)
 	shot_resolved.emit(entry, dir, damage, report)
 	if medical:
 		_medical_shot(bone, damage, radii, report, has_exit)
@@ -1725,7 +1758,7 @@ func _cut_edge_points(bone_set: Dictionary, root: int = -1) -> PackedVector3Arra
 	# One ring per mesh (skin, sleeve, ...); the outermost ring is the visible opening.
 	var best := PackedVector3Array()
 	var best_r := -1.0
-	var rp := skeleton.global_transform * skeleton.get_bone_global_pose(root) if root >= 0 else Transform3D()
+	var rp := skeleton.global_transform * _pose(root) if root >= 0 else Transform3D()
 	var axis := rp.basis.y.normalized()
 	for mi_idx in _mesh_data.size():
 		var md: Dictionary = _mesh_data[mi_idx]
@@ -1735,7 +1768,7 @@ func _cut_edge_points(bone_set: Dictionary, root: int = -1) -> PackedVector3Arra
 		var bind_bone: PackedInt32Array = md.bind_bone
 		var skin_xf: Array[Transform3D] = []
 		for i in bind_bone.size():
-			skin_xf.append(mi.global_transform * skeleton.get_bone_global_pose(bind_bone[i]) * binds[i] if bind_bone[i] >= 0 else mi.global_transform)
+			skin_xf.append(mi.global_transform * _pose(bind_bone[i]) * binds[i] if bind_bone[i] >= 0 else mi.global_transform)
 		for si in md.surfaces.size():
 			var sp: Dictionary = _split[mi_idx][si]
 			if sp.is_empty():
@@ -1801,7 +1834,7 @@ func _cross_section(root: int, side: float = -1.0, given_pts: PackedVector3Array
 	if root < 0 or _mesh_data.is_empty():
 		return {}
 	# Everything is measured in world space, on the mesh as it is posed right now.
-	var root_pose := skeleton.global_transform * skeleton.get_bone_global_pose(root)
+	var root_pose := skeleton.global_transform * _pose(root)
 	var joint := root_pose.origin
 	var n := root_pose.basis.y.normalized()
 	var u := n.cross(Vector3.FORWARD if absf(n.z) < 0.9 else Vector3.RIGHT).normalized()
@@ -1824,7 +1857,7 @@ func _cross_section(root: int, side: float = -1.0, given_pts: PackedVector3Array
 		var skin_xf: Array[Transform3D] = []
 		for bi in binds_bone.size():
 			in_tree.append(binds_bone[bi] >= 0 and subtree.has(binds_bone[bi]))
-			skin_xf.append((md.mi as MeshInstance3D).global_transform * skeleton.get_bone_global_pose(binds_bone[bi]) * binds[bi]
+			skin_xf.append((md.mi as MeshInstance3D).global_transform * _pose(binds_bone[bi]) * binds[bi]
 					if binds_bone[bi] >= 0 else (md.mi as MeshInstance3D).global_transform)
 		for surf in md.surfaces:
 			var verts: PackedVector3Array = surf.verts
@@ -2001,7 +2034,7 @@ func _build_severed_piece(bone_set: Dictionary, joint_world: Vector3, bone_dir: 
 		var skin_xf: Array[Transform3D] = []
 		for i in binds.size():
 			var b := bind_bone[i]
-			skin_xf.append(to_world * skeleton.get_bone_global_pose(b) * binds[i] if b >= 0 else to_world)
+			skin_xf.append(to_world * _pose(b) * binds[i] if b >= 0 else to_world)
 
 		var am := ArrayMesh.new()
 		for si in md.surfaces.size():
@@ -2127,7 +2160,7 @@ func _build_severed_piece(bone_set: Dictionary, joint_world: Vector3, bone_dir: 
 	for b in bone_set.keys():
 		if not _bones.has(b):
 			continue
-		var bw: Transform3D = skeleton.global_transform * skeleton.get_bone_global_pose(b)
+		var bw: Transform3D = skeleton.global_transform * _pose(b)
 		var parts: Array = _bones[b].get("pieces", [])
 		if parts.is_empty() and _bones[b].mesh != null:
 			parts = [[_bones[b].mesh, Transform3D(), ""]]
@@ -2193,7 +2226,7 @@ func start_ragdoll() -> void:
 					var pb := n as PhysicalBone3D
 					var bi := skeleton.find_bone(pb.bone_name)
 					if bi >= 0:
-						pb.global_transform = skeleton.global_transform * skeleton.get_bone_global_pose(bi) * pb.body_offset
+						pb.global_transform = skeleton.global_transform * _pose(bi) * pb.body_offset
 						pb.linear_velocity = Vector3.ZERO
 						pb.angular_velocity = Vector3.ZERO
 				(sim as PhysicalBoneSimulator3D).physical_bones_start_simulation()

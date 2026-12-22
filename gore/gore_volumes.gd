@@ -93,7 +93,7 @@ static func build(gore: GoreComponent) -> Array:
 		var att: Node3D = gore._get_attachment(root)
 		var n := Node3D.new()
 		n.name = "Joint_" + String(region)
-		var head_w: Vector3 = gore.skeleton.global_transform * gore.skeleton.get_bone_global_pose(root).origin
+		var head_w: Vector3 = gore.skeleton.global_transform * gore._pose(root).origin
 		n.transform = Transform3D(Basis.from_scale(Vector3.ONE * r), att.global_transform.affine_inverse() * head_w)
 		att.add_child(n)
 		out.append({"kind": "joint", "shape": "ellipsoid", "name": JOINT_NAMES.get(base, base) + " " + ("left" if String(region).ends_with("_l") else "right"),

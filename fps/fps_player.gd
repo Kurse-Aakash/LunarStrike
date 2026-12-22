@@ -69,6 +69,9 @@ extends CharacterBody3D
 ## Whether this weapon can take a limb off at a joint. A rifle round punches through a joint
 ## (breaking it, bleeding hard) but doesn't sever; heavy weapons can.
 @export var severs_limbs := false
+## Whether the rifle can take limbs off a dead body (a joint shot severs it; rounds anywhere on a limb
+## wear it down, see GoreComponent.corpse_limb_damage), even when it can't sever on the living.
+@export var severs_corpses := true
 @export var ricochet_chance := 0.25
 
 signal fired(hit: Dictionary)
@@ -781,7 +784,7 @@ func fire() -> Dictionary:
 func _hit_gore(gore: GoreComponent, hit: Dictionary, dir: Vector3, out: Dictionary) -> void:
 	var entry: Vector3 = hit.position
 	if gore.is_dead:
-		out.report = gore.shoot(entry, dir, damage, hit.collider, severs_limbs)
+		out.report = gore.shoot(entry, dir, damage, hit.collider, severs_limbs or severs_corpses)
 		hit_character.emit(gore, out.report)
 		return
 	# The direct path: from the entry to where the round leaves the struck hitbox.
@@ -819,7 +822,7 @@ func _hit_gore(gore: GoreComponent, hit: Dictionary, dir: Vector3, out: Dictiona
 		var nxt := space.intersect_ray(q)
 		if not nxt.is_empty() and nxt.collider.has_meta("gore_component"):
 			var g2: GoreComponent = nxt.collider.get_meta("gore_component")
-			var r2 := g2.shoot(nxt.position, dir, left, nxt.collider, severs_limbs)
+			var r2 := g2.shoot(nxt.position, dir, left, nxt.collider, severs_limbs or (severs_corpses and g2.is_dead))
 			out["report_through"] = r2
 			hit_character.emit(g2, r2)
 

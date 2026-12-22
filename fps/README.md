@@ -61,6 +61,8 @@ vignette as you bleed or hurt.
 
 `severs_limbs` (off for the rifle) decides whether a weapon can take a limb off at a joint. With it off,
 a round through a knee or elbow still breaks the bone and bleeds badly, but the limb stays on.
+`severs_corpses` (on) lets the same rifle take limbs off a dead body: a round through a joint severs
+there, and rounds anywhere on a limb wear it off (see the gore README).
 
 ## The player's body
 

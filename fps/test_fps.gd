@@ -108,6 +108,29 @@ func run() -> void:
 	var rk := p.fire()
 	check(rk.get("gore") == g2 and (rk.report.get("joints", []) as Array).has("knee left") and (rk.report.get("severed", []) as Array).is_empty()
 			and g2._severed.is_empty(), "rifle through the knee: joint struck %s, leg stays on" % str(rk.report.get("joints")))
+	# A dead body comes apart: the same rifle, aimed at the fallen body's knee, takes off whatever limb it
+	# strikes (a forearm lying across the knee, in this fall), and rounds into the other forearm wear it off.
+	g2._die()
+	for i in 45:
+		await physics_frame
+	knee_v = (GoreVolumes.build(g2).filter(func(v): return v.name == "knee left")[0] as Dictionary).node
+	await aim_settled(p, knee_v.global_transform.origin)
+	await physics_frame
+	p._cooldown = 0.0
+	var rd := p.fire()
+	var hit_bone := g2.skeleton.get_bone_name(int((rd.collider as Node).get_meta("gore_bone"))) if rd.get("collider") and (rd.collider as Node).has_meta("gore_bone") else "?"
+	check(rd.get("gore") == g2 and g2._severed.size() >= 1 and (rd.report.get("severed", []) as Array).size() >= 1,
+			"a corpse comes apart: the rifle, which can't sever on the living, takes off the limb it strikes (%s: %s)" % [hit_bone, str(rd.report.get("severed"))])
+	var fa: Node3D = g2._hitbox_bodies[g2.skeleton.find_bone("lowerarm_r")]
+	var before := g2._severed.size()
+	for k in 3:
+		await aim_settled(p, fa.global_position)
+		await physics_frame
+		p._cooldown = 0.0
+		p.fire()
+		if g2._severed.size() > before:
+			break
+	check(g2._severed.size() > before, "rounds into a corpse's forearm wear it off (%d severed)" % g2._severed.size())
 	for i in 60:
 		g1.medical.step(1.0)
 	check(g1.medical.blood_volume < 5.9 and g1.medical.heart_rate > 85.0, "the wounded target bleeds: " + g1.medical.summary())

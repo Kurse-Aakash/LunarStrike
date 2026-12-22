@@ -336,7 +336,7 @@ func muzzle_global() -> Transform3D:
 ## The rifle with its butt in the right shoulder pocket, along the aim. `at`: the butt plate's middle from
 ## the shoulder joint: forward along the aim, in toward the chest, up.
 func _pocket(sk: Skeleton3D, at: Vector3) -> Transform3D:
-	var sh := sk.get_bone_global_pose(sk.find_bone("upperarm_r")).origin
+	var sh := _sh_sk
 	var ch := sk.get_bone_global_pose(sk.find_bone("spine_03")).origin
 	var a := _aim_sk(sk)
 	var med := ch - sh
@@ -354,6 +354,22 @@ func _ads_pose(sk: Skeleton3D, sight: Vector3, ahead: float) -> Transform3D:
 	var t := _frame(Vector3.ZERO, a)
 	t.origin = eye + a * ahead - t.basis * sight
 	return t
+
+
+## The right shoulder as the rifle goes with it: the eye's place plus the shoulder's offset from it, with
+## that offset eased (~0.3 s). A shouldered rifle moves with the head: the walk clip's shoulders roll
+## and bob a few centimetres against the head every stride, and a rifle anchored to the shoulder
+## itself danced about in front of the eye.
+var _sh_sk := Vector3.ZERO
+var _sh_off := Vector3.INF
+func _shoulder_update(sk: Skeleton3D, dt: float) -> void:
+	var sh := sk.get_bone_global_pose(sk.find_bone("upperarm_r")).origin
+	var f := _frame(Vector3.ZERO, _aim_sk(sk)).basis
+	var local := f.inverse() * (sh - eye_sk)
+	if _sh_off == Vector3.INF or _sh_off.distance_to(local) > 0.25:
+		_sh_off = local      # (the first frame, or a jump: a teleport, getting up)
+	_sh_off = _sh_off.lerp(local, 1.0 - exp(-dt * 3.0))
+	_sh_sk = eye_sk + f * _sh_off
 
 
 func _aim_sk(sk: Skeleton3D) -> Vector3:
@@ -501,6 +517,7 @@ func _process_modification() -> void:
 		_run_events()
 	_ads = move_toward(_ads, 1.0 if (aiming and _action == "" and animator.loco_state != "sprint") else 0.0, dt * 5.0)
 	eye_sk = _eye(sk)
+	_shoulder_update(sk, dt)
 	_recoil = maxf(_recoil - dt * 9.0, 0.0)
 	var tg := _targets(sk)
 	# how quickly the hands and the weapon move to a new place: a jab or a throw is quicker
@@ -514,10 +531,10 @@ func _process_modification() -> void:
 	if _eye_w > 0.0:
 		# the rifle sits in the shoulder: smoothed in the shoulder's frame along the aim (in the eye's, the
 		# head's sway against the chest walked the butt in and out of it); the pistol is held to the eye
-		var anchor := sk.get_bone_global_pose(sk.find_bone("upperarm_r")).origin if weapon == "rifle" else eye_sk
+		var anchor := _sh_sk if weapon == "rifle" else eye_sk
 		frame = frame.interpolate_with(_frame(anchor, _aim_sk(sk)), smoothstep(0.0, 1.0, _eye_w))
 	if _prone_w > 0.0:
-		frame = frame.interpolate_with(_frame(sk.get_bone_global_pose(sk.find_bone("upperarm_r")).origin, _aim_sk(sk)), smoothstep(0.0, 1.0, _prone_w))
+		frame = frame.interpolate_with(_frame(_sh_sk, _aim_sk(sk)), smoothstep(0.0, 1.0, _prone_w))
 	var held := rifle if weapon == "rifle" else pistol
 	var cur := _filt(weapon, tg.weapon, rate, dt, frame)
 	cur = _sway(sk, cur, dt, loco)
@@ -879,13 +896,13 @@ func _relax_grip(sk: Skeleton3D, side: String, cur: Transform3D, grip: Array, po
 		# (prone, the right hand turned back further lays the trigger finger into the magazine well)
 		lo.x = -8.0
 	now = now.clamp(lo, hi)
-	# (the hands take turns, a step every other frame each)
-	var cands := [now]
-	if (Engine.get_process_frames() % 2 == 0) != (side == "l"):
-		cands = []
-	for step in [Vector3(3.0, 0, 0), Vector3(0, 3.0, 0), Vector3(0, 0, 0.01)]:
+	# (the hands take turns, a step every other frame each; on the other hand's frame this one stays put:
+	# searching without its own place to compare against, it stepped every frame and shook on the rifle)
+	var my_turn := (Engine.get_process_frames() % 2 == 0) == (side == "l")
+	var cands := [now] if my_turn else []
+	for step in ([Vector3(3.0, 0, 0), Vector3(0, 3.0, 0), Vector3(0, 0, 0.01)] if my_turn else []):
 		for sgn in [-1.0, 1.0]:
-			var c3: Vector3 = (now + step * sgn).clamp(lo, hi)
+			var c3: Vector3 = (now + (step as Vector3) * sgn).clamp(lo, hi)
 			if c3 != now:
 				cands.append(c3)
 	var best := now
@@ -911,10 +928,21 @@ func _relax_grip(sk: Skeleton3D, side: String, cur: Transform3D, grip: Array, po
 		if c < best_c:
 			best_c = c
 			best = cand
-	if not cands.is_empty() and best_c < now_c - 0.01:
+	# (a clear margin, so two places about as good don't trade back and forth)
+	if best_c < now_c - 0.03:
 		now = best
 	_elbow_p[key] = now
-	var g := Transform3D(Basis(), Vector3(0, 0, now.z)) * _turn_grip(wt, palm, deg_to_rad(now.x), deg_to_rad(now.y))
+	# The hand glides to the place the search settles on (a 3-degree, 1 cm step in one frame is a jolt
+	# on the rifle), along an eased curve: ~0.4 s to get there.
+	# (two easing stages in a row: the hand starts and stops gently, with no kick at either end)
+	var mid: Vector3 = _elbow_p.get(key + "_mid", now)
+	var shown: Vector3 = _elbow_p.get(key + "_shown", now)
+	var k := 1.0 - exp(-dt * 9.0)
+	mid = mid.lerp(now, k)
+	shown = shown.lerp(mid, k)
+	_elbow_p[key + "_mid"] = mid
+	_elbow_p[key + "_shown"] = shown
+	var g := Transform3D(Basis(), Vector3(0, 0, shown.z)) * _turn_grip(wt, palm, deg_to_rad(shown.x), deg_to_rad(shown.y))
 	_grip_last[side] = g
 	return [g.origin, g.basis.y, g.basis.x]
 
@@ -1174,13 +1202,14 @@ func _off_body(sk: Skeleton3D, cur: Transform3D, dt: float) -> Transform3D:
 	# checked every third frame (the push is eased anyway)
 	_body_tick = (_body_tick + 1) % 3
 	if _body_tick != 0:
-		_push = move_toward(_push, _push_want, dt * 0.6)
+		_push = _ease_push(_push, _push_want, dt)
 		return cur * Transform3D(Basis(), Vector3(0, 0, _push))
 	var mats := []
 	for slot in _body_binds:
 		mats.append(sk.get_bone_global_pose(slot[0]) * (slot[1] as Transform3D))
-	var inv := (cur * Transform3D(Basis(), Vector3(0, 0, _push))).affine_inverse()
-	var deepest := 0.0
+	# The skin near the stock, in the rifle's frame where it would be unpushed.
+	var inv0 := cur.affine_inverse()
+	var near := PackedVector3Array()
 	for pt in _body_pts:
 		var slots: PackedInt32Array = pt[0]
 		var wts: PackedFloat32Array = pt[1]
@@ -1188,15 +1217,29 @@ func _off_body(sk: Skeleton3D, cur: Transform3D, dt: float) -> Transform3D:
 		var p := Vector3.ZERO
 		for j in slots.size():
 			p += ((mats[slots[j]] as Transform3D) * v) * wts[j]
-		var lp := inv * p
-		# only near the stock and the receiver (the back half of the rifle)
-		if lp.z < 0.05 and absf(lp.x) < 0.07 and lp.y > -0.1 and lp.y < 0.2:
-			deepest = minf(deepest, _solid_dist(lp))
-	# (measured where the rifle is being pushed to now: the depth still to go, on top of the push)
-	_push_want = minf(_push - deepest + 0.004, MAX_PUSH) if deepest < 0.0 else maxf(_push - 0.05, 0.0)
-	# out quickly, back in slowly
-	_push = move_toward(_push, _push_want, dt * 0.6)
+		var lp := inv0 * p
+		# only near the stock and the receiver (the back half of the rifle, and as far as it may slide)
+		if lp.z < 0.05 + MAX_PUSH and absf(lp.x) < 0.07 and lp.y > -0.1 and lp.y < 0.2:
+			near.append(lp)
+	# How far forward the rifle must slide to clear it, worked out from the pose alone (no feedback from
+	# the push itself: a correction made from where it had already been pushed overshot and came back,
+	# shaking the rifle in the shoulder): a slide clearing the deepest point, checked again there.
+	var want := 0.0
+	for it in 3:
+		var deepest := 0.0
+		for lp in near:
+			deepest = minf(deepest, _solid_dist(lp - Vector3(0, 0, want)))
+		if deepest >= 0.0:
+			break
+		want = minf(want - deepest + 0.004, MAX_PUSH)
+	_push_want = want
+	_push = _ease_push(_push, _push_want, dt)
 	return cur * Transform3D(Basis(), Vector3(0, 0, _push))
+
+
+## The push eased toward where it is wanted: out quickly, back in slowly, never in a jolt.
+func _ease_push(now: float, want: float, dt: float) -> float:
+	return lerpf(now, want, 1.0 - exp(-dt * (14.0 if want > now else 4.0)))
 
 
 ## Skin points on the front of the chest and the neck, from every skinned mesh on the

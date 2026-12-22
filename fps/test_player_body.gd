@@ -95,6 +95,33 @@ func run() -> void:
 	check(optic_off > 0.06, "you don't look through or over the optic: it's %.1f cm off your line of sight" % (optic_off * 100))
 	check(reticle_on, "the helmet draws the reticle")
 	await physics(20)
+	# --- steady in the hands: standing at the hip, then aimed, the rifle doesn't shake in front of the eye
+	# and the hands don't slide about on it (frame-to-frame change of velocity, mm; the 90th percentile)
+	for aimed in [false, true]:
+		if aimed:
+			Input.action_press("fps_aim")
+		await physics(40)
+		var skel := p.body_gore.skeleton
+		var rows := []
+		var grab := func():
+			var inv: Transform3D = rig.rifle.global_transform.affine_inverse()
+			rows.append([p.camera.global_transform.affine_inverse() * rig.rifle.global_position,
+					inv * (skel.global_transform * skel.get_bone_global_pose(skel.find_bone("hand_l")).origin),
+					inv * (skel.global_transform * skel.get_bone_global_pose(skel.find_bone("hand_r")).origin)])
+		skel.skeleton_updated.connect(grab)
+		await frames(60)
+		skel.skeleton_updated.disconnect(grab)
+		Input.action_release("fps_aim")
+		var shake := []
+		for k in 3:
+			var v := []
+			for i in range(2, rows.size()):
+				v.append(((rows[i][k] as Vector3) - 2.0 * (rows[i - 1][k] as Vector3) + (rows[i - 2][k] as Vector3)).length() * 1000.0)
+			v.sort()
+			shake.append(v[int(v.size() * 0.9)])
+		check(shake[0] < 2.5 and shake[1] < 2.5 and shake[2] < 2.5, "%s, steady: the rifle shakes %.1f mm in view, the hands slide %.1f / %.1f mm on it"
+				% ["aimed" if aimed else "at the hip", shake[0], shake[1], shake[2]])
+	await physics(20)
 
 	# --- follows the controller
 	var sk := p.body_gore.skeleton

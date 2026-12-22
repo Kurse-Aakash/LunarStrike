@@ -134,12 +134,19 @@ The wrists are kept easy: each hand's elbow swivels round its circle to where th
 each frame the hands take a step of local search on their grips (the right hand turning a little about its
 palm on the pistol grip, the left turning about its palm and sliding along the shroud) for
 the least bent wrist, scored on its up/down bend, its sideways bend (which has the smaller range) and its
-twist (`_relax_grip`, `_wrist_cost`). With the rifle up, the chest turns to a set angle from the aim
+twist (`_relax_grip`, `_wrist_cost`). The hands take turns (a step every other frame each) and only move
+for a clear gain; the hand then glides to the new place over ~0.4 s (two easing stages), so it never steps
+on the rifle (the test holds the frame-to-frame shake of the rifle in view and of the hands on it under
+2.5 mm, at the hip and aimed). With the rifle up, the chest turns to a set angle from the aim
 whatever the idle clip's own stance, so the arms meet the rifle the same way whichever idle plays. The tests
 hold both wrists within -48..+25 degrees up and down and -15..+38 sideways at the hip, aimed and prone. The grips, the pocket and the carry poses were
 placed by searching on the skinned mesh (every vertex, the clothes too, against the rifle's solids), and
 each frame the skin of the chest, collar and neck is sampled under the rifle, which slides forward along
-its bore just enough to keep the stock out of it (`_off_body`); the tests check the whole mesh. The two arm bones are built from the elbow's hinge, and the
+its bore just enough to keep the stock out of it (`_off_body`: the slide is worked out from the pose alone,
+then eased, out quickly and back slowly; corrected from where it already was, it overshot and the rifle
+shook in the shoulder); the tests check the whole mesh. A shouldered rifle goes with the head: its
+shoulder anchor is the eye plus the shoulder's offset from it eased over ~0.3 s, since the walk clip's
+shoulders roll a few centimetres against the head each stride. The two arm bones are built from the elbow's hinge, and the
 hand's twist about the forearm is shared half and half between the forearm and the wrist: the rig has
 no twist bones, so a wrist taking it all wrings its skin. The support grip keeps that twist near what the
 captured motion shows (about -45 degrees; palm straight up needed ~130), and the weapon is drawn where the right hand holds it. Recoil is additive on the placement; firing

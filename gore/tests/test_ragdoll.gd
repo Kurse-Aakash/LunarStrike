@@ -131,5 +131,22 @@ func run() -> void:
 			check(j.lo.x > -TOL and absf(j.lo.z) < TOL and absf(j.hi.z) < TOL,
 					"%s is a hinge: no hyperextension or side-bend (flex %.0f..%.0f, side %.0f..%.0f deg)" % [j.name, j.lo.x, j.hi.x, j.lo.z, j.hi.z])
 	check(max_v < 15.0, "ragdoll stable under the impulses (max %.1f m/s)" % max_v)
+	# The corpse comes apart where it lies: a limb cut off the fallen body leaves its stump cap and its
+	# severed piece at the body on the floor, not where the joint was standing.
+	var ha := gore.skeleton.find_bone("hand_r")
+	var hand_hb: Node3D = gore._hitbox_bodies[ha]
+	var wrist_now: Vector3 = hand_hb.global_position
+	gore.shoot(wrist_now + Vector3(0, 0.04, 0), Vector3(0, -1, 0), 60.0, hand_hb, true)
+	await physics_frame
+	var piece: Node3D = null
+	for n in gore.get_tree().root.find_children("SeveredPiece", "RigidBody3D", true, false):
+		piece = n
+	var cap_d := INF
+	var stumps: Array = gore._stump_nodes.get(gore.skeleton.get_bone_parent(ha), [])
+	if not stumps.is_empty():
+		cap_d = (instance_from_id(stumps[0]) as Node3D).global_position.distance_to(wrist_now)
+	check(gore._severed.has(ha) and piece != null and piece.global_position.distance_to(wrist_now) < 0.25 and cap_d < 0.15,
+			"a round into the corpse's hand takes it off, at the body: the piece %.2f m and the stump cap %.2f m from where the hand lay (y %.2f)"
+			% [piece.global_position.distance_to(wrist_now) if piece else INF, cap_d, wrist_now.y])
 	print("%d failure(s)" % fails)
 	quit(1 if fails > 0 else 0)

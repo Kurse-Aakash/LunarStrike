@@ -124,6 +124,16 @@ On death, if the skeleton has a **PhysicalBoneSimulator3D**, the ragdoll starts 
 on the character's pose at that moment (after a stopped ragdoll, as when a player comes round, they'd
 otherwise start from where they last lay).
 
+**Bodies come apart after death.** A round into a corpse severs as it would the living (at a joint it
+passes through, with `can_sever`), and also wears down the limb it strikes: each takes
+`corpse_limb_damage` (1.0) times the round's damage off that limb's health (`REGION_DEFAULTS`), and the
+limb comes off at its root when it runs out. With the FPS rifle (55), a forearm or hand goes in one round,
+an upper arm or thigh in two. The severed piece, its stump cap and the bone ends are placed on the body
+as it lies: everything the component places from the skeleton uses the pose as drawn (`_pose()`, kept
+from each skeleton update, after the ragdoll and any IK), not `get_bone_global_pose()`, which outside an
+update is the animation's pose from before the modifiers (on a corpse, standing where it fell from).
+`showcase/corpse_demo.tscn` films it.
+
 ## Hair and transparent clothing
 
 The overlay also draws on hair and eyelashes. Hair cards work best with **alpha scissor** or **alpha blend + depth pre-pass**.

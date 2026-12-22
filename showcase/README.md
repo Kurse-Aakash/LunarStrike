@@ -43,3 +43,13 @@ SHOT=head godot --path . --rendering-driver opengl3 --rendering-method gl_compat
 `wounds_demo.tscn` plays a through-and-through chest shot in slow motion (back-spatter, exit spray, torn
 shirt and tissue), then a thigh shot that opens the femoral artery (pulsing spurts), then close-ups of
 the exit and entry wounds.
+
+## Corpse demo
+
+`corpse_demo.tscn`: a target is shot dead and falls as a ragdoll, then rounds into the corpse take off a
+forearm (one round), a thigh (two) and a hand, each at the body where it lies.
+
+```
+godot --path . --rendering-driver opengl3 --rendering-method gl_compatibility \
+    --write-movie out/f.png --fixed-fps 30 res://showcase/corpse_demo.tscn
+```
