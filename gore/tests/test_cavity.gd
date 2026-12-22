@@ -124,6 +124,47 @@ func run() -> void:
 	cav.flush()
 	check(cav.slots.size() == GoreCavity.MAX and cav.count() == GoreCavity.MAX, "up to %d cavities a body, the oldest reused (%d)" % [GoreCavity.MAX, cav.count()])
 
+	# --- the body's skin is there under the clothes (marked, and kept out of the hitbox fit)
+	var covered := 0
+	for surf in body_md.surfaces:
+		for c in (surf.get("colors", PackedColorArray()) as PackedColorArray):
+			if c.r < 0.5:
+				covered += 1
+	check(covered > 1000, "skin modelled under the clothes (%d vertices)" % covered)
+
+	# --- a round through the middle of the thigh breaks the femur and lays it open
+	var g3: GoreComponent = scene.targets[2]
+	if g3.medical and g3.medical.state_changed.is_connected(g3._on_medical_state):
+		g3.medical.state_changed.disconnect(g3._on_medical_state)
+	g3.max_health = 100000.0
+	g3.health = 100000.0
+	var thigh := bone_w(g3, "thigh_l").lerp(bone_w(g3, "calf_l"), 0.45)
+	var fwd3 := (g3.get_parent() as Node3D).global_basis.z
+	var q := PhysicsRayQueryParameters3D.create(thigh + fwd3, thigh - fwd3 * 0.5, g3.hitbox_layer)
+	var hit := root.get_world_3d().direct_space_state.intersect_ray(q)
+	var r3 := g3.shoot(hit.position, -fwd3, 55.0, hit.collider, false)
+	var cav3 := GoreCavity.of(g3)
+	cav3.flush()
+	check((r3.get("bones_broken", []) as Array).has("left femur"), "the round breaks the femur")
+	var revealed: Array = cav3.slots[0].get("revealed", [])
+	check(revealed.any(func(n): return String(n.name) == "BoneSet_thigh_l") and revealed.all(func(n): return (n as Node3D).visible),
+			"the femur is revealed in the wound (%s)" % str(revealed.map(func(n): return n.name)))
+	var stay := 0
+	for h in g3.skeleton.find_children("Broken_*", "Node3D", true, false):
+		for c in h.get_children():
+			var m := c as MeshInstance3D
+			if m.visible and (m.global_transform * m.mesh.get_aabb()).grow(0.03).has_point(thigh):
+				stay += 1
+	check(stay >= 1, "the shattered bone stays in the wound (%d pieces round the hit)" % stay)
+	var gone_bone := cav3.removed_at(thigh)
+	check(gone_bone > 0.5, "the tissue round the struck bone is blown away (%.2f)" % gone_bone)
+	# bursts open: a new cavity starts closed and opens over OPEN_TIME
+	var r4 := g3.shoot(hit.position + Vector3(0, 0.12, 0), -fwd3, 55.0, hit.collider, false)
+	while not cav3._pending.is_empty():
+		await frames(1)
+	var o0: float = cav3.slots[1].get("open", 1.0)
+	check(o0 < 0.5, "a new wound starts closed and bursts open (%.2f at once)" % o0)
+
 	# --- off
 	var g2: GoreComponent = scene.targets[1]
 	g2.cavities = false

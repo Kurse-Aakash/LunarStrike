@@ -27,8 +27,9 @@ static var _exit_open: Array[ArrayMesh] = []
 ## long_axis / aspect: the wound's elongation (as drawn by the wound overlay).
 static func spawn(gore: GoreComponent, bone: int, pos: Vector3, normal: Vector3, radius: float,
 		exit: bool, surface_color: Color, cloth := false, long_axis := Vector3.ZERO, aspect := 1.0) -> MeshInstance3D:
-	if gore.cavities and not exit:
-		return null      # (the hole itself, and the overlay's raw margin round it, are the entry wound)
+	if gore.cavities and (not exit or cloth):
+		return null      # (the hole itself, its torn margin and the overlay's raw rim are the wound in cloth
+						 # and at an entry)
 	_ensure_meshes()
 	var mi := MeshInstance3D.new()
 	mi.name = "Tearout"

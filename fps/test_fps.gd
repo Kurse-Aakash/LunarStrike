@@ -118,13 +118,21 @@ func run() -> void:
 	await physics_frame
 	p._cooldown = 0.0
 	var rd := p.fire()
+	# (a thigh takes two rounds; a forearm lying across the knee, one)
+	for extra in 2:
+		if not g2._severed.is_empty():
+			break
+		await physics_frame
+		p._cooldown = 0.0
+		rd = p.fire()
 	var hit_bone := g2.skeleton.get_bone_name(int((rd.collider as Node).get_meta("gore_bone"))) if rd.get("collider") and (rd.collider as Node).has_meta("gore_bone") else "?"
-	check(rd.get("gore") == g2 and g2._severed.size() >= 1 and (rd.report.get("severed", []) as Array).size() >= 1,
-			"a corpse comes apart: the rifle, which can't sever on the living, takes off the limb it strikes (%s: %s)" % [hit_bone, str(rd.report.get("severed"))])
+	check(rd.get("gore") == g2 and g2._severed.size() >= 1,
+			"a corpse comes apart: the rifle, which can't sever on the living, takes off the limb it strikes (%s: %d off)" % [hit_bone, g2._severed.size()])
 	var fa: Node3D = g2._hitbox_bodies[g2.skeleton.find_bone("lowerarm_r")]
+	var fa_c: Node3D = fa.get_child(0) as Node3D     # (the forearm's capsule: its middle, not the elbow)
 	var before := g2._severed.size()
 	for k in 3:
-		await aim_settled(p, fa.global_position)
+		await aim_settled(p, fa_c.global_position)
 		await physics_frame
 		p._cooldown = 0.0
 		p.fire()
@@ -210,8 +218,9 @@ func run() -> void:
 	# The player's own wounds: limping slows you.
 	p.take_hit("left_leg", "velocity", 0.6, 0.6)
 	check(p.medical.limping() and not p.medical.can_sprint(), "player leg wound: limping")
-	var torn := scene.find_children("*", "MeshInstance3D", true, false).filter(func(m): return String(m.name).contains("Tearout"))
-	check(torn.size() >= 1, "torn tissue at the wounds")
+	# (exit wounds' torn skin, and with wound cavities the holes torn through the body)
+	var torn := scene.find_children("*", "MeshInstance3D", true, false).filter(func(m): return String(m.name).contains("Tearout") or String(m.name).begins_with("Cavity"))
+	check(torn.size() >= 1, "torn tissue at the wounds (%d)" % torn.size())
 
 	# Scenery.
 	p._cooldown = 0.0

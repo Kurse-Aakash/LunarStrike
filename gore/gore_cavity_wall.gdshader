@@ -39,7 +39,7 @@ uniform int overlap[8];
 // x = removed tissue (own cavity or any overlapping one), y = inside the body
 vec2 field(vec3 p) {
 	vec2 s = cav_sample(own, p + 0.5);
-	float c = s.r;
+	float c = cav_removed(own, p + 0.5);
 	if (overlap_n > 0) {
 		vec3 rp = (box_world * vec4(p, 1.0)).xyz;
 		for (int k = 0; k < 8; k++) {
@@ -49,7 +49,7 @@ vec2 field(vec3 p) {
 			int j = overlap[k];
 			vec3 u = (cav_xf[j] * vec4(rp, 1.0)).xyz;
 			if (cav_in(u, 0.0)) {
-				c = max(c, cav_sample(j, u).r);
+				c = max(c, cav_removed(j, u));
 			}
 		}
 	}
@@ -164,7 +164,7 @@ void fragment() {
 	float under_skin = 1.0 - smoothstep(0.5, 0.64, field(p).y);
 	col = mix(col, fat * mix(0.55, 1.0, fib), under_skin * 0.85);
 	ALBEDO = col;
-	ROUGHNESS = mix(0.18, 0.42, blot);
-	SPECULAR = 0.6;
+	ROUGHNESS = mix(0.38, 0.62, blot);
+	SPECULAR = 0.45;
 	}
 }

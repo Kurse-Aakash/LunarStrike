@@ -7,7 +7,8 @@ eyes and clothing, then export a .glb for Godot.
 Needs: Blender 4.2+ as a Python module (pip install bpy) or run inside Blender, with the
 MPFB extension installed. Without clothing files it adds temporary shorts made from the
 basemesh's fitted 'tights' helper. Env: KEEP_SHORTS=1 keeps them with clothes;
-RENDER=path.png also makes a Cycles preview render; MH_DATA=path to MakeHuman's data folder.
+RENDER=path.png also makes a Cycles preview render; MH_DATA=path to MakeHuman's data folder;
+KEEP_SKIN=1 keeps the body's skin under the clothes (drawn SKIN_INSET, default 5 mm, inside them).
 """
 import sys, os
 import bpy
@@ -172,6 +173,24 @@ def make_shorts_from_tights():
     return ob
 
 
+# KEEP_SKIN=1: keep the whole body's skin under the clothes (MPFB hides what clothing covers, which
+# leaves the body hollow under them: a game that tears holes in clothes shows skin there, then flesh).
+# The covered skin is drawn in a little (SKIN_INSET metres) so it never pokes through the cloth; its
+# border with the visible skin stays where it was.
+keep_skin = bool(os.environ.get("KEEP_SKIN"))
+covered = set()
+if keep_skin:
+    for m in list(basemesh.modifiers):
+        if m.type == "MASK" and m.invert_vertex_group:
+            g = basemesh.vertex_groups.get(m.vertex_group)
+            if g:
+                for v in basemesh.data.vertices:
+                    for vg in v.groups:
+                        if vg.group == g.index and vg.weight > 0.5:
+                            covered.add(v.index)
+            print("keeping the skin under the clothes: removed mask", m.name, "(%d vertices)" % len(covered))
+            basemesh.modifiers.remove(m)
+
 shorts = None
 if not CLOTHES or os.environ.get("KEEP_SHORTS"):
     shorts = make_shorts_from_tights()
@@ -183,6 +202,32 @@ for o in bpy.context.selected_objects:
 basemesh.select_set(True)
 if basemesh.data.shape_keys:
     bpy.ops.object.shape_key_remove(all=True, apply_mix=True)
+
+if keep_skin and covered:
+    inset = float(os.environ.get("SKIN_INSET", "0.005"))
+    me = basemesh.data
+    me.update()
+    # the covered skin's own border (next to skin that shows) stays put; one ring in, half; deeper, all
+    nbr = {i: set() for i in covered}
+    for e in me.edges:
+        a, b = e.vertices
+        if a in nbr:
+            nbr[a].add(b)
+        if b in nbr:
+            nbr[b].add(a)
+    border = {i for i in covered if any(j not in covered for j in nbr[i])}
+    ring = {i for i in covered - border if any(j in border for j in nbr[i])}
+    for i in covered:
+        f = 0.0 if i in border else (0.5 if i in ring else 1.0)
+        v = me.vertices[i]
+        v.co = v.co - v.normal * inset * f
+    print("covered skin drawn in by", inset, "m:", len(covered), "vertices,", len(border), "on its border")
+    # Mark it in a vertex colour (red 0 = under clothing), so the game can tell it from skin that shows
+    # (e.g. hitboxes fitted to what you see).
+    col = me.color_attributes.new("Covered", "BYTE_COLOR", "POINT")
+    for i, c in enumerate(col.data):
+        c.color = (0.0, 0.0, 0.0, 1.0) if i in covered else (1.0, 1.0, 1.0, 1.0)
+    me.color_attributes.active_color = col
 
 
 def principled(name, color, rough, sss=0.0):
@@ -212,7 +257,8 @@ for o in bpy.context.scene.objects:
     o.select_set(o in [rig, basemesh, eyes] + clothes + ([shorts] if shorts else []))
 bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", use_selection=True, export_apply=True,
                           export_skins=True, export_morph=False, export_animations=False,
-                          export_def_bones=True, export_yup=True)
+                          export_def_bones=True, export_yup=True,
+                          **({"export_vertex_color": "ACTIVE"} if keep_skin else {}))
 print("EXPORTED", OUT)
 
 if os.environ.get("RENDER"):

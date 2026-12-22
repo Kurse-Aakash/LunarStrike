@@ -368,7 +368,9 @@ static func fracture(gore: GoreComponent, mi: MeshInstance3D, p: Vector3, dir: V
 			cmi.set_surface_override_material(1, _cut_inner if cut else inner_material())
 		holder.add_child(cmi)
 		var away: Vector3 = (ch[1] as Vector3) - pl
-		if float(ch[2]) < max_vol * 0.3:
+		# (with real wound cavities only the small splinters fly: the rest of the shattered bone stays in
+		# the wound, where it shows)
+		if float(ch[2]) < max_vol * (0.04 if gore.cavities else 0.3):
 			var jitter := Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1))
 			var v := (dl * 0.75 + away.normalized() * 0.55 + jitter * 0.3).normalized() * rng.randf_range(0.12, 0.35)
 			anim.add_shard(cmi, ch[1], v, jitter.cross(dl), rng.randf_range(2.0, 7.0), rng.randf_range(0.18, 0.32))
@@ -637,8 +639,17 @@ static func break_bone(gore: GoreComponent, mi: MeshInstance3D, impact: Vector3,
 		var t := clampf((centre - a).dot(d), 0.0, length)
 		var r := lerpf(ra, rb, t / length) * 1.3
 		# Out go the splinters shattered at the impact, and any piece lying in the cone.
-		var splinter := bx.size.x * bx.size.y * bx.size.z < max_vol * 0.3 and centre.distance_to(impact) < r * 3.0
+		var splinter := bx.size.x * bx.size.y * bx.size.z < max_vol * (0.04 if gore.cavities else 0.3) and centre.distance_to(impact) < r * 3.0
 		if not splinter and (centre - a - d * t).length() > r:
+			continue
+		if not splinter and gore.cavities:
+			# A large piece in the round's path stays in the wound, shoved toward the exit and turned:
+			# with real wound cavities the shattered bone lies open in it
+			var lp := (cmi.get_parent() as Node3D).global_transform.affine_inverse()
+			var push := (lp.basis * dir).normalized() * randf_range(0.006, 0.016)
+			cmi.position += push
+			cmi.rotate_object_local(Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized(),
+					deg_to_rad(randf_range(8.0, 22.0)))
 			continue
 		_eject(gore, cmi, centre, dir)
 		budget[0] -= 1

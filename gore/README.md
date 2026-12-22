@@ -309,8 +309,15 @@ torn crater.
 - **The voxels.** Each wound gets a small grid (16 x 16 x 24 voxels) laid along its channel, from 3.5 cm
   outside the entry to past the exit. The round removes tissue along a channel that stays narrow for the
   first part of the path and opens to the 2.5x exit (`bullet_wound_radii`), wandering with smooth noise,
-  swelling in the middle of a long path through the trunk (the permanent cavity). Where it struck bone,
-  the fragments blow 3 to 5 extra lobes out round the exit. Each voxel also records whether it is inside
+  swelling in the middle of a long path through the trunk (the permanent cavity).
+- **Bone blowout.** Where the round went through bone, the bone is laid open: a pocket round the
+  strike, a trench along the bone's length (to its broken ends), and from there a wider blowout to the
+  exit, plus 3 to 5 lobes torn round the exit. The bones and organs inside a cavity's box are made
+  visible (they're hidden in the body otherwise), and with cavities on only the small splinters fly out
+  (under 4% of the largest piece); the larger pieces in the path stay in the wound, shoved toward the
+  exit and turned, so you see the shattered bone in it.
+- **Bursting open.** A new wound starts as the narrow channel and tears open outward from its axis over
+  `GoreCavity.OPEN_TIME` (0.2 s of game time, so slowly in the kill cam's slow motion). Each voxel also records whether it is inside
   the body, from the skin and clothing round the wound (between the shell's near and far side along
   the channel; under loose clothes the gap counts as body), so the walls never stand out past the skin.
 - **The holes.** Opaque skin and clothing materials are swapped at setup for `gore_flesh.gdshader`, which
@@ -334,8 +341,14 @@ torn crater.
   compiled during loading (`GoreWarmup`).
 - **Reading it back.** `GoreCavity.of(gore).removed_at(world_point)` says how much tissue is gone at a
   point (0..1), right after a hit; `flush()` finishes any carving under way.
-- **Entry tearout.** With cavities on, an entry wound is the hole itself and the overlay's raw margin;
-  an exit's torn tissue is a lip and flaps round the hole, open in the middle.
+- **Entry tearout.** With cavities on, an entry wound and a wound in clothing are the hole itself, its
+  torn margin and the overlay's raw rim; an exit through skin keeps its torn lip and flaps round the
+  hole, open in the middle.
+- **Skin under the clothes.** The character is exported with its whole skin (`make_male.py` with
+  `KEEP_SKIN=1`): MakeHuman normally deletes the skin that clothing covers, which left the body hollow
+  under the shirt and jeans. The covered skin sits 5 mm inside the cloth so it never pokes through, and
+  is marked in a vertex colour (red 0) so the hitboxes are still fitted to what you see. A hole through
+  the shirt now shows skin round the torn cloth, then the flesh.
 
 ## Blood, torn tissue and arterial bleeding
 

@@ -91,7 +91,8 @@ static func _white() -> ImageTexture:
 ## Carves the channel of one round: struck `bone`, from `entry` to `end` (the exit, or where it stopped)
 ## along `dir`, entry and exit radii, whether it went through, and whether it struck bone. The voxels
 ## are filled on a worker thread; the hole opens when they're done (a frame or two), see flush().
-func carve(bone: int, entry: Vector3, end: Vector3, r_entry: float, r_exit: float, has_exit: bool, struck_bone: bool) -> void:
+func carve(bone: int, entry: Vector3, end: Vector3, r_entry: float, r_exit: float, has_exit: bool, struck_bone: bool,
+		bone_hits: Array = []) -> void:
 	if bone < 0 or gore._mesh_data.is_empty():
 		return
 	var t0 := Time.get_ticks_usec()
@@ -132,7 +133,18 @@ func carve(bone: int, entry: Vector3, end: Vector3, r_entry: float, r_exit: floa
 				continue
 			var bind: Transform3D = md.binds[md.bone_bind[b]] if md.bone_bind.has(b) else gore.skeleton.get_bone_global_rest(b).affine_inverse()
 			shell.append([ov, to_local * (md.mi as MeshInstance3D).global_transform * pb * bind])
-	var job := {"shell": shell, "r_entry": r_entry, "r_exit": r_exit, "r_far": r_far, "has_exit": has_exit, "length": length,
+	# where the round went through bone ([entry, exit] each): the bone is laid open there and the
+	# fragments blow the wound out from it to the exit
+	var bones := []
+	for bh in bone_hits:
+		var a: Vector3 = to_local * (bh[0] as Vector3)
+		var b: Vector3 = to_local * (bh[1] as Vector3)
+		var ax: Vector3 = to_local.basis * (bh[2] as Vector3) if bh.size() > 2 else Vector3.ZERO
+		bones.append([(a + b) * 0.5, clampf(a.distance_to(b) * 0.5, 0.004, 0.03), ax])
+	if not bones.is_empty():
+		half = maxf(half, r_far * 1.5 + 0.03)
+		box = Transform3D(Basis(x * 2.0 * half, y * 2.0 * half, z * span), entry - x * half - y * half - z * back)
+	var job := {"shell": shell, "bones": bones, "r_entry": r_entry, "r_exit": r_exit, "r_far": r_far, "has_exit": has_exit, "length": length,
 			"back": back, "span": span, "half": half, "lobes": lobes, "caps": caps,
 			"seed": Vector3(randf() * 100.0, randf() * 100.0, randf() * 100.0), "buf": PackedByteArray()}
 
@@ -172,6 +184,10 @@ func flush() -> void:
 		WorkerThreadPool.wait_for_task_completion(job.task)
 		_install(job)
 	_pending.clear()
+	for sl in slots:
+		sl["open"] = 1.0
+	_tiles_dirty = true
+	_per_frame()
 
 
 func _poll() -> void:
@@ -208,6 +224,7 @@ func _fill(job: Dictionary) -> void:
 	var seed: Vector3 = job.seed
 	var soft := 0.004
 	var swell := clampf((length - 0.08) / 0.15, 0.0, 1.0)
+	var bones: Array = job.bones
 	# The body's shell along the channel: per column across it (SHELL x SHELL), the nearest and furthest
 	# skin or cloth vertex along it. Inside the body is between the two.
 	var nb := SHELL
@@ -281,6 +298,38 @@ func _fill(job: Dictionary) -> void:
 						# a blind channel ends rounded where the round stopped
 						var de := sqrt(d * d + (lz - length) * (lz - length))
 						gone = minf(gone, clampf((rn - de) / (2.0 * soft) + 0.5, 0.0, 1.0))
+				# struck bone: a pocket round it, and from it out to the exit a wider blowout, so the broken
+				# bone lies open in the wound
+				for bh in bones:
+					var c: Vector3 = bh[0]
+					var th: float = bh[1]
+					if lz < c.z - th - 0.02:
+						continue
+					var f := clampf((lz - c.z) / maxf(length + (0.02 if has_exit else 0.0) - c.z, 0.01), 0.0, 1.0)
+					var cx := c.x * (1.0 - f)
+					var cy := c.y * (1.0 - f)
+					var rb := lerpf(th * 1.3 + 0.024, (r_exit if has_exit else r_far) * 1.35, smoothstep(0.0, 1.0, f))
+					var db := sqrt((lx - cx) * (lx - cx) + (ly - cy) * (ly - cy))
+					if lz < c.z:
+						db = Vector3(lx - c.x, ly - c.y, lz - c.z).length()
+					if db > rb * 1.35 + soft:
+						continue
+					var nb2 := _noise.get_noise_3d(lx * 50.0 + seed.z, ly * 50.0 + seed.x, lz * 40.0)
+					gone = maxf(gone, clampf((rb * (1.0 + 0.3 * nb2) - db) / (2.0 * soft) + 0.5, 0.0, 1.0))
+				# and a trench along the struck bone, so its broken ends lie bare
+				for bh in bones:
+					var ax: Vector3 = bh[2]
+					if ax == Vector3.ZERO:
+						continue
+					var c: Vector3 = bh[0]
+					var th: float = bh[1]
+					var q := Vector3(lx, ly, lz) - c
+					var along := clampf(q.dot(ax), -(0.05 + th), 0.05 + th)
+					var dt := (q - ax * along).length()
+					var rt := th + 0.015
+					if dt < rt * 1.3 + soft:
+						var nt := _noise.get_noise_3d(lx * 70.0 + seed.x, ly * 70.0, lz * 70.0 + seed.y)
+						gone = maxf(gone, clampf((rt * (1.0 + 0.25 * nt) - dt) / (2.0 * soft) + 0.5, 0.0, 1.0))
 				for lobe in near_lobes:
 					var c: Vector3 = lobe[0]
 					var dl := Vector3(lx - c.x, ly - c.y, lz - c.z).length()
@@ -332,6 +381,8 @@ func _install(job: Dictionary) -> void:
 		while slots.size() < slot:
 			slots.append({"bone": -1, "dead": true})
 		slots.append(entry_slot)
+	entry_slot["open"] = 0.0
+	_reveal(entry_slot)
 	var b: int = entry_slot.bone
 	if not gore._is_severed(b):
 		_make_proxy(slot, b, entry_slot.on_bone)
@@ -415,6 +466,36 @@ func _free_proxy(sl: Dictionary) -> void:
 	sl.erase("proxy")
 
 
+## The bones and organs inside a cavity come into sight (they're hidden inside the body otherwise;
+## behind unbroken skin they stay out of sight anyway).
+func _reveal(sl: Dictionary) -> void:
+	var box := (sl.box as Transform3D) * AABB(Vector3.ZERO, Vector3.ONE)
+	box = box.grow(0.02)
+	var shown := []
+	for b in gore._bones.keys():
+		var node: Node3D = gore._bones[b].node
+		if node == null or not is_instance_valid(node):
+			continue
+		for c in node.find_children("*", "MeshInstance3D", true, false):
+			var mi := c as MeshInstance3D
+			if mi.mesh and box.intersects(mi.global_transform * mi.mesh.get_aabb()):
+				node.visible = true
+				shown.append(node)
+				break
+	for mi in GoreInternals.organ_nodes(gore):
+		if mi.mesh and box.intersects(mi.global_transform * mi.mesh.get_aabb()):
+			mi.visible = true
+			shown.append(mi)
+	sl["revealed"] = shown
+
+
+func reveal_all() -> void:
+	for sl in slots:
+		for n in sl.get("revealed", []):
+			if is_instance_valid(n):
+				(n as Node3D).visible = true
+
+
 ## A limb came off: its cavities' walls go with it (the holes on the piece stay in its skin).
 func severed(bone_set: Dictionary) -> void:
 	for sl in slots:
@@ -458,14 +539,10 @@ func _box_now(i: int) -> Variant:
 ## The cavities' tiles and the atlas, and which overlap, to every material that draws them (on a
 ## change); their boxes as they are now go every frame (_per_frame).
 func _upload() -> void:
-	var tiles := PackedVector4Array()
-	tiles.resize(MAX)
-	for i in slots.size():
-		tiles[i] = Vector4(i % TILES.x, i / TILES.x, 0, 0)
 	for m in _materials():
 		m.set_shader_parameter("cav_count", slots.size())
-		m.set_shader_parameter("cav_tile", tiles)
 		m.set_shader_parameter("cav_atlas", _tex)
+	_tiles_dirty = true
 	_per_frame()
 	if not RenderingServer.frame_pre_draw.is_connected(_per_frame):
 		RenderingServer.frame_pre_draw.connect(_per_frame)
@@ -484,11 +561,36 @@ func _materials() -> Array:
 
 ## Every frame before drawing: each cavity's box where its bone is now, to the skin, clothes, overlay
 ## and walls, and which walls overlap which.
+## How long a wound takes to burst open (seconds of game time: slow in the kill cam's slow motion).
+const OPEN_TIME := 0.2
+var _tiles_dirty := true
+var _last_us := 0
+
+
 func _per_frame() -> void:
 	if not is_instance_valid(gore) or not gore.is_inside_tree():
 		if RenderingServer.frame_pre_draw.is_connected(_per_frame):
 			RenderingServer.frame_pre_draw.disconnect(_per_frame)
 		return
+	# each new wound bursts open from the channel outward
+	var now := Time.get_ticks_usec()
+	var dt := clampf((now - _last_us) / 1e6, 0.0, 0.1) * Engine.time_scale if _last_us > 0 else 0.0
+	_last_us = now
+	var opening := false
+	for sl in slots:
+		var o: float = sl.get("open", 1.0)
+		if o < 1.0:
+			sl["open"] = minf(o + dt / OPEN_TIME, 1.0)
+			opening = true
+	if opening or _tiles_dirty:
+		_tiles_dirty = opening
+		var tiles := PackedVector4Array()
+		tiles.resize(MAX)
+		for i in slots.size():
+			var o: float = slots[i].get("open", 1.0)
+			tiles[i] = Vector4(i % TILES.x, i / TILES.x, 1.0 - pow(1.0 - o, 3.0), 0)
+		for m in _materials():
+			m.set_shader_parameter("cav_tile", tiles)
 	var xf: Array[Transform3D] = []
 	var boxes := []
 	for i in MAX:

@@ -8,8 +8,8 @@ A Godot 4.5 gore and ballistics system for MakeHuman characters, with a basic fi
   - hit-location wounds and bleeding;
   - realistic blood sprays and pulsing arterial bleeds;
   - torn skin, clothing and tissue at entry and exit wounds;
-  - voxel wound cavities: every round tears a real hole through the body, with torn walls inside and
-    the bones and organs showing;
+  - voxel wound cavities: every round tears a real hole through the body, bursting open, with torn
+    walls inside, struck bone blown out and laid bare, and the body's skin modelled under its clothes;
   - dismemberment, of the living and of corpses;
   - an anatomical skeleton (with costal cartilages joining the ribs to the sternum) and organs;
   - shot resolution per hitbox: a direct path to the box exit and a damage cone to the 2.5x exit wound,
@@ -44,7 +44,7 @@ godot --headless --path . -s res://gore/tests/test_gore.gd        # wounds, seve
 godot --headless --path . -s res://gore/tests/test_internals.gd   # ribcage, volumes, joints, organs, fracture, shots, kill cam (73)
 godot --headless --path . -s res://gore/tests/test_medical.gd     # medical, inventory, treatment (50)
 godot --headless --path . -s res://gore/tests/test_ragdoll.gd     # joint limits, a corpse coming apart (35)
-godot --headless --path . -s res://gore/tests/test_cavity.gd      # voxel wound cavities, real holes (15)
+godot --headless --path . -s res://gore/tests/test_cavity.gd      # wound cavities, bone blowout, skin under clothes (21)
 godot --headless --path . -s res://anim/tests/test_animation.gd    # mocap animation (36)
 godot --headless --path . -s res://anim/tests/test_states.gd       # movement and weapon states, hands on the rifle, wrists, prone, clipping (56)
 godot --headless --path . -s res://gore/tests/bench_hitboxes.gd  # hitbox and shot timings

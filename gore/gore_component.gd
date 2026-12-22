@@ -85,6 +85,8 @@ const EXCLUDE_KEYWORDS := [
 		for info in _bones.values():
 			if is_instance_valid(info.node):
 				(info.node as Node3D).visible = v
+		if not v and has_meta("gore_cavity"):
+			GoreCavity.of(self).reveal_all()     # (the bones open in wounds stay in sight)
 ## Clothing and skin are drawn from both sides, so the inside of a cut sleeve shows fabric
 ## instead of a see-through hole.
 @export var double_sided := true
@@ -575,6 +577,8 @@ func _prepare_mesh(mi: MeshInstance3D) -> void:
 			"verts": verts,
 			"normals": arrays[Mesh.ARRAY_NORMAL] if arrays[Mesh.ARRAY_NORMAL] != null else PackedVector3Array(),
 			"uvs": arrays[Mesh.ARRAY_TEX_UV] if arrays[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array(),
+			# vertex colours: on the body, red 0 marks skin under clothing (make_male.py KEEP_SKIN)
+			"colors": arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray(),
 			"indices": indices,
 			"bones": arrays[Mesh.ARRAY_BONES] if arrays[Mesh.ARRAY_BONES] != null else PackedInt32Array(),
 			"weights": arrays[Mesh.ARRAY_WEIGHTS] if arrays[Mesh.ARRAY_WEIGHTS] != null else PackedFloat32Array(),
@@ -895,6 +899,8 @@ func _gather_hitbox_stats() -> Dictionary:
 			var wpv: int = surf.wpv
 			if bones.size() < verts.size() * wpv:
 				continue
+			var cols: PackedColorArray = surf.get("colors", PackedColorArray())
+			var marks := cols.size() == verts.size() and not _is_clothing(md.mi)
 			for i in verts.size():
 				var best_w := -1.0
 				var best_bind := -1
@@ -917,6 +923,8 @@ func _gather_hitbox_stats() -> Dictionary:
 				var ov: PackedVector3Array = owner_verts[owner_bone]
 				ov.append(verts[i])
 				owner_verts[owner_bone] = ov
+				if marks and cols[i].r < 0.5:
+					continue    # skin under clothing: the hitboxes fit what you can see and hit
 				var st: Dictionary = stats.get(owner_bone, {})
 				if st.is_empty():
 					st = {"n": 0, "ymin": INF, "ymax": -INF, "sx": 0.0, "sz": 0.0, "sr2": 0.0,
@@ -1422,7 +1430,18 @@ func apply_through_shot(entry: Vector3, exit: Vector3, dir: Vector3, damage: flo
 			GoreInternals.break_bone(self, h.node, h.entry, dir, entry, end, radii.x, r_end, has_exit, budget)
 	report["bones_broken"] = struck
 	if cavities and bone >= 0 and not _is_severed(bone):
-		GoreCavity.of(self).carve(bone, entry, end, radii.x, r_end, has_exit, not struck.is_empty())
+		var bone_hits := []
+		for h in shot.hits:
+			if h.kind == "bone":
+				# the bone's long axis (its mesh's longest side), for laying it open along its length
+				var bmi := h.node as MeshInstance3D
+				var axis := Vector3.ZERO
+				if bmi and bmi.mesh:
+					var bb := bmi.mesh.get_aabb()
+					var l := bb.get_longest_axis()
+					axis = (bmi.global_basis * l).normalized()
+				bone_hits.append([h.entry, h.exit, axis])
+		GoreCavity.of(self).carve(bone, entry, end, radii.x, r_end, has_exit, not struck.is_empty(), bone_hits)
 	# Organs in the cavity's reach (not on the path).
 	report["organs_cone"] = GoreInternals.cone_organs(self, entry, end, radii.x, r_end, report.organs)
 	if _debug:

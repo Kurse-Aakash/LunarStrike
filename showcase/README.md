@@ -23,6 +23,8 @@ It:
 - exports a skinned `.glb`.
 
 He wears `male_casualsuit06` (a white t-shirt and jeans). Set `SKIN=path/to/skin_diffuse.png` to use a skin texture, and `RENDER=preview.png` to also get a Cycles render.
+The game's model is built with `KEEP_SKIN=1`: the body keeps its skin under the clothes (drawn
+`SKIN_INSET`, 5 mm, inside them, and marked red 0 in a vertex colour), so torn clothing shows skin.
 
 The clothes, hair and skin here came from MakeHuman 1.1's system assets (Ubuntu's `makehuman-data` package).
 That package stores meshes in a compiled `.npz` form; `npz2obj.py` rebuilds the `.obj` files that the `.mhclo` files expect.
@@ -74,3 +76,6 @@ crater. `cavity_still.tscn`: close-ups of the entry and exit of a chest, thigh a
 godot --path . --rendering-driver opengl3 --rendering-method gl_compatibility \
     --write-movie out/f.png --fixed-fps 30 res://showcase/cavity_demo.tscn
 ```
+
+`blowout_still.tscn`: rounds through the middle of a thigh (the femur) and an upper arm, filmed from the
+exit side as the wound bursts open and lays the broken bone bare.
