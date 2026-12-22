@@ -53,3 +53,13 @@ forearm (one round), a thigh (two) and a hand, each at the body where it lies.
 godot --path . --rendering-driver opengl3 --rendering-method gl_compatibility \
     --write-movie out/f.png --fixed-fps 30 res://showcase/corpse_demo.tscn
 ```
+
+## Stump close-ups
+
+`stump_still.tscn`: a forearm and a lower leg cut off a standing target, seen close up, then the severed
+piece. `SEED` changes the tear; `CUT_AT` the frame of the cut.
+
+```
+SEED=9 godot --path . --rendering-driver opengl3 --rendering-method gl_compatibility \
+    --write-movie out/f.png --fixed-fps 30 --quit-after 100 res://showcase/stump_still.tscn
+```

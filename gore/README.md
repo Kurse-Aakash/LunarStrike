@@ -110,7 +110,12 @@ To change damage multipliers, limb health or which regions can be severed, edit 
 When a limb is severed:
 - Its triangles are cut out of every mesh (skin and clothing) in their **current pose** and dropped as a `RigidBody3D`. The piece keeps your textures and any wounds already on it.
 - The same triangles are removed from the character, so the stump and the piece share one open seam (the vertices skinned half to the limb, half to the body).
-- Each opening gets a cap fitted to the actual open edge (the outermost layer, usually clothing) in its current pose. The cap's plane is tilted to match the cut, its outline follows the edge, and it's shrunk to 96% (`CAP_INSET`) so it sits just inside the surface. It shows muscle with a fat layer at the rim.
+- Each opening gets a cap fitted to the actual open edge (the outermost layer, usually clothing) in its current pose. The cap's plane is tilted to match the cut, its outline follows the edge, and it's shrunk to 96% (`CAP_INSET`) so it sits just inside the surface. The limb is torn off, not sawn: every layer's edge wanders (the fat layer is thick in places and thin in
+  others, the skin's margin is retracted unevenly), muscle bellies bulge out of the cut by different amounts,
+  and a few blunt shreds of muscle hang out of it. Round the edge each cut layer is torn ragged and peeled
+  outward: cloth in strips and notches with loose threads, skin in a shorter, uneven margin. Each is
+  coloured from its own texture where it was cut (the jeans' blue, not the outfit's average), bloodied at
+  the root. Every cut is different; the severed piece's end tears the same way.
 - The anatomical bones (`GoreBones`) go with the limb. Their cut ends stick out of both the stump and the piece, with marrow showing in the cut face: the humerus from an elbow stump, the radius and ulna from the forearm.
 - The cut limb's root bone is held still relative to its parent, so the stump's edge doesn't move.
 - The stump bleeds.
@@ -459,7 +464,7 @@ These were measured on a slow 2-core test machine with no GPU:
 
 | | Before | Now |
 |---|---|---|
-| Severing a forearm / thigh | 660 / 570 ms | 16 / 11 ms |
+| Severing a forearm / thigh | 660 / 570 ms | 18 / 14 ms (torn caps on both ends) |
 | Decapitation | not measured | 35 ms |
 | An ordinary hit | 0.3–4 ms | 0.3–4 ms |
 | First hit of the session (CPU) | ~180 ms | 3–8 ms (moved to loading) |

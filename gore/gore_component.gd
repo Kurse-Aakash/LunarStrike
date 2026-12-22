@@ -496,6 +496,8 @@ func _prewarm() -> void:
 			await tree.process_frame
 	for md in _mesh_data:
 		_surface_color(md.mi)
+		for surf in md.surfaces:
+			_albedo_image(surf.get("material"))    # (sampled for the colour of a torn edge)
 	GoreTearout._ensure_meshes()
 	await tree.process_frame
 	GoreWarmup.warm(self)
@@ -1519,6 +1521,26 @@ func _is_clothing(mi: MeshInstance3D) -> bool:
 
 
 ## Average colour of a mesh's first surface (albedo colour x texture), for torn flaps of skin or cloth.
+## A material's albedo texture as an image small enough to sample on the CPU (cached), or null.
+var _albedo_images := {}
+func _albedo_image(mat: Variant) -> Image:
+	var bm := mat as BaseMaterial3D
+	if bm == null or bm.albedo_texture == null:
+		return null
+	var key := bm.get_instance_id()
+	if _albedo_images.has(key):
+		return _albedo_images[key]
+	var img := bm.albedo_texture.get_image()
+	if img:
+		img = img.duplicate()
+		if img.is_compressed():
+			img.decompress()
+		if img.get_width() > 256:
+			img.resize(256, 256 * img.get_height() / img.get_width(), Image.INTERPOLATE_BILINEAR)
+	_albedo_images[key] = img
+	return img
+
+
 func _surface_color(mi: MeshInstance3D) -> Color:
 	var fallback := Color(0.72, 0.52, 0.42)
 	if mi == null or mi.mesh == null or mi.mesh.get_surface_count() == 0:
@@ -1752,17 +1774,20 @@ func _remove_triangles(bone_set: Dictionary) -> void:
 
 ## World positions (current pose) of the vertices on the cut's open edge: edges shared by a
 ## triangle that goes with the limb and one that stays on the body. Both caps are fitted to these.
+var _cut_layers: Array = []                # [mean radius, MeshInstance3D] of each layer cut (skin, sleeve...)
 func _cut_edge_points(bone_set: Dictionary, root: int = -1) -> PackedVector3Array:
 	if _split.is_empty():
 		_split = _limb_split(bone_set)
 	# One ring per mesh (skin, sleeve, ...); the outermost ring is the visible opening.
 	var best := PackedVector3Array()
 	var best_r := -1.0
+	_cut_layers = []
 	var rp := skeleton.global_transform * _pose(root) if root >= 0 else Transform3D()
 	var axis := rp.basis.y.normalized()
 	for mi_idx in _mesh_data.size():
 		var md: Dictionary = _mesh_data[mi_idx]
 		var out := PackedVector3Array()
+		var out_col := PackedColorArray()
 		var mi: MeshInstance3D = md.mi
 		var binds: Array[Transform3D] = md.binds
 		var bind_bone: PackedInt32Array = md.bind_bone
@@ -1778,6 +1803,9 @@ func _cut_edge_points(bone_set: Dictionary, root: int = -1) -> PackedVector3Arra
 			var bones: PackedInt32Array = surf.bones
 			var weights: PackedFloat32Array = surf.weights
 			var wpv: int = surf.wpv
+			var uvs: PackedVector2Array = surf.uvs
+			var img := _albedo_image(surf.get("material"))
+			var flat := _surface_color(mi)
 			for vi in sp.edge_verts:
 				var pw := Vector3.ZERO
 				for k in wpv:
@@ -1785,6 +1813,15 @@ func _cut_edge_points(bone_set: Dictionary, root: int = -1) -> PackedVector3Arra
 					if wk > 0.0:
 						pw += (skin_xf[bones[vi * wpv + k]] * verts[vi]) * wk
 				out.append(pw)
+				# the colour there (the jeans' blue, not the whole outfit's average)
+				if img and vi < uvs.size():
+					var uv := uvs[vi]
+					var px := img.get_pixel(clampi(int(fposmod(uv.x, 1.0) * img.get_width()), 0, img.get_width() - 1),
+							clampi(int(fposmod(uv.y, 1.0) * img.get_height()), 0, img.get_height() - 1))
+					var mat := surf.get("material") as BaseMaterial3D
+					out_col.append(px * (mat.albedo_color if mat else Color.WHITE))
+				else:
+					out_col.append(flat)
 		if out.size() < 6:
 			continue
 		var mean_r := 0.0
@@ -1792,6 +1829,7 @@ func _cut_edge_points(bone_set: Dictionary, root: int = -1) -> PackedVector3Arra
 			var d := p - rp.origin
 			mean_r += (d - axis * d.dot(axis)).length()
 		mean_r /= out.size()
+		_cut_layers.append([mean_r, mi, out, out_col])
 		if mean_r > best_r:
 			best_r = mean_r
 			best = out
@@ -1964,8 +2002,17 @@ func _fitted_cap_for_joint(root: int, outward: float, fallback_radius: float) ->
 	var cs := _cross_section(root, outward, _cut_points)
 	if cs.is_empty():
 		return _make_cap(fallback_radius)
-	var radii: PackedFloat32Array = cs.radii
-	var bins := radii.size()
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	# A limb torn off, not sawn: finer than the cross-section's bins, every layer's edge irregular.
+	var src: PackedFloat32Array = cs.radii
+	var bins := 64
+	var radii := PackedFloat32Array()
+	radii.resize(bins)
+	for i in bins:
+		var x := float(i) * src.size() / bins
+		var i0 := int(x) % src.size()
+		radii[i] = lerpf(src[i0], src[(i0 + 1) % src.size()], x - floor(x))
 	var mean := 0.0
 	for r in radii:
 		mean += r
@@ -1974,35 +2021,209 @@ func _fitted_cap_for_joint(root: int, outward: float, fallback_radius: float) ->
 	# (Vertex colours are linear: dark, wet muscle and blood-stained fat.)
 	var flesh_in := Color(0.06, 0.003, 0.003)
 	var flesh_mid := Color(0.15, 0.011, 0.009)
+	var flesh_hi := Color(0.24, 0.02, 0.016)
 	var fat := Color(0.5, 0.32, 0.12)
-	# rings from the centre out: [fraction of the outline, colour]; a thin fat layer under the skin.
-	var rings := [[0.0, flesh_in], [0.45, flesh_mid], [0.86, flesh_mid], [0.9, fat], [1.0, fat]]
+	var blood := Color(0.09, 0.0, 0.0)
+	# Rings from the centre out: [fraction of the outline, colour, how much it wanders]. The fat layer
+	# under the skin is thin in places and thick in others; the muscle's edge wanders.
+	var rings := [[0.0, flesh_in, 0.0], [0.3, flesh_mid, 0.08], [0.6, flesh_hi, 0.1], [0.84, flesh_mid, 0.06],
+			[0.9, fat, 0.05], [1.0, fat, 0.0]]
+	var wav := func(n: int) -> Array:
+		# a smooth random wave round the ring: a few harmonics with random phases
+		var h := []
+		for k in n:
+			h.append([rng.randi_range(2, 9), rng.randf() * TAU, rng.randf_range(0.3, 1.0)])
+		return h
+	var wave := func(h: Array, a: float) -> float:
+		var v := 0.0
+		for e in h:
+			v += sin(a * float(e[0]) + float(e[1])) * float(e[2])
+		return v / maxf(1.0, float(h.size()) * 0.6)
+	var rim_h: Array = wav.call(4)
+	# Muscle bellies bulge out of the cut unevenly (they pull back by different amounts when torn).
+	var bulges := []
+	for k in rng.randi_range(3, 6):
+		bulges.append([rng.randf() * TAU, rng.randf_range(0.25, 0.75), rng.randf_range(0.25, 0.6), mean * rng.randf_range(0.2, 0.55)])
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var pts := []
+	var cols := []
+	var rim_r := PackedFloat32Array()
+	rim_r.resize(bins)
 	for ri in rings.size():
 		var f: float = rings[ri][0]
+		var h: Array = wav.call(3)
 		var row := []
+		var crow := []
 		for i in bins:
 			var a := -PI + (i + 0.5) * TAU / bins
-			var r: float = radii[i] * f
-			var y := dome * (1.0 - f * f)
-			row.append(Vector3(cos(a) * r, y, sin(a) * r))
+			var ff := clampf(f + float(rings[ri][2]) * wave.call(h, a) + (rng.randf_range(-0.02, 0.02) if f > 0.0 else 0.0), 0.0, 1.0)
+			# the skin's own edge: retracted unevenly, with small nicks
+			var rr: float = radii[i] * ff * (1.0 + (0.07 * wave.call(rim_h, a) + rng.randf_range(-0.03, 0.02) if ri == rings.size() - 1 else 0.0))
+			if ri == rings.size() - 1:
+				rim_r[i] = rr
+			var y := dome * (1.0 - ff * ff)
+			for bg in bulges:
+				var da := absf(wrapf(a - float(bg[0]), -PI, PI))
+				var dr := absf(ff - float(bg[1]))
+				y += outward * float(bg[3]) * exp(-(da * da) / (float(bg[2]) * float(bg[2])) - dr * dr / 0.03)
+			y += outward * mean * 0.05 * rng.randf_range(-1.0, 1.0) * ff * (1.0 - ff) * 4.0
+			row.append(Vector3(cos(a) * rr, y, sin(a) * rr))
+			var c: Color = rings[ri][1]
+			crow.append(c.lerp(blood, rng.randf_range(0.0, 0.45)) if ri < rings.size() - 2 else c.lerp(blood, rng.randf_range(0.1, 0.5)))
 		pts.append(row)
+		cols.append(crow)
 	for ri in range(0, rings.size() - 1):
 		for i in bins:
 			var j := (i + 1) % bins
-			var c0: Color = rings[ri][1]
-			var c1: Color = rings[ri + 1][1]
-			for pc in [[pts[ri][i], c0], [pts[ri + 1][i], c1], [pts[ri][j], c0], [pts[ri][j], c0], [pts[ri + 1][i], c1], [pts[ri + 1][j], c1]]:
-				st.set_color(pc[1])
-				st.add_vertex(pc[0])
+			for k in [[ri, i], [ri + 1, i], [ri, j], [ri, j], [ri + 1, i], [ri + 1, j]]:
+				st.set_color(cols[k[0]][k[1]])
+				st.add_vertex(pts[k[0]][k[1]])
+	# Shreds of muscle hanging out of the cut.
+	for k in rng.randi_range(5, 9):
+		var a := rng.randf() * TAU
+		var f := rng.randf_range(0.3, 0.85)
+		var ri := radii[int((a / TAU) * bins) % bins]
+		var base := Vector3(cos(a - PI) * ri * f, dome * (1.0 - f * f), sin(a - PI) * ri * f)
+		var radial := Vector3(base.x, 0, base.z).normalized()
+		var tip := base + Vector3(0, outward * mean * rng.randf_range(0.3, 0.8), 0) + radial * mean * rng.randf_range(-0.05, 0.15) \
+				+ Vector3(rng.randf_range(-1, 1), 0, rng.randf_range(-1, 1)) * mean * 0.08
+		var side := radial.cross(Vector3.UP).normalized() * mean * rng.randf_range(0.1, 0.25)
+		var mid := base.lerp(tip, 0.55) + radial * mean * rng.randf_range(-0.05, 0.08)
+		# a blunt, torn end, not a point
+		var t0 := tip - side * rng.randf_range(0.2, 0.5)
+		var t1 := tip + side * rng.randf_range(0.2, 0.5) + Vector3(0, outward * mean * rng.randf_range(-0.15, 0.1), 0)
+		for q in [[base - side, flesh_mid], [base + side, flesh_mid], [mid + side * 0.7, flesh_hi], [base - side, flesh_mid], [mid + side * 0.7, flesh_hi], [mid - side * 0.7, flesh_hi],
+				[mid - side * 0.7, flesh_hi], [mid + side * 0.7, flesh_hi], [t1, blood], [mid - side * 0.7, flesh_hi], [t1, blood], [t0, blood]]:
+			st.set_color(q[1])
+			st.add_vertex(q[0])
+	# Torn layers round the edge: each cut layer (the clothes over the skin) torn ragged and peeled
+	# outward, coloured from its own texture where it was cut, bloodied at the root. Cloth tears in
+	# strips with notches and loose threads; skin in a short, uneven margin.
+	var layers := _cut_layers.duplicate()
+	layers.sort_custom(func(x, y): return float(x[0]) > float(y[0]))
+	var outer_r: float = float(layers[0][0]) if not layers.is_empty() else 1.0
+	var inv_frame: Transform3D = (cs.frame as Transform3D).affine_inverse()
+	var done_skin := false
+	var fr := SurfaceTool.new()
+	fr.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var fringe := false
+	for li in mini(layers.size(), 3):
+		var mi: MeshInstance3D = layers[li][1]
+		var cloth := _is_clothing(mi)
+		if not cloth:
+			if done_skin:
+				continue
+			done_skin = true
+		var scale: float = clampf(float(layers[li][0]) / outer_r, 0.6, 1.0)
+		# the layer's colour round the ring, from its cut vertices
+		var ring_col := []
+		ring_col.resize(bins)
+		var lp: PackedVector3Array = layers[li][2]
+		var lc: PackedColorArray = layers[li][3]
+		var flat := _surface_color(mi)
+		for i in bins:
+			ring_col[i] = flat
+		var bin_n := PackedInt32Array()
+		bin_n.resize(bins)
+		var bin_c := []
+		for i in bins:
+			bin_c.append(Color(0, 0, 0, 0))
+		for k in lp.size():
+			var q := inv_frame * lp[k]
+			var bi := int(floor((atan2(q.z, q.x) + PI) / TAU * bins)) % bins
+			bin_c[bi] += lc[k]
+			bin_n[bi] += 1
+		for i in bins:
+			for d in bins / 2:      # the nearest bin with a sample
+				var b2 := (i + (d / 2 + 1) * (1 if d % 2 == 0 else -1) + bins) % bins if d > 0 else i
+				if bin_n[b2] > 0:
+					ring_col[i] = (bin_c[b2] as Color) / float(bin_n[b2])
+					break
+		fringe = true
+		var tear: float = mean * (0.45 if cloth else 0.4)
+		var flare := 0.5 if cloth else 0.45
+		# the torn edge's reach round the ring: a slow wander, strips torn long, notches torn short
+		var lh: Array = wav.call(3)
+		var reach := PackedFloat32Array()
+		reach.resize(bins * 2)
+		for k in bins * 2:
+			var a := -PI + (k * 0.5 + 0.25) * TAU / bins
+			reach[k] = tear * clampf(0.45 + 0.3 * wave.call(lh, a) + rng.randf_range(-0.25, 0.25), 0.05, 1.2)
+		for n_strip in (rng.randi_range(2, 4) if cloth else rng.randi_range(1, 3)):
+			var k0 := rng.randi_range(0, bins * 2 - 1)
+			var wd := rng.randi_range(2, 6)
+			var gain := rng.randf_range(1.6, 2.6)
+			for k in wd:
+				reach[(k0 + k) % (bins * 2)] *= gain * (0.85 + 0.3 * rng.randf())
+		for n_notch in rng.randi_range(3, 7):
+			var k0 := rng.randi_range(0, bins * 2 - 1)
+			for k in rng.randi_range(1, 3):
+				reach[(k0 + k) % (bins * 2)] *= rng.randf_range(0.05, 0.3)
+		var lift := -outward * mean * 0.02
+		for i in bins:
+			var j := (i + 1) % bins
+			var a0 := -PI + (i + 0.5) * TAU / bins
+			var a1 := -PI + (i + 1.5) * TAU / bins
+			var r0: float = rim_r[i] * scale * 1.01
+			var r1: float = rim_r[j] * scale * 1.01
+			var p0 := Vector3(cos(a0) * r0, lift, sin(a0) * r0)
+			var p1 := Vector3(cos(a1) * r1, lift, sin(a1) * r1)
+			var tips := []
+			for h in 2:
+				var k := i * 2 + h
+				var at := lerpf(a0, a1, h * 0.5 + rng.randf_range(-0.15, 0.15))
+				var rr: float = lerpf(r0, r1, h * 0.5) * (1.0 + flare * reach[k] / maxf(mean, 1e-4))
+				tips.append(Vector3(cos(at) * rr, lift + outward * reach[k] * rng.randf_range(0.6, 0.95), sin(at) * rr))
+			var k2 := (j * 2) % (bins * 2)
+			var rr2: float = r1 * (1.0 + flare * reach[k2] / maxf(mean, 1e-4))
+			var at2 := a1 + rng.randf_range(-0.1, 0.1) * TAU / bins
+			var t2 := Vector3(cos(at2) * rr2, lift + outward * reach[k2] * 0.8, sin(at2) * rr2)
+			var c0: Color = (ring_col[i] as Color).srgb_to_linear()
+			var c1: Color = (ring_col[j] as Color).srgb_to_linear()
+			var root0 := c0.lerp(blood, 0.6)
+			var root1 := c1.lerp(blood, 0.6)
+			var tip_c := c0.lerp(blood, 0.15 if cloth else 0.3).darkened(rng.randf_range(0.0, 0.2))
+			for q in [[p0, root0], [p1, root1], [tips[1], tip_c], [p0, root0], [tips[1], tip_c], [tips[0], tip_c],
+					[p1, root1], [t2, tip_c], [tips[1], tip_c]]:
+				fr.set_color(q[1])
+				fr.add_vertex(q[0])
+		if cloth:
+			# loose threads hanging from the torn edge
+			for n_th in rng.randi_range(4, 9):
+				var i := rng.randi_range(0, bins - 1)
+				var a := -PI + (i + 0.5) * TAU / bins
+				var r: float = rim_r[i] * scale * 1.02
+				var base := Vector3(cos(a) * r, lift + outward * reach[i * 2] * 0.5, sin(a) * r)
+				var tip := base + Vector3(cos(a) * mean * rng.randf_range(0.05, 0.3), outward * tear * rng.randf_range(0.8, 2.0),
+						sin(a) * mean * rng.randf_range(0.05, 0.3))
+				var sd := Vector3(-sin(a), 0, cos(a)) * 0.0012
+				var tc: Color = (ring_col[i] as Color).srgb_to_linear()
+				for q in [base - sd, base + sd, tip]:
+					fr.set_color(tc)
+					fr.add_vertex(q)
 	st.generate_normals()
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	mi.material_override = cap_material()
-	mi.set_meta("world_frame", cs.frame)
-	return mi
+	var mi_cap := MeshInstance3D.new()
+	var am: ArrayMesh = st.commit()
+	am.surface_set_material(0, cap_material())
+	if fringe:
+		# (torn skin and cloth are matte; the wet flesh's gloss made the flaps glare white)
+		fr.generate_normals()
+		fr.commit(am)
+		am.surface_set_material(am.get_surface_count() - 1, _fringe_material())
+	mi_cap.mesh = am
+	mi_cap.set_meta("world_frame", cs.frame)
+	return mi_cap
+
+
+var _fringe_mat: StandardMaterial3D
+func _fringe_material() -> StandardMaterial3D:
+	if _fringe_mat == null:
+		_fringe_mat = StandardMaterial3D.new()
+		_fringe_mat.vertex_color_use_as_albedo = true
+		_fringe_mat.roughness = 0.9
+		_fringe_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _fringe_mat
 
 
 func cap_material() -> StandardMaterial3D:
