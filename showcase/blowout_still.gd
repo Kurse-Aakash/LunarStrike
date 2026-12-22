@@ -1,5 +1,5 @@
-## Close-ups of bone blowout: rounds through the middle of a thigh (the femur) and an upper arm (the
-## humerus), filmed from the exit side as the wound bursts open and lays the broken bone bare.
+## Close-ups of bone blowout: rounds through the middle of a thigh (breaking the femur) and an upper arm,
+## filmed from the exit side as the wound bursts open and lays the broken bone bare.
 ##   godot --path . --rendering-driver opengl3 --rendering-method gl_compatibility --resolution 1280x720 \
 ##       --write-movie out/f.png --fixed-fps 30 res://showcase/blowout_still.tscn
 extends Node3D
@@ -36,7 +36,7 @@ func _ready() -> void:
 		var at := _mid("thigh_l", "calf_l", 0.45)
 		_view = func(): return [_mid("thigh_l", "calf_l", 0.45) + _b(Vector3(0.12, 0.06, -0.38)), _mid("thigh_l", "calf_l", 0.45) + _b(Vector3(0, 0, -0.05))]
 		_shoot_at(at, _b(Vector3(0, 0, 1))))
-	_at(3.0, "Through the upper arm: the humerus laid bare", func():
+	_at(3.0, "Through the upper arm", func():
 		var at := _mid("upperarm_r", "lowerarm_r", 0.5)
 		_view = func(): return [_mid("upperarm_r", "lowerarm_r", 0.5) + _b(Vector3(-0.1, 0.05, -0.34)), _mid("upperarm_r", "lowerarm_r", 0.5) + _b(Vector3(0, 0, -0.03))]
 		_shoot_at(at, _b(Vector3(0.1, 0, 1))))

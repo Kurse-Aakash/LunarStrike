@@ -77,5 +77,5 @@ godot --path . --rendering-driver opengl3 --rendering-method gl_compatibility \
     --write-movie out/f.png --fixed-fps 30 res://showcase/cavity_demo.tscn
 ```
 
-`blowout_still.tscn`: rounds through the middle of a thigh (the femur) and an upper arm, filmed from the
-exit side as the wound bursts open and lays the broken bone bare.
+`blowout_still.tscn`: rounds through the middle of a thigh (breaking the femur) and an upper arm, filmed
+from the exit side as the wound bursts open and lays the broken bone bare.
