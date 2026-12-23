@@ -1,0 +1,89 @@
+## Self-test for the pocket city: the level imports with its colliders, the player starts on the platform
+## beside the rails and stays on it, and can walk up a spiral stair and a compound's private stair.
+## Run:  godot --headless --path <project> -s res://maps/map01_pocket/test_pocket.gd
+extends SceneTree
+
+var fails := 0
+
+
+func check(cond: bool, msg: String) -> void:
+	printerr(("PASS  " if cond else "FAIL  ") + msg)
+	if not cond:
+		fails += 1
+
+
+func _initialize() -> void:
+	run.call_deferred()
+
+
+func physics(n: int) -> void:
+	for i in n:
+		await physics_frame
+
+
+## Walks the player round a spiral (centre c, radius r, anticlockwise seen from above, i.e. up the stair)
+## for the given time; returns the height gained.
+func climb(p: FPSPlayer, c: Vector3, r: float, seconds: float) -> float:
+	var y0 := p.global_position.y
+	Input.action_press("fps_forward")
+	for i in int(seconds * 60):
+		var d := p.global_position - c
+		d.y = 0
+		var ang := atan2(-d.z, d.x)                           # angle in Blender's plan (x east, -z north)
+		# keep to the walking radius, and face along the climb (anticlockwise in plan)
+		var want := Vector3(c.x + r * cos(ang), p.global_position.y, c.z - r * sin(ang))
+		var tangent := Vector3(-sin(ang), 0, -cos(ang))
+		var dir := (tangent + (want - p.global_position) * 1.5).normalized()
+		p.rotation.y = atan2(-dir.x, -dir.z)
+		await physics_frame
+	Input.action_release("fps_forward")
+	return p.global_position.y - y0
+
+
+func run() -> void:
+	var scene: Node = (load("res://maps/map01_pocket/pocket_explore.tscn") as PackedScene).instantiate()
+	root.add_child(scene)
+	current_scene = scene
+	await physics(30)
+	var bodies := 0
+	var ramps := 0
+	var stack: Array = [scene.level]
+	while stack:
+		var n: Node = stack.pop_back()
+		if n is StaticBody3D:
+			bodies += 1
+			if "ramp" in String(n.name): ramps += 1
+		stack.append_array(n.get_children())
+	check(bodies > 200, "level colliders imported (%d static bodies)" % bodies)
+	check(ramps > 0, "stair ramps imported as collision (%d)" % ramps)
+	check(scene.get_node("Lights").get_child_count() > 300, "lights placed (%d)" % scene.get_node("Lights").get_child_count())
+	var p: FPSPlayer = scene.player
+	await physics(60)
+	check(p.is_on_floor() and absf(p.global_position.y) < 0.15, "player stands on the platform (y %.2f)" % p.global_position.y)
+	check(p.global_position.z > -1.5 and p.global_position.z < 1.0, "beside the rails, the platform edge is within reach (z %.2f)" % p.global_position.z)
+	check(scene.readout(p.global_position).begins_with("Level 0"), "readout: " + scene.readout(p.global_position))
+	# walk east along the platform
+	var x0 := p.global_position.x
+	Input.action_press("fps_forward")
+	await physics(90)
+	Input.action_release("fps_forward")
+	check(p.global_position.x - x0 > 3.0 and absf(p.global_position.y) < 0.2, "walks east along the platform (%.1f m)" % (p.global_position.x - x0))
+	# a public spiral stair: S2 (G2), levels -4 to +4; start at its foot on level 0, east side of the turn
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://maps/map01_pocket/mapdata.json"))
+	var s: Dictionary = data["stairs"].filter(func(s): return s["id"] == 2)[0]
+	var c := Vector3(s["x"], 0.0, -s["y"])
+	p.global_position = c + Vector3(1.45, 0.05, 0)
+	p.velocity = Vector3.ZERO
+	await physics(20)
+	var gain := await climb(p, c, 1.45, 5.0)
+	check(gain > 2.5, "climbs the public spiral stair S2 (%.2f m in 5 s)" % gain)
+	# a compound's private stair: the first compound with its lowest floor at level 0 or above
+	var comp: Dictionary = data["compounds"].filter(func(c): return c["k0"] >= 0 and c["k1"] > c["k0"])[0]
+	var cc := Vector3(comp["x"], comp["k0"] * 3.5, -comp["y"])
+	p.global_position = cc + Vector3(1.05, 0.05, 0)
+	p.velocity = Vector3.ZERO
+	await physics(20)
+	var gain2 := await climb(p, cc, 1.05, 5.0)
+	check(gain2 > 2.5, "climbs compound C%d's private stair (%.2f m in 5 s)" % [comp["id"], gain2])
+	printerr("%d failures" % fails)
+	quit(1 if fails else 0)

@@ -2,8 +2,10 @@
 
 A Godot 4.5 gore and ballistics system for MakeHuman characters, with a basic first-person shooter controller.
 
-- **`fps/`:** first-person controller (`FPSPlayer`) and a shooting range. This is the main scene: open the
-  project and press F5. Controls are in [`fps/README.md`](fps/README.md).
+- **`maps/map01_pocket/`:** map 1, the pocket city under the ice, to walk in first person. This is the main
+  scene: open the project and press F5. See [`maps/map01_pocket/README.md`](maps/map01_pocket/README.md).
+- **`fps/`:** first-person controller (`FPSPlayer`) and a shooting range (`fps/fps_demo.tscn`, F6 when open).
+  Controls are in [`fps/README.md`](fps/README.md).
 - **`gore/`:** the gore system:
   - hit-location wounds and bleeding;
   - realistic blood sprays and pulsing arterial bleeds;
@@ -47,6 +49,7 @@ godot --headless --path . -s res://anim/tests/test_states.gd       # movement an
 godot --headless --path . -s res://gore/tests/bench_hitboxes.gd  # hitbox and shot timings
 godot --headless --path . -s res://fps/test_fps.gd                # FPS controller, treatment, pickups, debug view, shooting corpses apart (34)
 godot --headless --path . -s res://fps/test_player_body.gd        # the player's own body, first person, a steady rifle (38)
+godot --headless --path . -s res://maps/map01_pocket/test_pocket.gd  # the pocket city: colliders, spawn, stairs (9)
 ```
 
 ## Credits

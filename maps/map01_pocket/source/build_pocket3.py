@@ -1,0 +1,1260 @@
+"""LunarStrike map 1, Discrete locale, as a town in a drained pocket under the ice (v3: streets, plazas, room types,
+and multi-storey compounds: a business with its staff quarters, joined by a private spiral stair).
+
+The pocket is a roughly elliptical void sealed by an insulating concrete liner. The metro line
+runs through the middle at level 0 in a concrete tube; that is the only connection to the other
+regions. There is no ground: the town is a honeycomb of hexagonal modules stacked from the bowl
+of the liner up to the vault, six levels below the metro line and six above (3.5 m storeys).
+Each hexagon is three rooms of about 400 sq ft. Where a whole hexagon does not fit (against the
+liner or the metro tube), only the triangles of it that fit are built, so triangles only ever
+fill leftover space. Spiral stairs at the centre of some hexagons run the full height of their
+stack; three of them drop through the station platform and are the station exits. Some hexagons
+are left empty as light wells, crossed by makeshift bridges.
+
+Run with Blender's Python (bpy). Writes map01_pocket.blend and map01_pocket.glb to $OUT.
+"""
+import bpy, bmesh, math, os, random, json
+from collections import Counter
+from collections import defaultdict, deque
+from mathutils import Vector
+
+OUT = os.environ.get('OUT', '/home/claude/blk/pocket/out')
+os.makedirs(OUT, exist_ok=True)
+random.seed(11)
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+
+# ------------------------------------------------------------------ dimensions
+SH = 3.5                      # storey height
+KMIN, KMAX = -6, 6            # levels; level 0 is the metro / station level
+def ZF(k): return k * SH      # floor height of level k
+R = 6.5                       # hexagon circumradius (side length)
+AP = R * math.sqrt(3) / 2     # apothem
+Y0 = 3.4                      # row 0 of the honeycomb is centred on the station platform
+A, B, C, ZC = 56.0, 44.0, 28.0, 1.75     # pocket ellipsoid semi-axes and centre height
+CLEAR = 1.0                   # clearance between buildings and the liner
+TUBE_Y, TUBE_Z0, TUBE_Z1 = 6.0, -2.0, 5.4   # metro tube half-width and bottom/top
+BAND = 6.5                    # no modules within this distance of the tube axis on levels -1..1
+PLAT = (-32.0, 32.0, -1.0, 6.0)             # station platform
+RH = 2.6                      # stairwell radius at the centre of a stair hexagon
+WT, IW, SLAB = 0.3, 0.15, 0.3
+
+def inside(x, y, z, clr=CLEAR):
+    return (x / (A - clr)) ** 2 + (y / (B - clr)) ** 2 + ((z - ZC) / (C - clr)) ** 2 <= 1.0
+
+def bowl_z(x, y):
+    q = 1 - (x / A) ** 2 - (y / B) ** 2
+    return ZC - C * math.sqrt(max(q, 0.0))
+
+# ------------------------------------------------------------------ materials
+MATS = {}
+def mat(name, hexcol, rough=0.8):
+    r, g, b = (int(hexcol[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    m = bpy.data.materials.new(name); m.diffuse_color = (r, g, b, 1)
+    m.use_nodes = True
+    bsdf = m.node_tree.nodes.get('Principled BSDF')
+    if bsdf:
+        bsdf.inputs['Base Color'].default_value = (r ** 2.2, g ** 2.2, b ** 2.2, 1); bsdf.inputs['Roughness'].default_value = rough
+    MATS[name] = m
+    return name
+for nm, hx in (('Wall', '#cfc9bd'), ('Floor', '#8e8a83'), ('Roof', '#b9b3a7'), ('Makeshift', '#9a7356'), ('Liner', '#9c9a93'),
+               ('Tube', '#8b8f94'), ('Platform', '#a8a49b'), ('Track', '#3a3632'), ('Rail', '#5b4b3b'), ('Stairs', '#e39a3b'),
+               ('Bridge', '#9a7356'), ('Pier', '#7c7a74'), ('Prop', '#6f7a86'), ('Bulkhead', '#c9a227'), ('Glass', '#9fc7d6'),
+               ('Pipes', '#86a3b4'), ('Light', '#f1ecd2'),
+               ('FloorLiving', '#e2d3b8'), ('FloorFood', '#e7a46a'), ('FloorShop', '#a7c98c'), ('FloorWork', '#9db2c8'), ('FloorClinic', '#e9eef2'),
+               ('FloorDorm', '#d4a5c9'), ('FloorFarm', '#5fb39b'), ('FloorPlant', '#c7bd5a'), ('FloorLeisure', '#c3aee6'),
+               ('PrivStairs', '#a8571c'), ('Alley', '#7b6a55'), ('Vat', '#7fc9a8'), ('Bunk', '#7d6a8a'),
+               ('Street', '#6d6a66'), ('Public', '#d8cd9c'), ('Railing', '#56534e'), ('Counter', '#8a5a3c'), ('Table', '#b07a4e'),
+               ('Machine', '#4f5a66'), ('Planter', '#5f7d4f'),
+               ('Guard', '#d14b3c'), ('PatrolLine', '#d14b3c'), ('HQ', '#7b4fc9'), ('Objective', '#2f6fd1'), ('Contact', '#222222'),
+               ('Civilian', '#f4f4f4'), ('Staff', '#f2b632'), ('PlayerStart', '#2e9e5b'), ('Label', '#111111')):
+    mat(nm, hx)
+
+# ------------------------------------------------------------------ geometry accumulators: one mesh per (level, kind, material)
+ACC = {}
+def lvtag(k): return 'Metro' if k == 'metro' else ('L%+d' % k if k != 0 else 'L0')
+def _acc(level, kind, m, col):
+    key = (level, kind, m, col)
+    if key not in ACC: ACC[key] = ([], [])
+    return ACC[key]
+
+def ccw(poly):
+    a = sum(poly[i][0] * poly[(i + 1) % len(poly)][1] - poly[(i + 1) % len(poly)][0] * poly[i][1] for i in range(len(poly)))
+    return poly if a > 0 else poly[::-1]
+
+def prism(level, kind, m, poly, z0, z1, col=True):
+    if z1 - z0 < 0.01: return
+    poly = ccw(poly); V, F = _acc(level, kind, m, col); n = len(poly); b = len(V)
+    V += [(x, y, z0) for x, y in poly] + [(x, y, z1) for x, y in poly]
+    F.append(tuple(range(b + n - 1, b - 1, -1))); F.append(tuple(range(b + n, b + 2 * n)))
+    for i in range(n):
+        j = (i + 1) % n; F.append((b + i, b + j, b + n + j, b + n + i))
+
+def box(level, kind, m, x0, x1, y0, y1, z0, z1, col=True):
+    if x1 - x0 > 0.01 and y1 - y0 > 0.01: prism(level, kind, m, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], z0, z1, col)
+
+def obox(level, kind, m, p0, p1, th, z0, z1, col=True):
+    (ax, ay), (bx, by) = p0, p1
+    L = math.hypot(bx - ax, by - ay)
+    if L < 0.02: return
+    nx, ny = -(by - ay) / L * th / 2, (bx - ax) / L * th / 2
+    prism(level, kind, m, [(ax + nx, ay + ny), (bx + nx, by + ny), (bx - nx, by - ny), (ax - nx, ay - ny)], z0, z1, col)
+
+def owall(level, kind, m, p0, p1, z0, h, ops=(), th=WT):
+    """Wall from p0 to p1, openings (centre along wall, width, bottom, top)."""
+    L = math.dist(p0, p1)
+    def at(t): return (p0[0] + (p1[0] - p0[0]) * t / L, p0[1] + (p1[1] - p0[1]) * t / L)
+    t = 0
+    for c, w, zb, zt in sorted(ops):
+        a, b = max(0, c - w / 2), min(L, c + w / 2)
+        obox(level, kind, m, at(t), at(a), th, z0, z0 + h)
+        obox(level, kind, m, at(a), at(b), th, z0, z0 + zb)
+        obox(level, kind, m, at(a), at(b), th, z0 + zt, z0 + h)
+        t = b
+    obox(level, kind, m, at(t), at(L), th, z0, z0 + h)
+
+def DOOR(L, w=1.0): return (L / 2, w, 0.0, 99.0)     # open to the ceiling: reads as a gap on plans
+def WIN(L, w=1.4): return (L / 2, w, 1.0, 2.4)
+
+# ------------------------------------------------------------------ the honeycomb
+def hex_center(i, j): return ((i + 0.5 * (j % 2)) * 2 * AP, Y0 + j * 1.5 * R)
+def hv(c, t):   # vertex t of a pointy-top hexagon
+    a = math.radians(30 + 60 * (t % 6)); return (c[0] + R * math.cos(a), c[1] + R * math.sin(a))
+def neighbour(cell, t):   # the cell across outer edge t
+    i, j = cell; odd = j % 2
+    # directions by edge: t=0 -> 60deg, 1 -> 120, 2 -> 180, 3 -> 240, 4 -> 300, 5 -> 0
+    off = {0: ((0, 1), (1, 1)), 1: ((-1, 1), (0, 1)), 2: ((-1, 0), (-1, 0)), 3: ((-1, -1), (0, -1)), 4: ((0, -1), (1, -1)), 5: ((1, 0), (1, 0))}
+    di, dj = off[t][odd]
+    return (i + di, j + dj)
+
+CELLS = {}
+for j in range(-6, 7):
+    for i in range(-7, 8):
+        c = hex_center(i, j)
+        if (c[0] / A) ** 2 + (c[1] / B) ** 2 < 1.15:
+            CELLS[(i, j)] = c
+
+def nearest_cell(x, y, pool=None):
+    pool = pool or CELLS
+    return min(pool, key=lambda k: (CELLS[k][0] - x) ** 2 + (CELLS[k][1] - y) ** 2)
+
+# light wells: hexagons left empty top to bottom
+VOIDS = {nearest_cell(x, y) for x, y in ((-29, 22), (16, 24), (-6, -26), (33, -16), (-38, -12))}
+# station exits: stair hexagons on row 0 whose spiral drops through the platform
+EXITS = {nearest_cell(x, Y0) for x in (-22.5, 11.3)}
+
+def tri_pts(cell, t):
+    c = CELLS[cell]; return [c, hv(c, t), hv(c, t + 1)]
+
+def tri_ok(cell, t, k):
+    if cell in VOIDS: return False
+    pts = tri_pts(cell, t)
+    for z in (ZF(k) - SLAB, ZF(k) + SH + 0.6):
+        if not all(inside(x, y, z) for x, y in pts): return False
+    if -1 <= k <= 1:
+        ys = [p[1] for p in pts]
+        if min(ys) < BAND and max(ys) > -BAND: return False
+    return True
+
+PRESENT = {}   # (cell, t, k) -> True
+for cell in CELLS:
+    for k in range(KMIN, KMAX + 1):
+        for t in range(6):
+            if tri_ok(cell, t, k): PRESENT[(cell, t, k)] = True
+def P(cell, t, k): return PRESENT.get((cell, t % 6, k), False)
+LEVELS_OF = defaultdict(set)
+for (cell, t, k) in PRESENT: LEVELS_OF[cell].add(k)
+
+# ------------------------------------------------------------------ roads, plazas and what each triangle is
+# Roads are straight bands one triangle wide (5.6 m) along the lattice directions 90, 30 and 150 degrees:
+# three north-south avenues on every level, and one diagonal through the centre whose direction alternates by level.
+def tri_centroid(cell, t):
+    p = tri_pts(cell, t); return ((p[0][0] + p[1][0] + p[2][0]) / 3, (p[0][1] + p[1][1] + p[2][1]) / 3)
+U0 = 0.8660254 * Y0
+ROADS_NS = (-5, 0, 5)
+def road_id(cell, t, k):
+    x, y = tri_centroid(cell, t)
+    for m in ROADS_NS:
+        if m * AP < x < (m + 1) * AP: return 'ns%d' % m
+    u = (-0.5 * x if k % 2 == 0 else 0.5 * x) + 0.8660254 * y
+    if U0 < u < U0 + AP: return 'd30' if k % 2 == 0 else 'd150'
+    return None
+def on_road(cell, t, k): return road_id(cell, t, k) is not None
+
+# public plazas: open two storeys high
+PLAZAS = {}
+def plaza(name, x, y, k0, k1, radius):
+    for c, (cx, cy) in CELLS.items():
+        if c not in VOIDS and c not in EXITS and math.dist((cx, cy), (x, y)) <= radius: PLAZAS[c] = (k0, k1, name)
+plaza('STATION PLAZA', 0.0, 16.0, 0, 1, 8.0)
+plaza('MARKET COURT', -20.0, 17.0, -2, -1, 11.5)
+plaza('SKY PLAZA', -22.0, -14.0, 3, 4, 10.0)
+
+def ttype(cell, t, k):
+    if not P(cell, t, k): return None
+    if cell in PLAZAS:
+        k0, k1, _ = PLAZAS[cell]
+        if k == k0: return 'plaza'
+        if k0 < k <= k1: return 'open'
+    if on_road(cell, t, k): return 'road'
+    return 'room'
+def walkable(ty): return ty in ('room', 'road', 'plaza')
+def node_of(cell, t, k):
+    ty = ttype(cell, t % 6, k)
+    if ty == 'room': return (cell, (t % 6) // 2, k)
+    if ty in ('road', 'plaza'): return ('S', cell, t % 6, k)
+    return None
+
+# stair hexagons: the station exits, then cells whose centre sits on an avenue edge (the stairwell opens onto the road)
+def on_ns_line(c): return any(abs(CELLS[c][0] - m * AP) < 0.1 or abs(CELLS[c][0] - (m + 1) * AP) < 0.1 for m in ROADS_NS)
+cands = [c for c in CELLS if c not in VOIDS and c not in EXITS and c not in PLAZAS and abs(CELLS[c][1] - Y0) > 2 and len(LEVELS_OF[c]) >= 4]
+random.shuffle(cands)
+STAIRS = set(EXITS)
+for c in sorted(cands, key=lambda c: not on_ns_line(c)):
+    gap = 2.2 if on_ns_line(c) else 3.2
+    if all(math.dist(CELLS[c], CELLS[s]) > gap * 2 * AP for s in STAIRS):
+        STAIRS.add(c)
+RC = 1.6                      # private stair radius at the centre of a compound hexagon
+COMP_AT = {}                  # (cell, level) -> compound index
+def rin(cell, k=None):
+    if cell in STAIRS: return RH
+    return RC if (cell, k) in COMP_AT else 0.0
+
+# ------------------------------------------------------------------ rooms, functions, and the door graph
+ROOMS = sorted({n for cell in CELLS for k in LEVELS_OF[cell] for t in range(6) for n in [node_of(cell, t, k)] if n and n[0] != 'S'})
+STREETS = sorted({n for cell in CELLS for k in LEVELS_OF[cell] for t in range(6) for n in [node_of(cell, t, k)] if n and n[0] == 'S'})
+def room_tris(n):
+    cell, r, k = n; return [t for t in (2 * r, 2 * r + 1) if ttype(cell, t, k) == 'room']
+def room_centroid(cell, r, k):
+    pts = [tri_centroid(cell, t) for t in (2 * r, 2 * r + 1) if ttype(cell, t, k) == 'room']
+    return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts), ZF(k))
+def node_pos(n):
+    if n == 'PLATFORM': return (-10.0, 3.0, 0.0)
+    if n[0] == 'S':
+        x, y = tri_centroid(n[1], n[2]); return (x, y, ZF(n[3]))
+    return room_centroid(*n)
+
+# every edge between two triangles on one level: (key, side A node, side B node, p, q)
+def edges_at(cell, k):
+    c = CELLS[cell]
+    for t in range(6):    # outer
+        n = neighbour(cell, t)
+        if not P(cell, t, k): continue
+        if n in CELLS and P(n, t + 3, k) and n < cell: continue
+        yield ('o', cell, t), (cell, t), ((n, (t + 3) % 6) if n in CELLS else None), hv(c, t), hv(c, t + 1)
+    for t in range(6):    # radial (between triangle t-1 and t)
+        if P(cell, t - 1, k) or P(cell, t, k):
+            v = hv(c, t); s = rin(cell, k) / R
+            yield ('r', cell, t), (cell, (t - 1) % 6), (cell, t), (c[0] + (v[0] - c[0]) * s, c[1] + (v[1] - c[1]) * s), v
+
+# room functions: rooms on a street or plaza trade, the rest are homes or work by depth
+PUBLIC_ADJ = defaultdict(set)
+for cell in CELLS:
+    for k in LEVELS_OF[cell]:
+        for key, A_, B_, p, q in edges_at(cell, k):
+            na = node_of(A_[0], A_[1], k) if A_ else None; nb = node_of(B_[0], B_[1], k) if B_ else None
+            for x_, y_ in ((na, nb), (nb, na)):
+                if x_ and y_ and x_[0] != 'S' and y_[0] == 'S': PUBLIC_ADJ[x_].add((key, k))
+
+SPECIAL = {}
+def pick_room(x, y, k, want_public=None, both=True):
+    pool = [n for n in ROOMS if n[2] == k and n[0] not in STAIRS and n not in SPECIAL and (not both or len(room_tris(n)) == 2)
+            and (want_public is None or bool(PUBLIC_ADJ[n]) == want_public)]
+    return min(pool, key=lambda n: (room_centroid(*n)[0] - x) ** 2 + (room_centroid(*n)[1] - y) ** 2)
+KB, KM = 4, -4
+BIDDER = pick_room(6.0, 24.0, KB, want_public=False); SPECIAL[BIDDER] = 'office'
+MAINFRAME = pick_room(24.0, -20.0, KM, want_public=False); SPECIAL[MAINFRAME] = 'server'
+CLINIC = pick_room(22.0, 16.0, -2, want_public=True); SPECIAL[CLINIC] = 'clinic'
+
+# ------------------------------------------------------------------ compounds: one business (or tenement) stacked 2 to 4 storeys in one hexagon,
+# its floors joined by a private spiral stair; a street entrance on the lowest floor and one back door on the top floor
+PROGRAMS = {   # name: (lowest floor, middle floors, top floor), each (function, what it is)
+    'noodle works':       (('food', 'noodle bar'), [('work', 'kitchen and noodle line')], ('dorm', 'staff bunks')),
+    'bakery':             (('shop', 'bakery counter'), [('work', 'ovens')], ('dorm', 'staff bunks')),
+    'hostel':             (('leisure', 'bar'), [('dorm', 'bunk rooms')], ('dorm', 'bunk rooms')),
+    'suit repair':        (('work', 'pressure-suit workshop'), [('shop', 'seals and parts')], ('living', "owner's family")),
+    'street clinic':      (('clinic', 'treatment rooms'), [('clinic', 'ward')], ('living', "doctor's flat")),
+    'assay lab':          (('shop', 'sample desk'), [('work', 'assay lab')], ('dorm', 'staff bunks')),
+    'card hall':          (('leisure', 'card and mahjong hall'), [('leisure', 'private rooms')], ('dorm', 'staff bunks')),
+    'machine shop':       (('work', 'machine shop'), [('work', 'fabrication')], ('dorm', 'crew bunks')),
+    'electronics repair': (('shop', 'repair counter'), [('work', 'bench room')], ('living', "owner's flat")),
+    'air plant':          (('plant', 'CO2 scrubbers'), [('plant', 'electrolysers')], ('dorm', 'shift bunks')),
+    'water works':        (('plant', 'melt tanks'), [('plant', 'filters')], ('dorm', 'shift bunks')),
+    'heat exchange':      (('plant', 'chillers'), [('plant', 'heat pumps')], ('dorm', 'shift bunks')),
+    'algae farm':         (('farm', 'algae vats'), [('farm', 'algae vats')], ('dorm', 'shift bunks')),
+    'fish farm':          (('farm', 'fish tanks'), [('work', 'fish processing')], ('dorm', 'shift bunks')),
+    'bathhouse':          (('leisure', 'baths'), [('leisure', 'steam rooms')], ('dorm', 'staff bunks')),
+    'tenement':           (('shop', 'corner shop'), [('living', 'studios')], ('living', 'studios')),
+    'data broker':        (('office', 'front office'), [('office', 'records room')], ('living', "broker's flat")),
+    'tailor':             (('shop', 'tailor shop'), [('work', 'sewing room')], ('living', 'family flat')),
+}
+BY_DEPTH = {   # which businesses go where: heavy, hot work deep (waste heat goes into the bowl), trade near the metro, quiet trades and homes high
+    'deep':  ['air plant', 'water works', 'heat exchange', 'algae farm', 'algae farm', 'fish farm', 'bathhouse', 'machine shop', 'machine shop'],
+    'mid':   ['noodle works', 'noodle works', 'bakery', 'hostel', 'hostel', 'suit repair', 'street clinic', 'assay lab', 'card hall', 'machine shop', 'electronics repair'],
+    'upper': ['tenement', 'tenement', 'tenement', 'hostel', 'data broker', 'tailor', 'street clinic', 'suit repair', 'electronics repair'],
+}
+def floors_of(name, n):
+    lo, mids, hi = PROGRAMS[name]
+    return [lo] + [mids[i % len(mids)] for i in range(n - 2)] + [hi]
+def full_rooms(cell, k):   # at least three room triangles; anything else in the hexagon is street (the stair gets a partition there)
+    ts = [t for t in range(6) if P(cell, t, k)]
+    rooms = [t for t in ts if ttype(cell, t, k) == 'room']
+    return len(rooms) >= 3 and all(ttype(cell, t, k) in ('room', 'road') for t in ts) and not any(node_of(cell, t, k) in SPECIAL for t in rooms)
+def fronts_street(cell, k):
+    return any(PUBLIC_ADJ[node_of(cell, t, k)] for t in range(6) if ttype(cell, t, k) == 'room')
+COMPOUNDS = []
+COMP_ROOM = {}        # room node -> compound index
+ccells = [c for c in CELLS if c not in STAIRS and c not in VOIDS and c not in EXITS]
+random.shuffle(ccells)
+for cell in ccells:
+    k = KMIN
+    while k <= KMAX:
+        if not (full_rooms(cell, k) and fronts_street(cell, k)) or random.random() > float(os.environ.get('CPROB', '0.55')):
+            k += 1; continue
+        run = 1
+        while k + run <= KMAX and run < 4 and full_rooms(cell, k + run): run += 1
+        if run < 2: k += 1; continue
+        n = random.choice([s for s in (2, 3, 3, 4) if s <= run])
+        name = random.choice(BY_DEPTH['deep' if k <= -3 else 'mid' if k <= 2 else 'upper'])
+        ci = len(COMPOUNDS)
+        COMPOUNDS.append(dict(cell=cell, k0=k, k1=k + n - 1, type=name, floors=floors_of(name, n)))
+        for i in range(n):
+            COMP_AT[(cell, k + i)] = ci
+            for t in range(6):
+                nd = node_of(cell, t, k + i)
+                if nd and nd[0] != 'S': COMP_ROOM[nd] = ci
+        k += n + int(os.environ.get('CGAP', '1'))
+print('compounds', len(COMPOUNDS), 'rooms in compounds', len(COMP_ROOM))
+
+# ------------------------------------------------------------------ life support: the air plants are sized for this pocket, not picked at random
+# Three air plants, spread round the deep levels so one fire or sabotage can't take out the town's air, sized so that any two of them
+# carry the peak load. Each has CO2 scrubber floors, an electrolyser floor with the liquid-oxygen reserve tanks, and shift bunks on top.
+import itertools
+SCRUB_KG = 150.0        # kg CO2 removed per day by one scrubber skid (a regenerating pair of amine sorbent beds)
+STACK_KG = 185.0        # kg O2 per day from one 50 kW electrolyser stack (about 8 kg an hour)
+STACK_KW = 50.0
+LOX_T = 3.0             # tonnes of liquid oxygen in each plant's reserve tank
+AIR_PROGRAM = {3: [('plant', 'CO2 scrubbers'), ('plant', 'electrolysers, O2 tanks'), ('dorm', 'shift bunks')],
+               4: [('plant', 'CO2 scrubbers'), ('plant', 'CO2 scrubbers'), ('plant', 'electrolysers, O2 tanks'), ('dorm', 'shift bunks')]}
+def comp_rooms(ci, k): return sorted({n for t in range(6) for n in [node_of(COMPOUNDS[ci]['cell'], t, k)] if n and n[0] != 'S' and COMP_ROOM.get(n) == ci}, key=str)
+def full_count(ci): return sum(len({n for n in comp_rooms(ci, k) if len(room_tris(n)) == 2}) for k in range(COMPOUNDS[ci]['k0'], COMPOUNDS[ci]['k1'] + 1))
+def plant_room_cap(ci):     # (scrubber skids, electrolyser stacks) the plant's floors can hold
+    cp = COMPOUNDS[ci]; n = cp['k1'] - cp['k0'] + 1; ns = 2 if n >= 4 else 1
+    def cap(k, full, half): return sum(full if len(room_tris(r)) == 2 else half for r in comp_rooms(ci, k))
+    return sum(cap(cp['k0'] + i, 4, 1) for i in range(ns)), cap(cp['k0'] + ns, 2, 1)
+def fits(ci): sc, st = plant_room_cap(ci); return sc >= 9 and st >= 6        # sized with room to spare; checked exactly below
+cand = [ci for ci, cp in enumerate(COMPOUNDS) if 2 <= cp['k1'] - cp['k0'] <= 3 and cp['k0'] <= -3 and fits(ci)]
+if len(cand) < 3: cand = [ci for ci, cp in enumerate(COMPOUNDS) if 2 <= cp['k1'] - cp['k0'] <= 3 and cp['k0'] <= 0 and fits(ci)]
+def spread(tri): return min(math.dist(CELLS[COMPOUNDS[a]['cell']], CELLS[COMPOUNDS[b]['cell']]) for a, b in itertools.combinations(tri, 2))
+AIR = list(max(itertools.combinations(sorted(cand), 3), key=lambda tri: (round(spread(tri) / 10), sum(full_count(ci) for ci in tri))))
+AIR.sort(key=lambda ci: CELLS[COMPOUNDS[ci]['cell']][0])          # A1 west to A3 east
+for ci, cp in enumerate(COMPOUNDS):
+    n = cp['k1'] - cp['k0'] + 1
+    if ci in AIR:
+        cp['type'] = 'air plant'; cp['floors'] = list(AIR_PROGRAM[min(n, 4)]) if n <= 4 else None
+        cp['air'] = 'A%d' % (AIR.index(ci) + 1)
+    elif cp['type'] == 'air plant':      # no stray air plants: the town's air comes from the three sized ones
+        cp['type'] = 'water works' if cp['k0'] <= -3 else 'machine shop'; cp['floors'] = floors_of(cp['type'], n)
+print('air plants', [(COMPOUNDS[ci]['air'], COMPOUNDS[ci]['k0'], COMPOUNDS[ci]['k1'], tuple(round(v) for v in CELLS[COMPOUNDS[ci]['cell']])) for ci in AIR])
+
+def station_dist(n): x, y, z = node_pos(n); return math.dist((x, y), (0, 3))
+FUNC = {}
+for n in ROOMS:
+    if n in SPECIAL: FUNC[n] = SPECIAL[n]; continue
+    if n in COMP_ROOM:
+        cp = COMPOUNDS[COMP_ROOM[n]]; FUNC[n] = cp['floors'][n[2] - cp['k0']][0]; continue
+    k = n[2]; r = random.random()
+    if PUBLIC_ADJ[n]:
+        if abs(k) <= 2 and station_dist(n) < 30: FUNC[n] = 'food' if r < 0.55 else 'shop' if r < 0.85 else 'work'
+        else: FUNC[n] = 'food' if r < 0.35 else 'shop' if r < 0.65 else 'work' if r < 0.8 else 'living'
+    else:
+        if k <= -3: FUNC[n] = 'work' if r < 0.7 else 'living'
+        elif k <= 0: FUNC[n] = 'living' if r < 0.55 else 'work'
+        else: FUNC[n] = 'living' if r < 0.85 else 'office'
+COMMERCIAL = ('food', 'shop', 'clinic', 'leisure')
+
+NODES = ROOMS + STREETS + ['PLATFORM']
+EDGES = []    # (a, b, kind, data, forced)
+DROPPED = []  # compound walls left without a door
+for cell in CELLS:
+    for k in LEVELS_OF[cell]:
+        for key, A_, B_, p, q in edges_at(cell, k):
+            na = node_of(A_[0], A_[1], k) if A_ else None; nb = node_of(B_[0], B_[1], k) if B_ else None
+            if not na or not nb or na == nb: continue
+            mid = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+            sa, sb = na[0] == 'S', nb[0] == 'S'
+            ca, cb = COMP_ROOM.get(na), COMP_ROOM.get(nb)
+            if (ca is not None or cb is not None) and ca != cb:     # an outside wall of a compound
+                for ci, inner, outer in ((ca, na, nb), (cb, nb, na)):
+                    if ci is None: continue
+                    kind = 'front' if outer[0] == 'S' else 'door'
+                    data = (key, k, mid, inner) if kind == 'front' else (key, k, mid)
+                    e = (na, nb, kind, data, True)
+                    DROPPED.append((ci, e, inner, outer, k))
+                    if k == COMPOUNDS[ci]['k0']: COMPOUNDS[ci].setdefault('in_c', []).append((outer[0] != 'S', e, mid))
+                    if k == COMPOUNDS[ci]['k1']: COMPOUNDS[ci].setdefault('out_c', []).append((outer[0] != 'S', COMP_ROOM.get(outer) is not None, e, mid))
+                continue
+            if sa and sb: EDGES.append((na, nb, 'open', (key, k, mid), True))
+            elif sa or sb:
+                room = nb if sa else na
+                EDGES.append((na, nb, 'front', (key, k, mid, room), FUNC[room] in COMMERCIAL))
+            else:
+                EDGES.append((na, nb, 'door', (key, k, mid), key[0] == 'r'))
+        if cell in STAIRS:
+            here = sorted({n for t in range(6) for n in [node_of(cell, t, k)] if n}, key=str)
+            for n in here[1:]: EDGES.append((here[0], n, 'stair', (cell, k), True))
+            up = [kk for kk in sorted(LEVELS_OF[cell]) if kk > k and any(node_of(cell, t, kk) for t in range(6))]
+            if up and here:
+                there = sorted({n for t in range(6) for n in [node_of(cell, t, up[0])] if n}, key=str)
+                EDGES.append((here[0], there[0], 'stair', (cell, k, up[0]), True))
+        if (cell, k) in COMP_AT:      # the private stair: every room on a floor opens onto it, and it climbs to the next floor
+            ci = COMP_AT[(cell, k)]
+            here = sorted({n for t in range(6) for n in [node_of(cell, t, k)] if n in COMP_ROOM}, key=str)
+            for n in here[1:]: EDGES.append((here[0], n, 'cstair', (cell, k), True))
+            if k < COMPOUNDS[ci]['k1']:
+                there = sorted({n for t in range(6) for n in [node_of(cell, t, k + 1)] if n in COMP_ROOM}, key=str)
+                EDGES.append((here[0], there[0], 'cstair', (cell, k, k + 1), True))
+# pick each compound's street entrance and back door
+for ci, cp in enumerate(COMPOUNDS):
+    ins = cp.get('in_c', []); random.shuffle(ins); ins.sort(key=lambda r: r[0])           # streets first
+    e = ins[0][1]; EDGES.append(e); cp['entrance'] = (cp['k0'], ins[0][2])
+    outs = [o for o in cp.get('out_c', []) if not (cp['k0'] == cp['k1'])]; random.shuffle(outs); outs.sort(key=lambda r: (r[1], r[0]))   # streets, then ordinary rooms
+    if outs and outs[0][2] is not e:
+        EDGES.append(outs[0][2]); cp['back'] = (cp['k1'], outs[0][3], 'street' if not outs[0][0] else 'room')
+    else: cp['back'] = None
+for cell in EXITS:
+    ks = sorted(k for k in LEVELS_OF[cell] if any(node_of(cell, t, k) for t in range(6)))
+    for kk in [k for k in ks if k >= 2][:1] + [k for k in ks if k <= -2][-1:]:
+        here = sorted({n for t in range(6) for n in [node_of(cell, t, kk)] if n}, key=str)
+        if here: EDGES.append(('PLATFORM', here[0], 'exit', (cell, kk), True))
+# station entrances: streets and the station plaza that reach the tube on level 0
+STATION_GATES = []
+for n in STREETS:
+    if n[3] != 0: continue
+    x, y = tri_centroid(n[1], n[2])
+    if min(p[1] for p in tri_pts(n[1], n[2])) < 7.0 and PLAT[0] + 2 < x < PLAT[1] - 2:
+        xs = [p[0] for p in tri_pts(n[1], n[2])]
+        STATION_GATES.append((min(xs), max(xs), n))
+        EDGES.append(('PLATFORM', n, 'gate', (x, y), True))
+
+# bridges across the light wells
+BRIDGES = []
+for vc in sorted(VOIDS):
+    used = set()
+    for d in random.sample((0, 1, 2), 3):
+        na, nb = neighbour(vc, d), neighbour(vc, d + 3)
+        if na not in CELLS or nb not in CELLS: continue
+        ks = [k for k in range(KMIN, KMAX + 1) if k not in used and walkable(ttype(na, (d + 3) % 6, k)) and walkable(ttype(nb, d % 6, k)) and not (-1 <= k <= 1)
+              and node_of(na, d + 3, k) not in COMP_ROOM and node_of(nb, d, k) not in COMP_ROOM]
+        if not ks: continue
+        k = random.choice(ks); used.add(k)
+        c = CELLS[vc]; pa = hv(c, d); pb = hv(c, d + 1); pc = hv(c, d + 3); pd = hv(c, d + 4)
+        ma = ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2); mb = ((pc[0] + pd[0]) / 2, (pc[1] + pd[1]) / 2)
+        BRIDGES.append((vc, d, k, ma, mb))
+        EDGES.append((node_of(na, d + 3, k), node_of(nb, d, k), 'bridge', (vc, d, k, ma, mb), True))
+BRIDGE_ENDS = set()
+for vc, d, k, ma, mb in BRIDGES:
+    BRIDGE_ENDS.add((neighbour(vc, d), (d + 3) % 6, k)); BRIDGE_ENDS.add((neighbour(vc, d + 3), d % 6, k))
+
+parent = {n: n for n in NODES}
+def find(a):
+    while parent[a] != a: parent[a] = parent[parent[a]]; a = parent[a]
+    return a
+forced = [e for e in EDGES if e[4]]; rest = [e for e in EDGES if not e[4]]; random.shuffle(rest)
+CHOSEN = []
+for e in forced + rest:
+    ra, rb = find(e[0]), find(e[1])
+    if ra != rb: parent[ra] = rb; CHOSEN.append(e)
+    elif e[4] or (e[2] == 'door' and random.random() < 0.22) or (e[2] == 'front' and random.random() < 0.45): CHOSEN.append(e)
+# a room shut in by compounds becomes an annex of one of them, opening only into it
+ANNEX = {}
+changed = True
+while changed:
+    changed = False
+    for ci, e, inner, outer, k in DROPPED:
+        if outer[0] != 'S' and outer not in COMP_ROOM and find(outer) != find('PLATFORM') and find(inner) == find('PLATFORM'):
+            parent[find(outer)] = find(inner); CHOSEN.append(e)
+            cp = COMPOUNDS[ci]; COMP_ROOM[outer] = ci; ANNEX[outer] = ci; FUNC[outer] = cp['floors'][k - cp['k0']][0]; changed = True
+print('annexes', len(ANNEX))
+
+# ------------------------------------------------------------------ alleys and back stairs: nothing cut off, and no room buried deep in a block
+# An alley is a room turned into a covered public passage. Rooms more than MAXH doors from a street or alley get one cut
+# towards the nearest street; a pocket that cannot reach the town on its own level gets a straight stair to the level below or above.
+MAXH = int(os.environ.get('MAXH', '3'))
+ALLEYS = set(); LADDERS = []; EXEMPT = set()
+POT = defaultdict(list)
+for e in EDGES:
+    if e[2] in ('open', 'door', 'front'): POT[e[0]].append((e[1], e)); POT[e[1]].append((e[0], e))
+def is_public(n): return n == 'PLATFORM' or n[0] == 'S' or n in ALLEYS
+def carvable(n): return n != 'PLATFORM' and n[0] != 'S' and n not in COMP_ROOM and n not in SPECIAL and n not in ALLEYS
+def add_edge(e):
+    CHOSEN.append(e); ra, rb = find(e[0]), find(e[1])
+    if ra != rb: parent[ra] = rb
+def make_alley(n):
+    ALLEYS.add(n); FUNC[n] = 'alley'
+    for v, e in POT[n]:          # an alley is open to the streets and alleys beside it
+        if is_public(v): add_edge(e)
+def hops():
+    ch = defaultdict(list)
+    for e in CHOSEN: ch[e[0]].append(e[1]); ch[e[1]].append(e[0])
+    dist = {}; q = deque()
+    for n in NODES:
+        if is_public(n) and find(n) == find('PLATFORM'): dist[n] = 0; q.append(n)
+    while q:
+        u = q.popleft()
+        for v in ch[u]:
+            if v not in dist and v != 'PLATFORM' and v[0] != 'S' and v not in COMP_ROOM: dist[v] = dist[u] + 1; q.append(v)
+    return dist
+def carve(src, goal, keep_home=True):
+    """Shortest same-level path of possible doorways from src to a goal node; rooms on the way become alleys."""
+    home = find(src); prev = {src: None}; q = deque([src])
+    while q:
+        u = q.popleft()
+        if u != src and goal(u):
+            v = u
+            while prev[v]:
+                pu, e = prev[v]; add_edge(e)
+                if pu != src and (not keep_home or find(pu) != home) and carvable(pu): make_alley(pu)
+                v = pu
+            return True
+        for v, e in POT[u]:
+            if v in prev: continue
+            if goal(v) or (keep_home and find(v) == home) or carvable(v): prev[v] = (u, e); q.append(v)
+    return False
+# 1. pockets cut off from the town
+def unreachable(): return [n for n in NODES if find(n) != find('PLATFORM')]
+for n in unreachable():
+    if find(n) == find('PLATFORM'): continue
+    carve(n, lambda v: find(v) == find('PLATFORM') and v not in COMP_ROOM)
+for n in unreachable():         # still cut off: a straight stair to the floor below (or above)
+    if find(n) == find('PLATFORM'): continue
+    tris = [(n[1], n[2])] if n[0] == 'S' else [(n[0], t) for t in room_tris(n)]
+    k = n[3] if n[0] == 'S' else n[2]
+    done = False
+    for allow_comp in (False, True):      # failing an ordinary room, a compound's top floor may own the roof pocket above it
+        for cell, t in tris:
+            for kk in (k - 1, k + 1):
+                m = node_of(cell, t, kk)
+                if not m or find(m) != find('PLATFORM') or m in SPECIAL or m in ALLEYS or cell in STAIRS: continue
+                ci = COMP_AT.get((cell, kk))
+                if ci is not None and not (allow_comp and kk == k - 1 and COMPOUNDS[ci]['k1'] == kk): continue
+                lo, hi = (m, n) if kk < k else (n, m)
+                LADDERS.append(dict(cell=cell, t=t, k0=min(k, kk), k1=max(k, kk), lo=lo, hi=hi, comp=ci))
+                add_edge((lo, hi, 'ladder', (cell, t, min(k, kk)), True)); done = True
+                if ci is not None: COMPOUNDS[ci]['roof'] = k
+                break
+            if done: break
+        if done: break
+# 2. no room buried more than MAXH doors from a street or alley
+while True:
+    dist = hops()
+    deep = [n for n in ROOMS if n not in COMP_ROOM and n not in EXEMPT and n not in ALLEYS and dist.get(n, 99) > MAXH]
+    if not deep: break
+    n = max(deep, key=lambda n: (dist.get(n, 99), str(n)))
+    if not carve(n, lambda v: is_public(v) and find(v) == find('PLATFORM'), keep_home=False): EXEMPT.add(n)
+print('alleys', len(ALLEYS), 'back stairs', len(LADDERS), 'exempt', len(EXEMPT), 'still cut off', len([n for n in unreachable()]))
+comp = defaultdict(int)
+for n in NODES: comp[find(n)] += 1
+comp_unreach = [str(n) for n in NODES if find(n) != find('PLATFORM')]
+print('rooms', len(ROOMS), 'street tiles', len(STREETS), 'reachable from the station', comp[find('PLATFORM')], 'of', len(NODES), 'components', len(comp))
+OPEN = {}
+for e in CHOSEN:
+    if e[2] in ('open', 'door'): OPEN[(e[3][0], e[3][1])] = 'door'
+    elif e[2] == 'front': OPEN[(e[3][0], e[3][1])] = 'shop' if FUNC[e[3][3]] in COMMERCIAL else 'door'
+ADJ = defaultdict(list)
+for e in CHOSEN:
+    ADJ[e[0]].append((e[1], e)); ADJ[e[1]].append((e[0], e))
+
+# ------------------------------------------------------------------ build the modules
+STAIR_SPANS = {}
+for cell in STAIRS:
+    ks = sorted(LEVELS_OF[cell])
+    if len(ks) < 2: continue
+    k0, k1 = ks[0], ks[-1]
+    if cell in EXITS: k0, k1 = min(k0, -2), max(k1, 2)
+    STAIR_SPANS[cell] = (k0, k1)
+def well_r(cell, k):
+    if cell in STAIR_SPANS and STAIR_SPANS[cell][0] < k <= STAIR_SPANS[cell][1]: return RH
+    ci = COMP_AT.get((cell, k))
+    return RC if ci is not None and k > COMPOUNDS[ci]['k0'] else 0.0
+def in_well(cell, k): return well_r(cell, k) > 0
+def L(k): return lvtag(k)
+FLOORMAT = {'living': 'FloorLiving', 'food': 'FloorFood', 'shop': 'FloorShop', 'work': 'FloorWork', 'office': 'FloorWork',
+            'server': 'FloorWork', 'clinic': 'FloorClinic', 'dorm': 'FloorDorm', 'farm': 'FloorFarm', 'plant': 'FloorPlant', 'leisure': 'FloorLeisure', 'alley': 'Alley'}
+LADDER_TOP = {}
+SL = 1.3 / AP      # back stairs run along the outer edge of a triangle, in a strip 1.3 m deep
+def strip_pts(cell, t):
+    c = CELLS[cell]; a, b = hv(c, t), hv(c, t + 1)
+    return a, b, (a[0] + (c[0] - a[0]) * SL, a[1] + (c[1] - a[1]) * SL), (b[0] + (c[0] - b[0]) * SL, b[1] + (c[1] - b[1]) * SL)
+for ld in LADDERS:
+    a, b, a2, b2 = strip_pts(ld['cell'], ld['t']); LADDER_TOP[(ld['cell'], ld['t'], ld['k1'])] = (a2, b2)
+def tri_poly(cell, t, k_for_well):
+    c = CELLS[cell]; a, b = hv(c, t), hv(c, t + 1)
+    lt = LADDER_TOP.get((cell, t % 6, k_for_well))
+    if lt: return [c, lt[0], lt[1]]
+    wr = well_r(cell, k_for_well)
+    if wr > 0:
+        ia = (c[0] + (a[0] - c[0]) * wr / R, c[1] + (a[1] - c[1]) * wr / R); ib = (c[0] + (b[0] - c[0]) * wr / R, c[1] + (b[1] - c[1]) * wr / R)
+        return [ia, a, b, ib]
+    return [c, a, b]
+
+TERRACE_DOORS = []
+for cell in CELLS:
+    for k in sorted(LEVELS_OF[cell]):
+        z = ZF(k)
+        for t in range(6):
+            ty = ttype(cell, t, k)
+            if not walkable(ty): continue
+            if ty == 'room': m = FLOORMAT[FUNC[node_of(cell, t, k)]]
+            else: m = 'Street' if ty == 'road' else 'Public'
+            prism(L(k), 'floor', m, tri_poly(cell, t, k), z - SLAB, z)
+            if ty == 'room' and ttype(cell, t, k + 1) is None:          # roof over the top room of a stack
+                prism(L(k), 'roof', 'Roof', tri_poly(cell, t, k + 1), z + SH - SLAB, z + SH)
+                n = neighbour(cell, t)
+                if n not in CELLS or (ttype(n, t + 3, k + 1) is None and ttype(n, t + 3, k) is None):
+                    a, b = hv(CELLS[cell], t), hv(CELLS[cell], t + 1)
+                    owall(L(k), 'parapet', 'Roof', a, b, z + SH, 1.0, (), 0.25)
+        for key, A_, B_, p, q in edges_at(cell, k):
+            ta = ttype(A_[0], A_[1], k) if A_ else None; tb = ttype(B_[0], B_[1], k) if B_ else None
+            na = node_of(A_[0], A_[1], k) if A_ else None; nb = node_of(B_[0], B_[1], k) if B_ else None
+            Lw = math.dist(p, q)
+            if Lw < 0.3: continue
+            op = OPEN.get((key, k))
+            if ta == 'room' and tb == 'room':
+                if na == nb or (na in ALLEYS and nb in ALLEYS): continue
+                owall(L(k), 'wall', 'Wall', p, q, z, SH - SLAB, [DOOR(Lw)] if op else [], IW)
+            elif 'room' in (ta, tb):
+                other = tb if ta == 'room' else ta
+                room_side = A_ if ta == 'room' else B_
+                if other in ('road', 'plaza') and (na in ALLEYS or nb in ALLEYS): continue      # alleys open straight onto the street
+                if other in ('road', 'plaza'):
+                    ops = [(Lw / 2, min(2.8, Lw - 0.6), 0.0, 2.7)] if op == 'shop' else [DOOR(Lw)] if op else [WIN(Lw, 1.6)]
+                    owall(L(k), 'front', 'Wall', p, q, z, SH, ops, WT)
+                else:
+                    ops = [WIN(Lw)] if Lw > 2.5 else []
+                    if (room_side[0], room_side[1], k) in BRIDGE_ENDS: ops = [DOOR(Lw, 1.2)]
+                    elif key[0] == 'o':
+                        n2 = neighbour(cell, key[2]) if room_side[0] == cell else cell
+                        t2 = (room_side[1] + 3) % 6
+                        rc_ = COMP_ROOM.get(node_of(room_side[0], room_side[1], k))
+                        if n2 in CELLS and ttype(n2, t2, k) is None and ttype(n2, t2, k - 1) == 'room' and (rc_ is None or COMPOUNDS[rc_]['k1'] == k) and random.random() < 0.4:
+                            ops = [DOOR(Lw)]; TERRACE_DOORS.append((room_side[0], room_side[1], k))
+                    owall(L(k), 'wall', 'Makeshift' if random.random() < 0.18 else 'Wall', p, q, z, SH, ops, WT)
+            elif ta in ('road', 'plaza') or tb in ('road', 'plaza'):
+                other = tb if ta in ('road', 'plaza') else ta
+                if other in ('road', 'plaza'): continue
+                side = A_ if ta in ('road', 'plaza') else B_
+                mx_, my_ = (p[0] + q[0]) / 2, (p[1] + q[1]) / 2
+                if k == 0 and other is None and my_ < 9.5 and PLAT[0] < mx_ < PLAT[1]: continue     # open onto the station concourse
+                gap = [(Lw / 2, 1.4, 0.0, 9.0)] if (side[0], side[1], k) in BRIDGE_ENDS else []
+                owall(L(k), 'railing', 'Railing', p, q, z, 1.1, gap, 0.12)
+    # piers down to the bowl under the lowest floor
+    ks = [k for k in LEVELS_OF[cell] if any(walkable(ttype(cell, t, k)) for t in range(6))]
+    if ks:
+        c = CELLS[cell]; kmin = min(ks); zb = bowl_z(*c)
+        if not (abs(c[1]) < BAND + R and kmin >= 2) and ZF(kmin) - SLAB - zb > 0.6:
+            prism(L(kmin), 'pier', 'Pier', [(c[0] + 0.6 * math.cos(math.radians(30 + 60 * t)), c[1] + 0.6 * math.sin(math.radians(30 + 60 * t))) for t in range(6)], zb - 0.5, ZF(kmin) - SLAB)
+
+# walking surfaces for the stairs: the treads are only drawn; a character walks up a smooth invisible ramp
+# (a helicoid for the spirals) that the game imports as collision only (the -colonly suffix)
+def ramp_quads(level, quads, th=0.08):
+    V, F = _acc(level, 'ramp', 'Stairs', 'only')
+    for q in quads:
+        b = len(V); V += [tuple(p) for p in q] + [(p[0], p[1], p[2] - th) for p in q]
+        F.append((b, b + 1, b + 2, b + 3)); F.append((b + 7, b + 6, b + 5, b + 4))
+def helix(level, cx, cy, z0, turns, r0, r1, seg=32):
+    qs = []
+    for i in range(int(seg * turns)):
+        a0 = 2 * math.pi * i / seg; a1 = 2 * math.pi * (i + 1) / seg
+        za, zb = z0 + SH * i / seg, z0 + SH * (i + 1) / seg
+        qs.append([(cx + r0 * math.cos(a0), cy + r0 * math.sin(a0), za), (cx + r1 * math.cos(a0), cy + r1 * math.sin(a0), za),
+                   (cx + r1 * math.cos(a1), cy + r1 * math.sin(a1), zb), (cx + r0 * math.cos(a1), cy + r0 * math.sin(a1), zb)])
+    ramp_quads(level, qs)
+# spiral stairs: one full turn per storey, the whole height of the stack
+def wedge(level, a0, a1, r0, r1, cx, cy, z0, z1, m='Stairs'):
+    pts = [(cx + r0 * math.cos(a0), cy + r0 * math.sin(a0)), (cx + r1 * math.cos(a0), cy + r1 * math.sin(a0)),
+           (cx + r1 * math.cos(a1), cy + r1 * math.sin(a1)), (cx + r0 * math.cos(a1), cy + r0 * math.sin(a1))]
+    prism(level, 'stairs', m, pts, z0, z1, col=False)
+for cp in COMPOUNDS:     # private stairs: tighter, one turn per storey, only inside the compound
+    cx, cy = CELLS[cp['cell']]; n = 16
+    for k in range(cp['k0'], cp['k1']):
+        for s in range(n):
+            a0 = 2 * math.pi * s / n; a1 = 2 * math.pi * (s + 1.08) / n; zt = ZF(k) + SH * (s + 1) / n
+            wedge(L(k), a0, a1, 0.25, RC - 0.12, cx, cy, zt - 0.18, zt, 'PrivStairs')
+    for k in range(cp['k0'], cp['k1'] + 1):     # where a street crosses the hexagon, a partition keeps the stair private
+        for t in range(6):
+            if ttype(cp['cell'], t, k) != 'road': continue
+            a, b = hv((cx, cy), t), hv((cx, cy), t + 1); f_ = (RC + 0.12) / R
+            owall(L(k), 'stairwell', 'Wall', (cx + (a[0] - cx) * f_, cy + (a[1] - cy) * f_), (cx + (b[0] - cx) * f_, cy + (b[1] - cy) * f_), ZF(k), SH, (), 0.15)
+    for k in range(cp['k0'], cp['k1']): helix(L(k), cx, cy, ZF(k), 1, 0.25, RC - 0.12)
+    prism(L(cp['k0']), 'stairs', 'PrivStairs', [(cx + 0.24 * math.cos(math.radians(60 * t)), cy + 0.24 * math.sin(math.radians(60 * t))) for t in range(6)], ZF(cp['k0']), ZF(cp['k1']) + 1.1)
+for cell, (k0, k1) in STAIR_SPANS.items():
+    cx, cy = CELLS[cell]; n = 20
+    for k in range(k0, k1):
+        for s in range(n):
+            a0 = 2 * math.pi * s / n; a1 = 2 * math.pi * (s + 1.08) / n; zt = ZF(k) + SH * (s + 1) / n
+            wedge(L(k), a0, a1, 0.35, RH - 0.15, cx, cy, zt - 0.2, zt)
+    prism(L(k0), 'stairs', 'Stairs', [(cx + 0.33 * math.cos(math.radians(60 * t)), cy + 0.33 * math.sin(math.radians(60 * t))) for t in range(6)], ZF(k0), ZF(k1) + 1.2)
+    for k in range(k0, k1): helix(L(k), cx, cy, ZF(k), 1, 0.35, RH - 0.15)
+    for k in range(k0, k1 + 1):
+        if any(walkable(ttype(cell, t, k)) for t in range(6)): continue
+        for t in range(6):
+            p, q = hv((cx, cy), t), hv((cx, cy), t + 1)
+            p = (cx + (p[0] - cx) * (RH + 0.2) / R, cy + (p[1] - cy) * (RH + 0.2) / R); q = (cx + (q[0] - cx) * (RH + 0.2) / R, cy + (q[1] - cy) * (RH + 0.2) / R)
+            ops = [DOOR(math.dist(p, q), 1.4)] if (k == 0 and t in (2, 5)) else []
+            owall(L(k), 'stairwell', 'Wall', p, q, ZF(k), SH, ops, 0.2)
+
+# ------------------------------------------------------------------ furniture by room function (also the cover)
+def room_frame(n):
+    cell, r, k = n; c = CELLS[cell]; v = hv(c, 2 * r + 1)
+    ux, uy = (v[0] - c[0]) / R, (v[1] - c[1]) / R
+    return c, (ux, uy), (-uy, ux), ZF(k)
+PROPS = defaultdict(list)      # what stands in each room, in its own frame, so the staff can be placed clear of it
+def put(n, u0, u1, w0, w1, h, m='Prop'):
+    PROPS[n].append(('box', min(u0, u1), max(u0, u1), min(w0, w1), max(w0, w1)))
+    c, (ux, uy), (wx, wy), z = room_frame(n)
+    pts = [(c[0] + ux * u + wx * w, c[1] + uy * u + wy * w) for u, w in ((u0, w0), (u1, w0), (u1, w1), (u0, w1))]
+    prism(L(n[2]), 'prop', m, pts, z, z + h)
+# back stairs: a straight flight in a strip along the outer wall, through a slot in the floor above, with a rail round the slot
+for ld in LADDERS:
+    a, b, a2, b2 = strip_pts(ld['cell'], ld['t']); z0 = ZF(ld['k0']); ns = 14
+    def at(u, w): return (a[0] + (b[0] - a[0]) * u + (a2[0] - a[0]) * w, a[1] + (b[1] - a[1]) * u + (a2[1] - a[1]) * w)
+    for i in range(ns):
+        u0 = 0.15 + 0.7 * i / ns; u1 = 0.15 + 0.7 * (i + 1) / ns; zt = z0 + SH * (i + 1) / ns
+        prism(L(ld['k0']), 'stairs', 'Stairs', [at(u0, 0.15), at(u1, 0.15), at(u1, 0.9), at(u0, 0.9)], zt - 0.2, zt, col=False)
+    ramp_quads(L(ld['k0']), [[(*at(0.15, 0.15), z0), (*at(0.85, 0.15), z0 + SH), (*at(0.85, 0.9), z0 + SH), (*at(0.15, 0.9), z0)]])
+    owall(L(ld['k1']), 'railing', 'Railing', a2, b2, ZF(ld['k1']), 1.1, [(math.dist(a2, b2) * 0.86, 1.4, 0.0, 9.0)], 0.12)
+AIR_KIT = defaultdict(lambda: dict(scrubbers=[], stacks=[], tanks=[]))
+# size the plants from the people they serve: with any one plant down, the other two carry the peak load
+O2_PP, CO2_PP, PEAK, VISIT = 0.84, 1.0, 1.3, 0.10        # kg/person/day (NASA planning figures); heavy work and crowds; metro visitors
+def beds(n): return (8 if len(room_tris(n)) == 2 else 4) if FUNC[n] == 'dorm' else 0
+_homes = sum(1 for n in ROOMS if FUNC[n] == 'living'); _beds = sum(beds(n) for n in ROOMS)
+POP = round((2 * _homes + _beds) * (1 + VISIT))
+NEED_SCRUB = math.ceil(POP * CO2_PP * PEAK / (len(AIR) - 1) / SCRUB_KG)     # per plant
+NEED_STACK = math.ceil(POP * O2_PP * PEAK / (len(AIR) - 1) / STACK_KG)
+LEFT = {ci: dict(scrub=NEED_SCRUB, stack=NEED_STACK) for ci in AIR}
+print('sizing: population', POP, 'per plant', NEED_SCRUB, 'scrubbers', NEED_STACK, 'stacks')
+def floor_what(n):
+    ci = COMP_ROOM.get(n)
+    if ci is None or n in ANNEX: return None
+    cp = COMPOUNDS[ci]; return cp['floors'][n[2] - cp['k0']][1]
+def tank(n, u, w, r, h, m='Glass'):
+    PROPS[n].append(('disc', u, w, r))
+    c, (ux, uy), (wx, wy), z = room_frame(n); x, y = c[0] + ux * u + wx * w, c[1] + uy * u + wy * w
+    prism(L(n[2]), 'prop', m, [(x + r * math.cos(a * math.pi / 4), y + r * math.sin(a * math.pi / 4)) for a in range(8)], z, z + h)
+    return x, y, z
+def room_pt(n, u, w):
+    c, (ux, uy), (wx, wy), z = room_frame(n); return c[0] + ux * u + wx * w, c[1] + uy * u + wy * w, z
+for n in ROOMS:
+    f = FUNC[n]; tris = room_tris(n)
+    if f == 'alley': continue
+    ci = COMP_ROOM.get(n); what = floor_what(n)
+    if ci is not None and COMPOUNDS[ci].get('air') and what in ('CO2 scrubbers', 'electrolysers, O2 tanks'):
+        kit = AIR_KIT[ci]
+        if what == 'CO2 scrubbers':      # skids: up to four in a full room, one in a half room, as many as the plant needs
+            spots = ((2.0, -2.5), (2.0, 1.1), (3.6, -1.6), (3.6, 0.3)) if len(tris) == 2 else ((3.2, -0.7),)
+            spots = spots[:LEFT[ci]['scrub']]; LEFT[ci]['scrub'] -= len(spots)
+            if not spots: put(n, 2.2, 3.4, -1.8, 1.8, 1.4); continue      # spares and filter cartridges
+            for u, w in spots:
+                put(n, u, u + 1.3, w, w + 1.4, 2.4, 'Machine'); put(n, u + 0.2, u + 1.1, w + 0.2, w + 1.2, 2.9, 'Pipes')
+                kit['scrubbers'].append(room_pt(n, u + 0.65, w + 0.7))
+        else:                            # two electrolyser stacks and, in the first room of the floor, the LOX reserve tank
+            spots = ((2.1, -2.2), (2.1, 1.0)) if len(tris) == 2 else ((3.0, -0.6),)
+            spots = spots[:LEFT[ci]['stack']]; LEFT[ci]['stack'] -= len(spots)
+            for u, w in spots:
+                put(n, u, u + 1.6, w, w + 1.2, 2.0, 'Machine'); kit['stacks'].append(room_pt(n, u + 0.8, w + 0.6))
+            if len(tris) == 2 and not kit['tanks']:
+                kit['tanks'].append(tank(n, 4.3, 0.0, 0.95, 3.1))
+        continue
+    if len(tris) < 2:
+        x, y, z = room_centroid(*n)
+        prism(L(n[2]), 'prop', 'Prop', [(x - 0.5, y - 0.5), (x + 0.5, y - 0.5), (x + 0.5, y + 0.5), (x - 0.5, y + 0.5)], z, z + 0.9)
+        continue
+    if f == 'living':
+        put(n, 3.4, 5.0, 0.6, 2.2, 0.55); put(n, 1.9, 3.4, -2.5, -1.85, 0.9); put(n, 2.5, 3.3, 0.2, 1.0, 0.75)
+    elif f == 'food':
+        put(n, 3.9, 4.5, -2.4, 2.4, 1.05, 'Counter'); put(n, 4.6, 5.0, -1.6, 1.6, 1.0, 'Counter')
+        for w in (-2.3, -0.4, 1.5):
+            put(n, 2.0, 2.8, w, w + 0.8, 0.75, 'Table')
+    elif f == 'shop':
+        put(n, 2.2, 4.6, 1.8, 2.25, 2.0); put(n, 2.2, 4.6, -2.25, -1.8, 2.0); put(n, 1.9, 2.3, -0.8, 0.8, 1.0, 'Counter')
+    elif f in ('work', 'server'):
+        if f == 'server':
+            for w in (-2.2, -0.6, 1.0):
+                put(n, 2.2, 4.6, w, w + 0.7, 2.3, 'Glass')
+        else:
+            put(n, 2.0, 4.6, -2.6, -1.8, 0.95); put(n, 2.6, 3.8, 1.0, 2.2, 1.5, 'Machine'); put(n, 4.2, 4.8, -0.8, 0.8, 1.8)
+    elif f == 'office':
+        for u in (2.0, 3.6):
+            put(n, u, u + 0.8, -1.8, -0.4, 0.78); put(n, u, u + 0.8, 0.4, 1.8, 0.78)
+    elif f == 'clinic':
+        put(n, 3.6, 5.0, -2.0, -1.0, 0.7); put(n, 3.6, 5.0, 0.6, 1.6, 0.7); put(n, 1.9, 2.3, -0.8, 0.8, 1.0, 'Counter')
+    elif f == 'dorm':      # four double bunks and a locker wall: eight beds
+        for u0 in (2.0, 3.5):
+            put(n, u0, u0 + 0.9, -2.6 + (u0 - 2.0) * 0.13, -0.6, 1.7, 'Bunk'); put(n, u0, u0 + 0.9, 0.6, 2.6 - (u0 - 2.0) * 0.13, 1.7, 'Bunk')
+        put(n, 4.9, 5.3, -0.7, 0.7, 1.9)
+    elif f == 'farm' and floor_what(n) == 'fish tanks':     # two big round tanks and a feed bench
+        if len(tris) == 2:
+            tank(n, 2.9, -1.3, 1.05, 1.3, 'Vat'); tank(n, 2.9, 1.3, 1.05, 1.3, 'Vat'); put(n, 4.6, 5.1, -1.0, 1.0, 0.9)
+        else: tank(n, 3.2, 0.0, 0.9, 1.3, 'Vat')
+    elif f == 'farm':      # rows of vats or racks
+        for u0 in (2.1, 3.6):
+            for w in (-2.3, -0.7, 0.9):
+                put(n, u0, u0 + 0.8, w, w + 1.2, 1.6, 'Vat')
+    elif f == 'plant':     # big machines and pipe runs
+        put(n, 2.0, 4.5, -2.4, -0.5, 2.6, 'Machine'); put(n, 2.0, 4.5, 0.6, 1.1, 2.9, 'Pipes'); put(n, 2.4, 3.6, 1.5, 2.6, 1.8, 'Machine')
+    elif f == 'leisure':   # tables and a bar
+        for u0, w in ((2.2, -2.0), (2.2, 1.2), (3.8, -0.4)):
+            put(n, u0, u0 + 0.8, w, w + 0.8, 0.75, 'Table')
+        put(n, 4.8, 5.2, -1.0, 1.0, 1.05, 'Counter')
+# street and plaza dressing: stalls along the avenues, benches and planters in the plazas
+for n in STREETS:
+    x, y = tri_centroid(n[1], n[2]); z = ZF(n[3])
+    if ttype(n[1], n[2], n[3]) == 'plaza':
+        if random.random() < 0.35: prism(L(n[3]), 'prop', 'Planter', [(x + 0.7 * math.cos(a * math.pi / 3), y + 0.7 * math.sin(a * math.pi / 3)) for a in range(6)], z, z + 0.7)
+        elif random.random() < 0.3: prism(L(n[3]), 'prop', 'Table', [(x - 1.0, y - 0.25), (x + 1.0, y - 0.25), (x + 1.0, y + 0.25), (x - 1.0, y + 0.25)], z, z + 0.45)
+    elif random.random() < 0.12:
+        prism(L(n[3]), 'prop', 'Counter', [(x - 0.6, y - 0.6), (x + 0.6, y - 0.6), (x + 0.6, y + 0.6), (x - 0.6, y + 0.6)], z, z + 1.1)
+
+
+# ------------------------------------------------------------------ the metro tube and station, with gates onto the streets
+TX = 53.5
+def rect_minus(x0, x1, y0, y1, holes):
+    xs = sorted({x0, x1, *[min(max(h[0], x0), x1) for h in holes], *[min(max(h[1], x0), x1) for h in holes]})
+    ys = sorted({y0, y1, *[min(max(h[2], y0), y1) for h in holes], *[min(max(h[3], y0), y1) for h in holes]})
+    out = []
+    for i in range(len(xs) - 1):
+        for j in range(len(ys) - 1):
+            cx_, cy_ = (xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2
+            if not any(h[0] < cx_ < h[1] and h[2] < cy_ < h[3] for h in holes): out.append((xs[i], xs[i + 1], ys[j], ys[j + 1]))
+    return out
+HOLES = [(CELLS[c][0] - 2.7, CELLS[c][0] + 2.7, CELLS[c][1] - 2.7, CELLS[c][1] + 2.7) for c in EXITS]
+for x0, x1, y0, y1 in rect_minus(-TX, TX, -TUBE_Y - 0.4, TUBE_Y + 0.4, HOLES):
+    box('Metro', 'tuberoof', 'Tube', x0, x1, y0, y1, TUBE_Z1, TUBE_Z1 + 0.5)
+    box('Metro', 'tube', 'Tube', x0, x1, y0, y1, TUBE_Z0 - 0.5, TUBE_Z0)
+# merge the gate spans and cut them into the north wall, with a landing out to the street
+spans = sorted((max(a, PLAT[0] + 0.5), min(b, PLAT[1] - 0.5)) for a, b, n in STATION_GATES)
+merged = []
+for a, b in spans:
+    if merged and a <= merged[-1][1] + 0.5: merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+    else: merged.append((a, b))
+GATES = merged
+wN = TUBE_Y + 0.2
+ops = [((a + b) / 2 + TX, b - a, TUBE_Z0 + 2.0 + 0.0 - TUBE_Z0, 2.0 + 2.8) for a, b in GATES]   # openings from the platform (z 0) to 2.8 m
+owall('Metro', 'tube', 'Tube', (-TX, wN), (TX, wN), TUBE_Z0, TUBE_Z1 - TUBE_Z0, [(c, w, 2.0, 4.8) for c, w, _, _ in ops], 0.4)
+box('Metro', 'tube', 'Tube', -TX, TX, -wN - 0.2, -wN + 0.2, TUBE_Z0, TUBE_Z1)
+for a, b in GATES:
+    box('Metro', 'platform', 'Street', a, b, wN - 0.2, 10.0, -SLAB - 0.02, -0.02)                       # landing to the street
+for x0, x1, y0, y1 in rect_minus(*PLAT, HOLES):
+    box('Metro', 'platform', 'Platform', x0, x1, y0, y1, TUBE_Z0, 0.0)
+box('Metro', 'platform', 'Stairs', PLAT[0], PLAT[1], PLAT[2], PLAT[2] + 0.3, -0.02, 0.02, col=False)
+for k, y in enumerate((-4.6, -2.4)):
+    box('Metro', 'track', 'Rail', -TX, TX, y - 0.06, y + 0.06, TUBE_Z0, TUBE_Z0 + 0.15, col=False)
+box('Metro', 'track', 'Prop', -22.0, 2.0, -5.6, -1.4, TUBE_Z0 + 0.15, TUBE_Z0 + 3.8)
+for sx in (-1, 1):
+    x = sx * TX
+    box('Metro', 'bulkhead', 'Bulkhead', x - 0.6, x + 0.6, -TUBE_Y, TUBE_Y, TUBE_Z0, TUBE_Z1)
+    box('Metro', 'bulkhead', 'Bulkhead', x - 0.9, x + 0.9, -TUBE_Y - 0.6, -TUBE_Y + 0.6, TUBE_Z0, TUBE_Z1 + 0.6)
+    box('Metro', 'bulkhead', 'Bulkhead', x - 0.9, x + 0.9, TUBE_Y - 0.6, TUBE_Y + 0.6, TUBE_Z0, TUBE_Z1 + 0.6)
+
+# ------------------------------------------------------------------ bridges over the light wells
+for vc, d, k, ma, mb in BRIDGES:
+    obox(L(k), 'bridge', 'Bridge', ma, mb, 1.4, ZF(k) - 0.25, ZF(k))
+    dx, dy = mb[0] - ma[0], mb[1] - ma[1]; Ln = math.hypot(dx, dy); nx, ny = -dy / Ln * 0.7, dx / Ln * 0.7
+    for s in (1, -1):
+        obox(L(k), 'bridge', 'Bridge', (ma[0] + s * nx, ma[1] + s * ny), (mb[0] + s * nx, mb[1] + s * ny), 0.05, ZF(k), ZF(k) + 1.0, col=False)
+
+# ------------------------------------------------------------------ liner (single-sided, faces into the pocket)
+def liner():
+    NT, NP = 128, 64
+    bm = bmesh.new()
+    def pt(th, ph):
+        s = 1 + (0.018 * math.sin(3 * th + 1.3) * math.cos(2 * ph) + 0.012 * math.sin(7 * th) * math.sin(3 * ph + 0.5)) * math.cos(ph) ** 2
+        return (A * math.cos(ph) * math.cos(th) * s, B * math.cos(ph) * math.sin(th) * s, ZC + C * math.sin(ph) * s)
+    rings = [[bm.verts.new(pt(2 * math.pi * i / NT, -math.pi / 2 + math.pi * j / NP)) for i in range(NT)] for j in range(1, NP)]
+    bot = bm.verts.new((0, 0, ZC - C)); top = bm.verts.new((0, 0, ZC + C))
+    for j in range(len(rings) - 1):
+        for i in range(NT):
+            bm.faces.new((rings[j][i], rings[j][(i + 1) % NT], rings[j + 1][(i + 1) % NT], rings[j + 1][i]))
+    for i in range(NT):
+        bm.faces.new((rings[0][(i + 1) % NT], rings[0][i], bot)); bm.faces.new((rings[-1][i], rings[-1][(i + 1) % NT], top))
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces)); bmesh.ops.reverse_faces(bm, faces=list(bm.faces))
+    me = bpy.data.meshes.new('PocketLiner-col'); bm.to_mesh(me); bm.free()
+    for p in me.polygons: p.use_smooth = True
+    me.materials.append(MATS['Liner'])
+    o = bpy.data.objects.new('PocketLiner-col', me); o['level'] = 'Liner'; o['kind'] = 'liner'
+    o['note'] = 'insulating concrete liner: single-sided, faces into the pocket; the ice is behind it'
+    return o
+
+# ------------------------------------------------------------------ write the accumulated meshes
+C_LEVEL = bpy.data.collections.new('Level'); scene.collection.children.link(C_LEVEL)
+C_PLAY = bpy.data.collections.new('Gameplay'); scene.collection.children.link(C_PLAY)
+C_LAB = bpy.data.collections.new('Labels'); scene.collection.children.link(C_LAB)
+ALL = []
+lo = liner(); C_LEVEL.objects.link(lo); ALL.append(lo)
+for (level, kind, m, col), (V, F) in ACC.items():
+    name = f'{level}_{kind}_{m}' + ('-colonly' if col == 'only' else '-col' if col else '_detail')
+    me = bpy.data.meshes.new(name); me.from_pydata(V, [], F); me.validate(); me.update()
+    me.materials.append(MATS[m])
+    o = bpy.data.objects.new(name, me); o['level'] = level; o['kind'] = kind
+    if col == 'only': o.hide_render = True; o.display_type = 'WIRE'
+    C_LEVEL.objects.link(o); ALL.append(o)
+print('level meshes', len(ACC) + 1, 'faces', sum(len(f) for v, f in ACC.values()))
+
+# ------------------------------------------------------------------ gameplay markers on the door graph
+def tagp(o, level, kind):
+    o['level'] = level; o['kind'] = kind; C_PLAY.objects.link(o); ALL.append(o); return o
+def cyl(name, x, y, z, r, h, m, level, kind, segs=12):
+    bm = bmesh.new(); bmesh.ops.create_cone(bm, cap_ends=True, segments=segs, radius1=r, radius2=r, depth=h)
+    for v in bm.verts: v.co.z += h / 2
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free(); me.materials.append(MATS[m])
+    o = bpy.data.objects.new(name, me); o.location = (x, y, z); return tagp(o, level, kind)
+def octa(name, x, y, z, s, m, level, kind):
+    bm = bmesh.new()
+    vs = [bm.verts.new(v) for v in ((s, 0, 0), (-s, 0, 0), (0, s, 0), (0, -s, 0), (0, 0, s * 1.4), (0, 0, -s * 1.4))]
+    for a, b, c in ((0, 2, 4), (2, 1, 4), (1, 3, 4), (3, 0, 4), (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5)): bm.faces.new((vs[a], vs[b], vs[c]))
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free(); me.materials.append(MATS[m])
+    o = bpy.data.objects.new(name, me); o.location = (x, y, z); return tagp(o, level, kind)
+def guard(name, x, y, z, level, role, squad):
+    o = cyl(name, x, y, z, 0.35, 1.8, 'Guard', level, 'guard'); o['role'] = role; o['squad'] = squad
+    cyl(name + '_head', x, y, z + 1.8, 0.22, 0.32, 'Guard', level, 'guard')
+def empty(name, x, y, z, level, kind, **props):
+    e = bpy.data.objects.new(name, None); e.location = (x, y, z); e.empty_display_size = 0.5
+    for k_, v_ in props.items(): e[k_] = v_
+    return tagp(e, level, kind)
+
+USED = set(SPECIAL)
+PLAT_ROOT = find('PLATFORM')
+def room_near(x, y, k, func=None, public=None, comp=False):
+    pool = [n for n in ROOMS if n[2] == k and n not in USED and n[0] not in STAIRS and find(n) == PLAT_ROOT and (comp or n not in COMP_ROOM) and FUNC[n] != 'alley'
+            and (func is None or FUNC[n] in func) and (public is None or bool(PUBLIC_ADJ[n]) == public)]
+    return min(pool, key=lambda n: (node_pos(n)[0] - x) ** 2 + (node_pos(n)[1] - y) ** 2)
+def street_near(x, y, k, plaza=None):
+    pool = [n for n in STREETS if n[3] == k and find(n) == PLAT_ROOT and (plaza is None or (ttype(n[1], n[2], k) == 'plaza') == plaza)]
+    return min(pool, key=lambda n: (node_pos(n)[0] - x) ** 2 + (node_pos(n)[1] - y) ** 2)
+def edge_point(e, frm):
+    kind, data = e[2], e[3]
+    if kind in ('open', 'door', 'front'): return [(data[2][0], data[2][1], ZF(data[1]))]
+    if kind == 'bridge': vc, d, k, ma, mb = data; return [(ma[0], ma[1], ZF(k)), (mb[0], mb[1], ZF(k))] if frm == e[0] else [(mb[0], mb[1], ZF(k)), (ma[0], ma[1], ZF(k))]
+    if kind == 'stair': cell = data[0]; cx, cy = CELLS[cell]; return [(cx + 0.8, cy, node_pos(frm)[2])]
+    if kind == 'cstair': cx, cy = CELLS[data[0]]; return [(cx + 0.6, cy, node_pos(frm)[2])]
+    if kind == 'ladder': x_, y_ = tri_centroid(data[0], data[1]); return [(x_, y_, node_pos(frm)[2])]
+    if kind == 'gate': return [(data[0], TUBE_Y + 0.2, 0.0)]
+    if kind == 'exit': cell = data[0]; cx, cy = CELLS[cell]; return [(cx, cy, 0.0 if frm == 'PLATFORM' else ZF(data[1]))]
+    return []
+def route(a, b, allow=lambda n: True):
+    prev = {a: None}; q = deque([a])
+    while q:
+        u = q.popleft()
+        if u == b: break
+        for v, e in ADJ[u]:
+            if v in prev or not allow(v): continue
+            prev[v] = (u, e); q.append(v)
+    if b not in prev: return None
+    pts = [node_pos(b)]; u = b
+    while prev[u]:
+        p, e = prev[u]; pts = edge_point(e, p) + pts; pts.insert(0, node_pos(p)); u = p
+    out = []
+    for p in pts:
+        if not out or math.dist(out[-1], p) > 0.05: out.append(p)
+    return out
+def same_level(k): return lambda n: n != 'PLATFORM' and (n[3] if n[0] == 'S' else n[2]) == k
+
+ROUTES = []
+def patrol(name, pts, level, squad, guards, loop=False):
+    ROUTES.append(dict(name=name, level=level, squad=squad, pts=[list(p) for p in pts], loop=loop))
+    for i, (x, y, z) in enumerate(pts):
+        empty(f'{name}_WP{i + 1:02d}', x, y, z, level, 'waypoint', squad=squad, order=i + 1, loop=loop)
+    for i, (p, q) in enumerate(zip(pts, pts[1:])):
+        if abs(p[2] - q[2]) > 0.1: continue
+        Ln = math.dist(p[:2], q[:2])
+        if Ln < 0.05: continue
+        nx, ny = -(q[1] - p[1]) / Ln * 0.2, (q[0] - p[0]) / Ln * 0.2
+        bm = bmesh.new()
+        vs = [bm.verts.new((p[0] - nx, p[1] - ny, p[2] + 0.05)), bm.verts.new((q[0] - nx, q[1] - ny, q[2] + 0.05)),
+              bm.verts.new((q[0] + nx, q[1] + ny, q[2] + 0.05)), bm.verts.new((p[0] + nx, p[1] + ny, p[2] + 0.05))]
+        bm.faces.new(vs); me = bpy.data.meshes.new(f'{name}_line{i}'); bm.to_mesh(me); bm.free(); me.materials.append(MATS['PatrolLine'])
+        tagp(bpy.data.objects.new(f'{name}_line{i}', me), level, 'route')
+    seg = [math.dist(p, q) for p, q in zip(pts, pts[1:])]; total = sum(seg)
+    for g in range(guards):
+        d = total * (g + 0.5) / guards
+        for (p, q), Ls in zip(zip(pts, pts[1:]), seg):
+            if d <= Ls and Ls > 0:
+                t = d / Ls; guard(f'Guard_{squad}_{g + 1:02d}', p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t, level, 'patrol', squad); break
+            d -= Ls
+
+# player start on the platform, west end
+cyl('PlayerStart', -28.0, 3.0, 0.0, 0.5, 0.2, 'PlayerStart', 'Metro', 'player_start', 3)
+empty('PlayerStart_Spawn', -28.0, 3.0, 0.0, 'Metro', 'player_start')
+# police: a pair at the street gates, a beat pair on the platform, a desk pair in an office above the east exit
+gx = [((a + b) / 2) for a, b in GATES] or [0.0]
+guard('Guard_Police_Gate1', gx[0] - 1.2, TUBE_Y - 0.8, 0.0, 'Metro', 'post', 'Police')
+guard('Guard_Police_Gate2', gx[-1] + 1.2, TUBE_Y - 0.8, 0.0, 'Metro', 'post', 'Police')
+east_exit = max(EXITS, key=lambda c: CELLS[c][0])
+kd = min(k for k in LEVELS_OF[east_exit] if k >= 2)
+desk = room_near(CELLS[east_exit][0], CELLS[east_exit][1] + 6, kd); USED.add(desk); FUNC_NOTE = {desk: 'police desk'}
+dx, dy, dz = node_pos(desk)
+guard('Guard_Police_Desk1', dx - 0.8, dy, dz, L(kd), 'post', 'Police'); guard('Guard_Police_Desk2', dx + 0.8, dy, dz, L(kd), 'post', 'Police')
+
+# the bidder and the crew boss, level +4
+bx, by, bz = node_pos(BIDDER)
+octa('Objective_Bidder', bx, by, bz + 1.6, 0.45, 'Objective', L(KB), 'objective')['objective'] = 'Katabatic bidder: eliminate'
+hq_room = next((n for n, e in ADJ[BIDDER] if n != 'PLATFORM' and n[0] != 'S' and n[2] == KB and n not in USED and n not in COMP_ROOM), BIDDER); USED.add(hq_room)
+hx, hy, hz = node_pos(hq_room)
+o = cyl('HQ_CrewBoss', hx + 0.8, hy, hz, 0.45, 0.9, 'HQ', L(KB), 'hq', 4); o['role'] = 'radio hub: every report and check-in goes here'
+cyl('HQ_CrewBoss_antenna', hx + 0.8, hy, hz + 0.9, 0.05, 1.1, 'HQ', L(KB), 'hq', 6)
+dg = 0
+for n, e in ADJ[BIDDER]:
+    if dg >= 2: break
+    for p in edge_point(e, BIDDER):
+        guard(f'Guard_CrewA_Door{dg + 1}', p[0], p[1], p[2], L(KB), 'post', 'CrewA'); dg += 1; break
+# crew A office patrol: out from the boss's room along the nearest street and back
+st4 = street_near(bx, by, KB)
+r_office = route(hq_room, st4, same_level(KB)) or [node_pos(hq_room), node_pos(st4)]
+far = max((n for n in STREETS if n[3] == KB and find(n) == PLAT_ROOT and math.dist(node_pos(n)[:2], node_pos(st4)[:2]) < 22), key=lambda n: math.dist(node_pos(n)[:2], node_pos(st4)[:2]))
+r2 = route(st4, far, same_level(KB)) or []
+patrol('Patrol_CrewA_Office', r_office + r2[1:], L(KB), 'CrewA', 3)
+# lookout on a roof terrace near the top
+best = None
+for cell, t, k in TERRACE_DOORS:
+    n = neighbour(cell, t)
+    x_, y_ = tri_centroid(n, (t + 3) % 6)
+    score = k * 10 - math.dist((x_, y_), (bx, by)) * 0.3
+    if best is None or score > best[0]: best = (score, x_, y_, k)
+if best is None: best = (0, bx, by + 3, KB + 1)
+_, lx, ly, lk = best
+guard('Guard_CrewA_Lookout', lx, ly, ZF(lk), L(lk), 'post', 'CrewA')
+# the mainframe, level -4
+mx, my, mz = node_pos(MAINFRAME)
+octa('Objective_Mainframe', mx, my, mz + 1.6, 0.45, 'Objective', L(KM), 'objective')['objective'] = 'Mainframe: data'
+for i, (ox, oy) in enumerate(((-1.4, 0.6), (1.4, -0.6))):
+    guard(f'Guard_CrewA_Mainframe{i + 1}', mx + ox, my + oy, mz, L(KM), 'post', 'CrewA')
+# crew B: round the market court and out along the avenue, level -2
+mc = [c for c, v in PLAZAS.items() if v[2] == 'MARKET COURT']
+mcx = sum(CELLS[c][0] for c in mc) / len(mc); mcy = sum(CELLS[c][1] for c in mc) / len(mc)
+a_ = street_near(mcx - 8, mcy, -2, plaza=True); b_ = street_near(mcx + 30, mcy - 6, -2, plaza=False)
+r_mk = route(a_, b_, same_level(-2)) or route(a_, b_)
+patrol('Patrol_CrewB_Market', r_mk, L(-2), 'CrewB', 4)
+# contact spots (one used per run)
+def contact(name, n, who):
+    x, y, z = node_pos(n); USED.add(n)
+    o = cyl(name, x, y, z, 0.4, 1.7, 'Contact', L(n[2]), 'contact_spot'); o['contact'] = who
+    cyl(name + '_ring', x, y, z + 0.01, 0.9, 0.05, 'Civilian', L(n[2]), 'contact_spot', 24)
+contact('ContactSpot_InfoBroker', room_near(-12.0, 14.0, 0, func=('food',), comp=True), 'Info broker (noodle bar on the station plaza, level 0)')
+contact('ContactSpot_Fixer', room_near(-24.0, -22.0, 2, func=('living',)), 'Fixer (flat, level +2)')
+contact('ContactSpot_Medic', CLINIC, 'Medic (street clinic, level -2)')
+# civilians: diners and shoppers, people in the plazas and streets, residents at home, travellers
+civ = 0
+def civ_at(x, y, z, level, role='awake'):
+    global civ
+    civ += 1; o = cyl(f'Civilian_{civ:02d}', x, y, z, 0.3, 1.7, 'Civilian', level, 'civilian'); o['role'] = role
+pool = [n for n in ROOMS if n not in USED and n[0] not in STAIRS and find(n) == PLAT_ROOT]
+random.shuffle(pool)
+for f, cnt in ((('food',), 10), (('shop',), 5), (('living',), 6), (('work',), 3), (('leisure',), 4), (('farm', 'plant'), 3)):
+    for n in [n for n in pool if FUNC[n] in f][:cnt]:
+        x, y, z = node_pos(n); civ_at(x - 0.6, y + 0.4, z, L(n[2]))
+for n in [n for n in pool if FUNC[n] == 'dorm'][:10]:      # off-shift workers asleep in the bunks: they wake to noise
+    x, y, z = node_pos(n); civ_at(x + 0.5, y - 0.3, z, L(n[2]), 'asleep (off shift)')
+sp = [n for n in STREETS if find(n) == PLAT_ROOT]; random.shuffle(sp)
+for n in [n for n in sp if ttype(n[1], n[2], n[3]) == 'plaza'][:8] + [n for n in sp if ttype(n[1], n[2], n[3]) == 'road'][:6]:
+    x, y, z = node_pos(n); civ_at(x, y, z, L(n[3]))
+for x in (-12.0, 4.0, 20.0): civ_at(x, 4.0, 0.0, 'Metro')
+
+# ------------------------------------------------------------------ police: a beat team of two on every level, walking a loop of its streets
+def beat(k):
+    sts = [n for n in STREETS if n[3] == k and find(n) == PLAT_ROOT and ttype(n[1], n[2], k) == 'road']
+    if k == 0:
+        pts = [(-30.0, 0.2, 0.0), (30.0, 0.2, 0.0), (-30.0, 0.2, 0.0)]          # the station beat walks the platform
+    else:
+        if len(sts) < 3: print('no beat on', k, len(sts)); return
+        # walk only the biggest part of this level that is joined up on this level (the tube splits -1..+1 north and south)
+        seen = set(); parts = []
+        for st in sts:
+            if st in seen: continue
+            comp_ = {st}; q = deque([st])
+            while q:
+                u = q.popleft()
+                for v, e in ADJ[u]:
+                    if v not in comp_ and same_level(k)(v) and (v[0] == 'S' or v in ALLEYS): comp_.add(v); q.append(v)
+            seen |= comp_; parts.append([n for n in sts if n in comp_])
+        sts = max(parts, key=len)
+        Wn = [n for n in sts if node_pos(n)[0] < -8]; En = [n for n in sts if node_pos(n)[0] > 8]
+        if not Wn or not En: Wn = En = sts
+        def y(n): return node_pos(n)[1]
+        anchors = [max(Wn, key=y), min(Wn, key=y), min(En, key=y), max(En, key=y)]
+        pub_ = lambda n: same_level(k)(n) and (n[0] == 'S' or n in ALLEYS)
+        pts = []
+        for a, b in zip(anchors, anchors[1:] + anchors[:1]):
+            if a == b: continue
+            r = route(a, b, pub_) or route(a, b, same_level(k)) or []
+            pts += r if not pts else r[1:]
+        if len(pts) < 2: print('no beat route on', k, anchors); return
+    patrol(f'Patrol_Police_Beat_L{k:+d}' if k else 'Patrol_Police_Beat_L0', pts, L(k) if k else 'Metro', 'Police', 0, loop=True)
+    (x0, y0, z0), (x1, y1, _) = pts[0], pts[1]; Ln = math.hypot(x1 - x0, y1 - y0) or 1
+    nx, ny = -(y1 - y0) / Ln * 0.45, (x1 - x0) / Ln * 0.45
+    for i, sgn in enumerate((1, -1)):
+        guard(f'Guard_Police_Beat{k:+d}_{i + 1}', x0 + nx * sgn, y0 + ny * sgn, z0, L(k) if k else 'Metro', 'beat', 'Police')
+for k in range(KMIN, KMAX + 1): beat(k)
+
+# ------------------------------------------------------------------ staff posts: the people who are always (or in business hours) at work
+def in_tri(p, a, b, c):
+    def sd(p1, p2, p3): return (p1[0] - p3[0]) * (p2[1] - p3[1]) - (p2[0] - p3[0]) * (p1[1] - p3[1])
+    d1, d2, d3 = sd(p, a, b), sd(p, b, c), sd(p, c, a)
+    return not ((d1 < 0 or d2 < 0 or d3 < 0) and (d1 > 0 or d2 > 0 or d3 > 0))
+STAFF_ROLES = {'food': [('cook', (5.3, 0.0), 'always'), ('server', (3.3, 1.8), 'day')], 'shop': [('shopkeeper', (2.8, 0.0), 'day')],
+               'work': [('worker', (3.3, -1.3), 'day')], 'office': [('clerk', (2.4, -2.4), 'day')], 'clinic': [('medic', (2.9, 0.0), 'always')],
+               'leisure': [('bartender', (5.5, 0.0), 'always')], 'plant': [('plant operator', (3.0, 2.4), 'always')], 'farm': [('farm hand', (3.0, 2.4), 'always')]}
+def staff_spot(n, target, taken, clear=0.45):
+    cell, r, k = n; c, (ux, uy), (wx, wy), z = room_frame(n); rmin = max(1.3, rin(cell, k) + 0.6)
+    tris = [tri_pts(cell, t) for t in room_tris(n)]
+    def xy(u, w): return (c[0] + ux * u + wx * w, c[1] + uy * u + wy * w)
+    best = None
+    for i in range(20):
+        for j in range(26):
+            u, w = 1.2 + i * 0.25, -3.2 + j * 0.25; p = xy(u, w)
+            if math.dist(p, c) < rmin: continue
+            if not all(any(in_tri((p[0] + dx, p[1] + dy), *t) for t in tris) for dx, dy in ((0.4, 0), (-0.4, 0), (0, 0.4), (0, -0.4))): continue
+            bad = False
+            for pr in PROPS[n]:
+                if pr[0] == 'box' and pr[1] - clear < u < pr[2] + clear and pr[3] - clear < w < pr[4] + clear: bad = True; break
+                if pr[0] == 'disc' and math.hypot(u - pr[1], w - pr[2]) < pr[3] + clear: bad = True; break
+            if bad or any(math.dist(p, q) < 0.8 for q in taken): continue
+            d = (u - target[0]) ** 2 + (w - target[1]) ** 2
+            if best is None or d < best[0]: best = (d, p)
+    return best[1] if best else None
+STAFF = []
+done_floor = set()
+for n in ROOMS:
+    f = FUNC[n]
+    if f not in STAFF_ROLES or n in USED or find(n) != PLAT_ROOT: continue
+    if len(room_tris(n)) < 2 and not any(pr[0] == 'disc' for pr in PROPS[n]):     # a half room (a kiosk): keep clear of its prop block
+        c_, (ux_, uy_), (wx_, wy_), _ = room_frame(n); x_, y_, _ = room_centroid(*n)
+        PROPS[n].append(('disc', (x_ - c_[0]) * ux_ + (y_ - c_[1]) * uy_, (x_ - c_[0]) * wx_ + (y_ - c_[1]) * wy_, 0.75))
+    ci = COMP_ROOM.get(n); what = floor_what(n)
+    if f in ('plant', 'farm'):             # one operator per plant or farm floor
+        if (ci, n[2]) in done_floor: continue
+        done_floor.add((ci, n[2]))
+    taken = []
+    for role, target, shift in STAFF_ROLES[f]:
+        p = staff_spot(n, target, taken)
+        if not p: continue
+        taken.append(p); cx_, cy_, z = room_centroid(*n)
+        yaw = math.atan2(cy_ - p[1], cx_ - p[0]) if math.dist((cx_, cy_), p) > 0.5 else 0.0
+        label_ = role + (f' ({what})' if what and ci is not None else '')
+        STAFF.append((p[0], p[1], z, n, label_, shift, yaw, f))
+for i, (x, y, z, n, role, shift, yaw, f) in enumerate(STAFF):
+    o = cyl(f'Staff_{i + 1:03d}', x, y, z, 0.3, 1.7, 'Staff', L(n[2]), 'staff'); o['role'] = role; o['shift'] = shift; o['yaw'] = yaw; o['room'] = f
+print('staff posts', len(STAFF), dict(Counter(s[5] for s in STAFF)))
+
+assert all(v['scrub'] <= 0 and v['stack'] <= 0 for v in LEFT.values()), ('not enough plant floor space', LEFT)
+# life support: an empty per machine so the game can run the air (capacity, plant, and what breaks if it stops)
+for ci, kit in AIR_KIT.items():
+    cp = COMPOUNDS[ci]; tag = cp['air']
+    for i, (x, y, z) in enumerate(kit['scrubbers']):
+        empty(f'LS_{tag}_Scrubber_{i + 1:02d}', x, y, z + 1.2, L(round(z / SH)), 'life_support', unit='co2_scrubber', plant=tag, kg_co2_per_day=SCRUB_KG)
+    for i, (x, y, z) in enumerate(kit['stacks']):
+        empty(f'LS_{tag}_Electrolyser_{i + 1:02d}', x, y, z + 1.0, L(round(z / SH)), 'life_support', unit='electrolyser', plant=tag, kg_o2_per_day=STACK_KG, kw=STACK_KW)
+    for i, (x, y, z) in enumerate(kit['tanks']):
+        empty(f'LS_{tag}_LOXTank', x, y, z + 1.5, L(round(z / SH)), 'life_support', unit='lox_tank', plant=tag, tonnes_o2=LOX_T)
+
+# labels (renders only)
+def label(text, x, y, z, level, size=1.6):
+    cu = bpy.data.curves.new('lab', 'FONT'); cu.body = text; cu.size = size; cu.align_x = 'CENTER'; cu.align_y = 'CENTER'
+    o = bpy.data.objects.new('Label_' + text[:20], cu); o.location = (x, y, z + 0.15); cu.materials.append(MATS['Label'])
+    o['level'] = level; o['kind'] = 'label'; C_LAB.objects.link(o); ALL.append(o)
+label('STATION', 0.0, 4.6, 0.0, 'Metro', 1.8)
+label('BIDDER', bx, by + 2.2, bz, L(KB), 1.2)
+label('MAINFRAME', mx, my + 2.2, mz, L(KM), 1.2)
+label('CLINIC', node_pos(CLINIC)[0], node_pos(CLINIC)[1] + 2.0, ZF(-2), L(-2), 1.0)
+for name in ('STATION PLAZA', 'MARKET COURT', 'SKY PLAZA'):
+    cs = [c for c, v in PLAZAS.items() if v[2] == name]; k0 = PLAZAS[cs[0]][0]
+    x = sum(CELLS[c][0] for c in cs) / len(cs); y = sum(CELLS[c][1] for c in cs) / len(cs)
+    label(name, x, y, ZF(k0), L(k0), 1.6)
+
+# ------------------------------------------------------------------ stats for the sheet
+stats = dict(rooms=len(ROOMS), street_tiles=len(STREETS), reachable=comp[find('PLATFORM')], nodes=len(NODES), stairs=len(STAIR_SPANS),
+             voids=len(VOIDS), bridges=len(BRIDGES), gates=len(GATES), functions=dict(Counter(FUNC.values())),
+             levels={L(k): sum(1 for n in ROOMS if n[2] == k) for k in range(KMIN, KMAX + 1)},
+             guards=sum(1 for o in ALL if o.get('kind') == 'guard' and not o.name.endswith('_head')), civilians=civ,
+             lookout_level=L(lk), police_desk_level=L(kd), alleys=len(ALLEYS), back_stairs=len(LADDERS), staff_always=sum(1 for s_ in STAFF if s_[5] == 'always'), staff_day=sum(1 for s_ in STAFF if s_[5] == 'day'), unreachable=len(comp_unreach), compounds=len(COMPOUNDS), compound_rooms=len(COMP_ROOM))
+stats['homes'] = sum(1 for n in ROOMS if FUNC[n] == 'living'); stats['dorm_rooms'] = sum(1 for n in ROOMS if FUNC[n] == 'dorm')
+stats['dorm_beds'] = sum(beds(n) for n in ROOMS)
+stats['compound_types'] = dict(Counter(cp['type'] for cp in COMPOUNDS))
+json.dump(stats, open(os.path.join(OUT, 'stats.json'), 'w'), indent=1)
+print(json.dumps(stats))
+# ------------------------------------------------------------------ map data for the labelled atlas
+STAIR_IDS = {c: i + 1 for i, c in enumerate(sorted(STAIR_SPANS, key=lambda c: (-CELLS[c][1], CELLS[c][0])))}
+WELL_IDS = {c: i + 1 for i, c in enumerate(sorted(VOIDS, key=lambda c: (-CELLS[c][1], CELLS[c][0])))}
+streets = defaultdict(lambda: defaultdict(list))
+for n in STREETS:
+    if ttype(n[1], n[2], n[3]) == 'road':
+        streets[n[3]][road_id(n[1], n[2], n[3])].append(tri_centroid(n[1], n[2]))
+marks = []
+for o in ALL:
+    if o.users_collection and o.users_collection[0].name == 'Gameplay' and o.get('kind') in ('guard', 'civilian', 'staff', 'contact_spot', 'objective', 'hq', 'player_start'):
+        if o.name.endswith(('_head', '_ring', '_antenna')) or o.type != 'MESH': continue
+        marks.append(dict(name=o.name, kind=o['kind'], level=o['level'], x=o.location.x, y=o.location.y, z=o.location.z,
+                          squad=o.get('squad', ''), role=o.get('role', ''), shift=o.get('shift', ''), what=o.get('objective', o.get('contact', ''))))
+fcount = {lv: dict(Counter(FUNC[n] for n in ROOMS if n[2] == lv)) for lv in range(KMIN, KMAX + 1)}
+# ---- the air budget: demand from the people who live and work here, capacity from the machines actually placed
+pop_lo = stats['homes'] + stats['dorm_beds']; pop_hi = 2 * stats['homes'] + stats['dorm_beds']
+pop = round(pop_hi * (1 + VISIT))
+dem = dict(people=pop, o2_nominal=pop * O2_PP, co2_nominal=pop * CO2_PP, o2_peak=pop * O2_PP * PEAK, co2_peak=pop * CO2_PP * PEAK)
+plants = []
+for ci in AIR:
+    kit = AIR_KIT[ci]; cp = COMPOUNDS[ci]
+    plants.append(dict(id=cp['air'], comp=None, ci=ci, k0=cp['k0'], k1=cp['k1'], x=CELLS[cp['cell']][0], y=CELLS[cp['cell']][1],
+                       scrubbers=len(kit['scrubbers']), co2=len(kit['scrubbers']) * SCRUB_KG, stacks=len(kit['stacks']), o2=len(kit['stacks']) * STACK_KG,
+                       kw=len(kit['stacks']) * STACK_KW, lox=len(kit['tanks']) * LOX_T))
+co2_all = sum(p['co2'] for p in plants); o2_all = sum(p['o2'] for p in plants)
+co2_n1 = co2_all - max(p['co2'] for p in plants); o2_n1 = o2_all - max(p['o2'] for p in plants)
+AIRVOL = 4 / 3 * math.pi * A * B * C * 0.85             # free air: the ellipsoid less about 15 % for buildings
+co2_rise = dem['co2_nominal'] / 1.96 / AIRVOL * 100     # % per day if every scrubber stops
+lox = sum(p['lox'] for p in plants)
+air = dict(demand=dem, plants=plants, co2_all=co2_all, o2_all=o2_all, co2_n1=co2_n1, o2_n1=o2_n1, air_m3=AIRVOL, co2_rise_pct_day=co2_rise,
+           days_to_1pct=(1.0 - 0.04) / co2_rise, days_to_3pct=(3.0 - 0.04) / co2_rise, lox_t=lox, lox_days=lox * 1000 / dem['o2_nominal'],
+           water_t_day=dem['o2_nominal'] / 0.889 / 1000, power_kw=dem['o2_nominal'] / 8 / 24 * 52, installed_kw=sum(p['kw'] for p in plants),
+           unit=dict(scrub_kg=SCRUB_KG, stack_kg=STACK_KG, stack_kw=STACK_KW, lox_t=LOX_T), pop_lo=pop_lo, pop_hi=pop_hi)
+print('AIR demand', {k: round(v) for k, v in dem.items()}, 'co2 all/n-1', co2_all, co2_n1, 'o2 all/n-1', o2_all, o2_n1)
+assert co2_n1 >= dem['co2_peak'] and o2_n1 >= dem['o2_peak'], 'air plants undersized'
+COMP_IDS = {ci: i + 1 for i, ci in enumerate(sorted(range(len(COMPOUNDS)), key=lambda ci: (-CELLS[COMPOUNDS[ci]['cell']][1], CELLS[COMPOUNDS[ci]['cell']][0], COMPOUNDS[ci]['k0'])))}
+compounds = []
+for ci, cp in enumerate(COMPOUNDS):
+    c = CELLS[cp['cell']]
+    compounds.append(dict(id=COMP_IDS[ci], x=c[0], y=c[1], k0=cp['k0'], k1=cp['k1'], type=cp['type'], air=cp.get('air'), verts=[list(hv(c, t)) for t in range(6)],
+                          floors=[dict(k=cp['k0'] + i, func=f_, what=w_) for i, (f_, w_) in enumerate(cp['floors'])],
+                          entrance=dict(k=cp['entrance'][0], x=cp['entrance'][1][0], y=cp['entrance'][1][1]),
+                          back=dict(k=cp['back'][0], x=cp['back'][1][0], y=cp['back'][1][1], to=cp['back'][2]) if cp['back'] else None,
+                          roof=cp.get('roof'), beds=sum(beds(n) for n, i_ in COMP_ROOM.items() if i_ == ci), homes=sum(1 for n, i_ in COMP_ROOM.items() if i_ == ci and FUNC[n] == 'living')))
+housing = {str(lv): dict(homes=sum(1 for n in ROOMS if n[2] == lv and FUNC[n] == 'living'), dorms=sum(1 for n in ROOMS if n[2] == lv and FUNC[n] == 'dorm'),
+                         beds=sum(beds(n) for n in ROOMS if n[2] == lv)) for lv in range(KMIN, KMAX + 1)}
+alleys = defaultdict(list)
+for n in ALLEYS: alleys[str(n[2])].append(list(room_centroid(*n)[:2]))
+for p_ in plants: p_['comp'] = COMP_IDS[p_.pop('ci')]
+ladders = [dict(x=tri_centroid(ld['cell'], ld['t'])[0], y=tri_centroid(ld['cell'], ld['t'])[1], k0=ld['k0'], k1=ld['k1'], comp=COMP_IDS[ld['comp']] if ld['comp'] is not None else None) for ld in LADDERS]
+for o in ALL:
+    if o.get('kind') == 'civilian' and o.get('role') == 'asleep (off shift)':
+        for m_ in marks:
+            if m_['name'] == o.name: m_['role'] = 'asleep'
+mapdata = dict(
+    levels=list(range(KMIN, KMAX + 1)), storey=SH, A=A, B=B,
+    streets={str(k): {rid: pts for rid, pts in v.items()} for k, v in streets.items()},
+    plazas=[dict(name=nm, k0=PLAZAS[cs[0]][0], k1=PLAZAS[cs[0]][1], x=sum(CELLS[c][0] for c in cs) / len(cs), y=sum(CELLS[c][1] for c in cs) / len(cs))
+            for nm in sorted({v[2] for v in PLAZAS.values()}) for cs in [[c for c, v in PLAZAS.items() if v[2] == nm]]],
+    stairs=[dict(id=STAIR_IDS[c], x=CELLS[c][0], y=CELLS[c][1], k0=STAIR_SPANS[c][0], k1=STAIR_SPANS[c][1], exit=c in EXITS) for c in STAIR_SPANS],
+    wells=[dict(id=WELL_IDS[c], x=CELLS[c][0], y=CELLS[c][1]) for c in VOIDS],
+    bridges=[dict(k=k, a=list(ma), b=list(mb), well=WELL_IDS[vc]) for vc, d, k, ma, mb in BRIDGES],
+    gates=[list(g) for g in GATES], platform=list(PLAT), tube_y=TUBE_Y, tube_x=TX,
+    marks=marks, routes=ROUTES, functions=fcount, compounds=compounds, housing=housing, totals=stats, alleys=alleys, ladders=ladders, unreachable=comp_unreach, air=air,
+    rooms={str(k): sum(1 for n in ROOMS if n[2] == k) for k in range(KMIN, KMAX + 1)},
+    pois=dict(bidder=list(node_pos(BIDDER)), hq=list(node_pos(hq_room)), mainframe=list(node_pos(MAINFRAME)), clinic=list(node_pos(CLINIC)),
+              police_desk=list(node_pos(desk)), lookout=[lx, ly, ZF(lk)]))
+json.dump(mapdata, open(os.path.join(OUT, 'mapdata.json'), 'w'))
+bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'map01_pocket.blend'))
+for o in bpy.data.objects: o.select_set(False)
+for o in ALL:
+    if o.get('kind') != 'label': o.select_set(True)
+bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, 'map01_pocket.glb'), export_format='GLB', use_selection=True, export_extras=True, export_yup=True)
+for o in bpy.data.objects: o.select_set(o in C_LEVEL.objects[:])          # the level alone: geometry, props, colliders
+bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, 'map01_pocket_level.glb'), export_format='GLB', use_selection=True, export_extras=True, export_yup=True)
+print('exported')

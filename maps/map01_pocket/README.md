@@ -1,0 +1,28 @@
+# Map 1, Discrete locale: the pocket city
+
+A town in a drained pocket under Europa's ice: an elliptical void about 112 x 88 m and 56 m tall, sealed by an
+insulating concrete liner, with the metro crossing it at level 0. Thirteen levels (−6 to +6, 3.5 m storeys) of
+hexagonal modules: covered avenues and alleys, three plazas, eight public spiral stairs, 51 multi-storey
+compounds with private stairs, light wells with bridges, and three sized air plants.
+
+**Explore it:** open `pocket_explore.tscn` (the project's main scene) and press F5. You start on the station
+platform beside the rails, looking east. The corner readout gives your level and grid square; match it against
+`map01_pocket_atlas.pdf` (a page per level, a compound directory and the air budget). R reloads. The FPS
+controls are in [`../../fps/README.md`](../../fps/README.md).
+
+| File | What it is |
+|---|---|
+| `map01_pocket.glb` | The level: geometry and props only (no NPC markers). Meshes ending `-col` import as solid static bodies; the stairs' treads are drawn only, and you walk up invisible ramps (`-colonly`). |
+| `pocket_explore.gd` / `.tscn` | Loads the level, lights the streets (no-shadow omni lights from `lights.json`), places the player. |
+| `mapdata.json` | Everything else the build knows: streets, plazas, stairs, compounds, alleys, staff posts, patrols, beats, the air budget. |
+| `lights.json` | Light positions (Godot coordinates). |
+| `map01_pocket_atlas.pdf` | The labelled atlas. |
+| `source/` | The Blender build (`build_pocket3.py`), the plan renders and the atlas script. |
+| `test_pocket.gd` | Self-test: colliders, the spawn, walking the platform, climbing a public and a private stair. |
+
+Notes:
+- **Stairs:** spiral stairs climb anticlockwise (seen from above). Keep to the outer half of a compound's
+  private stair; its inner edge is too steep to walk.
+- **Coordinates:** Blender's (x, y, z) is Godot's (x, z, −y). North on the plans is Godot's −Z.
+
+Self-test: `godot --headless --path . -s res://maps/map01_pocket/test_pocket.gd`
