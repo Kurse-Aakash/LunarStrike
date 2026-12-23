@@ -12,7 +12,8 @@ controls are in [`../../fps/README.md`](../../fps/README.md).
 
 | File | What it is |
 |---|---|
-| `map01_pocket.glb` | The level: geometry and props only (no NPC markers). Meshes ending `-col` import as solid static bodies; the stairs' treads are drawn only, and you walk up invisible ramps (`-colonly`). |
+| `map01_pocket.glb` | The level: the architecture only, with no furniture and no NPC markers. Meshes ending `-col` import as solid static bodies; the stairs' treads are drawn only, and you walk up invisible ramps (`-colonly`). |
+| `pocket_city_explorer.html` | The same level in a web browser: open it (online, for its three.js libraries) and walk it with WASD and the mouse; F flies. Built by `source/web/` (compressed copy of the level embedded). |
 | `pocket_explore.gd` / `.tscn` | Loads the level, lights the streets (no-shadow omni lights from `lights.json`), places the player. |
 | `mapdata.json` | Everything else the build knows: streets, plazas, stairs, compounds, alleys, staff posts, patrols, beats, the air budget. |
 | `lights.json` | Light positions (Godot coordinates). |

@@ -1255,6 +1255,6 @@ for o in bpy.data.objects: o.select_set(False)
 for o in ALL:
     if o.get('kind') != 'label': o.select_set(True)
 bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, 'map01_pocket.glb'), export_format='GLB', use_selection=True, export_extras=True, export_yup=True)
-for o in bpy.data.objects: o.select_set(o in C_LEVEL.objects[:])          # the level alone: geometry, props, colliders
+for o in bpy.data.objects: o.select_set(o in C_LEVEL.objects[:] and o.get('kind') != 'prop')   # the level alone: architecture and colliders, no furniture blocks
 bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, 'map01_pocket_level.glb'), export_format='GLB', use_selection=True, export_extras=True, export_yup=True)
 print('exported')

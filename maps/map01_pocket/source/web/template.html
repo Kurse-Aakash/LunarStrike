@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LunarStrike · Map 1 · the pocket city</title>
+<meta name="claude:search" content="A first-person walk-through of a graybox game level: a dense, thirteen-level town of hexagonal modules built inside a drained cavern under an icy moon, crossed by a metro line. You start on the station platform and walk, run, jump, climb spiral stairs or fly through walls with mouse and keyboard, with a readout of the current level and grid square. Like a browser level viewer or walking simulator.">
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0d0f; overflow: hidden; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  canvas { display: block; }
+  #hud { position: fixed; top: 12px; left: 14px; color: #fff; font-size: 18px; font-weight: 600; text-shadow: 0 0 4px #000, 0 0 2px #000; pointer-events: none; }
+  #hud small { display: block; font-size: 13px; font-weight: 400; opacity: .85; margin-top: 2px; }
+  #cross { position: fixed; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; pointer-events: none; opacity: .75; }
+  #cross::before, #cross::after { content: ""; position: absolute; background: #fff; box-shadow: 0 0 2px #000; }
+  #cross::before { left: 6px; top: 0; width: 2px; height: 14px; } #cross::after { top: 6px; left: 0; height: 2px; width: 14px; }
+  #intro { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(10, 10, 12, .78); color: #eee; cursor: pointer; }
+  #intro .card { max-width: 560px; padding: 28px 32px; background: #1d1c1a; border: 1px solid #3a3833; border-radius: 10px; line-height: 1.45; }
+  #intro h1 { margin: 0 0 4px; font-size: 26px; } #intro p { margin: 8px 0; color: #c9c4b8; }
+  #intro table { border-collapse: collapse; margin: 12px 0 6px; font-size: 14px; } #intro td { padding: 3px 14px 3px 0; color: #ddd; }
+  #intro td:first-child { color: #f1c27a; font-weight: 600; white-space: nowrap; }
+  #intro .go { margin-top: 14px; font-weight: 700; color: #fff; } #intro .err { color: #ff8a7a; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "__THREE__/build/three.module.js",
+  "three/addons/": "__THREE__/examples/jsm/",
+  "three-mesh-bvh": "__BVH__/build/index.module.js"
+} }
+</script>
+</head>
+<body>
+<div id="hud">Loading…<small></small></div>
+<div id="cross"></div>
+<div id="intro"><div class="card">
+  <h1>The pocket city</h1>
+  <p>LunarStrike, map 1: a town of thirteen levels in a drained pocket under Europa's ice. You start on the metro platform beside the rails.</p>
+  <table>
+    <tr><td>Mouse</td><td>Look (click to lock the mouse; or hold the left button and drag)</td></tr>
+    <tr><td>W A S D</td><td>Move · Shift to run · Space to jump</td></tr>
+    <tr><td>F</td><td>Fly through walls (Space up, C down); F again to walk</td></tr>
+    <tr><td>R</td><td>Back to the platform</td></tr>
+    <tr><td>Esc</td><td>Release the mouse</td></tr>
+  </table>
+  <p>Spiral stairs climb anticlockwise. The corner readout gives your level and grid square, as in the atlas.</p>
+  <div class="go" id="go">Loading the level…</div>
+</div></div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { MeshBVH } from 'three-mesh-bvh';
+
+const GLB_B64 = "__GLB__";
+const STOREY = 3.5, HEIGHT = 1.75, RADIUS = 0.32, EYE = 1.63;
+const SPAWN = new THREE.Vector3(-28.0, 0.02, -0.3), SPAWN_YAW = -Math.PI / 2;   // the platform, looking east along the rails
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d0d0f);
+scene.fog = new THREE.Fog(0x2a2824, 25, 110);
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 400);
+scene.add(new THREE.HemisphereLight(0xfff0d8, 0x3a3630, 1.5));
+scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+const lamp = new THREE.PointLight(0xffe2b8, 14, 18, 1.6);     // the light the player carries
+camera.add(lamp); scene.add(camera);
+for (const [x, y, z] of [[0, 6, -16], [-20, -1, -17], [-22, 17, 14], [0, 4.5, -2.5], [-20, 4.5, -2.5], [20, 4.5, -2.5]]) {
+  const l = new THREE.PointLight(0xfff0d8, 60, 30, 1.4); l.position.set(x, y, z); scene.add(l);
+}
+
+const hud = document.getElementById('hud'), intro = document.getElementById('intro'), go = document.getElementById('go');
+let collider = null;
+const state = { pos: SPAWN.clone(), vel: new THREE.Vector3(), yaw: SPAWN_YAW, pitch: 0, onGround: false, fly: false };
+const keys = new Set();
+
+function readout(p) {
+  const k = Math.floor((p.y + 0.5) / STOREY);
+  const col = Math.min(11, Math.max(0, Math.floor((p.x + 60) / 10)));
+  const row = Math.min(8, Math.max(0, Math.floor((45 - (-p.z)) / 10)));
+  return { level: k, text: (k === 0 ? 'Level 0 (metro)' : 'Level ' + (k > 0 ? '+' : '') + k) + '  ·  ' + String.fromCharCode(65 + col) + (row + 1) };
+}
+
+// ---------------------------------------------------------------- load the level and build the collision mesh
+async function load() {
+  const buf = Uint8Array.from(atob(GLB_B64), c => c.charCodeAt(0)).buffer;
+  const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
+  const gltf = await new Promise((res, rej) => loader.parse(buf, '', res, rej));
+  scene.add(gltf.scene);
+  gltf.scene.updateMatrixWorld(true);
+  const pos = [], idx = []; let base = 0;
+  const v = new THREE.Vector3();
+  gltf.scene.traverse(o => {
+    if (!o.isMesh) return;
+    const name = (o.name + ' ' + (o.parent ? o.parent.name : '')).toLowerCase();
+    const solid = /-col/.test(name);                 // -col (solid) and -colonly (invisible walking ramps)
+    if (/-colonly/.test(name)) o.visible = false;
+    if (!solid) return;
+    const g = o.geometry, pa = g.attributes.position;
+    for (let i = 0; i < pa.count; i++) { v.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld); pos.push(v.x, v.y, v.z); }
+    if (g.index) for (let i = 0; i < g.index.count; i++) idx.push(base + g.index.getX(i));
+    else for (let i = 0; i < pa.count; i++) idx.push(base + i);
+    base += pa.count;
+  });
+  const cg = new THREE.BufferGeometry();
+  cg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  cg.setIndex(idx);
+  cg.boundsTree = new MeshBVH(cg);
+  collider = cg;
+  go.textContent = 'Click to start'; window.__ready = true;
+}
+
+// ---------------------------------------------------------------- capsule against the level (after three-mesh-bvh's character example)
+const seg = new THREE.Line3(), box = new THREE.Box3(), triPt = new THREE.Vector3(), capPt = new THREE.Vector3(), d = new THREE.Vector3();
+function collide() {
+  seg.start.set(state.pos.x, state.pos.y + HEIGHT - RADIUS, state.pos.z);
+  seg.end.set(state.pos.x, state.pos.y + RADIUS, state.pos.z);
+  const before = seg.end.clone();
+  for (let pass = 0; pass < 3; pass++) {
+    box.makeEmpty(); box.expandByPoint(seg.start); box.expandByPoint(seg.end);
+    box.min.addScalar(-RADIUS); box.max.addScalar(RADIUS);
+    collider.boundsTree.shapecast({
+      intersectsBounds: b => b.intersectsBox(box),
+      intersectsTriangle: tri => {
+        const dist = tri.closestPointToSegment(seg, triPt, capPt);
+        if (dist < RADIUS) {
+          const depth = RADIUS - dist; d.subVectors(capPt, triPt).normalize();
+          seg.start.addScaledVector(d, depth); seg.end.addScaledVector(d, depth);
+        }
+      }
+    });
+  }
+  d.subVectors(seg.end, before);
+  state.onGround = d.y > 1e-4 && d.y > 0.5 * Math.hypot(d.x, d.z);  // pushed mostly upwards: standing on something
+  state.pos.set(seg.end.x, seg.end.y - RADIUS, seg.end.z);
+  if (state.onGround) { if (state.vel.y < 0) state.vel.y = 0; }
+  else if (d.lengthSq() > 1e-10) { d.normalize(); const vd = state.vel.dot(d); if (vd < 0) state.vel.addScaledVector(d, -vd); }
+}
+
+function step(dt) {
+  const fwd = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw)), right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+  const wish = new THREE.Vector3();
+  if (keys.has('KeyW') || keys.has('ArrowUp')) wish.add(fwd);
+  if (keys.has('KeyS') || keys.has('ArrowDown')) wish.sub(fwd);
+  if (keys.has('KeyD') || keys.has('ArrowRight')) wish.add(right);
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) wish.sub(right);
+  if (wish.lengthSq() > 0) wish.normalize();
+  if (state.fly) {
+    const sp = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 14 : 6;
+    state.pos.addScaledVector(wish, sp * dt);
+    if (keys.has('Space')) state.pos.y += sp * dt;
+    if (keys.has('KeyC')) state.pos.y -= sp * dt;
+    state.vel.set(0, 0, 0); return;
+  }
+  const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 7.0 : 4.0;
+  const k = state.onGround ? 1 - Math.exp(-14 * dt) : 1 - Math.exp(-2 * dt);
+  state.vel.x += (wish.x * speed - state.vel.x) * k;
+  state.vel.z += (wish.z * speed - state.vel.z) * k;
+  if (state.onGround && keys.has('Space')) { state.vel.y = 4.6; state.onGround = false; }
+  state.vel.y -= 18 * dt;
+  if (state.onGround && state.vel.y < -2) state.vel.y = -2;          // keep a grip going down the ramps
+  state.pos.addScaledVector(state.vel, dt);
+  collide();
+  if (state.pos.y < -40) respawn();
+}
+
+function respawn() { state.pos.copy(SPAWN); state.vel.set(0, 0, 0); state.yaw = SPAWN_YAW; state.pitch = 0; }
+
+// ---------------------------------------------------------------- input
+const canvas = renderer.domElement;
+let dragging = false;
+intro.addEventListener('click', () => { if (!collider) return; intro.style.display = 'none'; canvas.requestPointerLock?.()?.catch?.(() => {}); });
+canvas.addEventListener('mousedown', e => { if (document.pointerLockElement !== canvas) { dragging = true; canvas.requestPointerLock?.()?.catch?.(() => {}); } });
+window.addEventListener('mouseup', () => { dragging = false; });
+window.addEventListener('mousemove', e => {
+  if (document.pointerLockElement !== canvas && !dragging) return;
+  state.yaw -= e.movementX * 0.0024; state.pitch = Math.max(-1.5, Math.min(1.5, state.pitch - e.movementY * 0.0024));
+});
+window.addEventListener('keydown', e => {
+  keys.add(e.code);
+  if (e.code === 'KeyF') { state.fly = !state.fly; state.vel.set(0, 0, 0); }
+  if (e.code === 'KeyR') respawn();
+  if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
+});
+window.addEventListener('keyup', e => keys.delete(e.code));
+window.addEventListener('blur', () => keys.clear());
+window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
+
+// ---------------------------------------------------------------- loop
+let last = performance.now(), fpsT = 0, frames = 0, fps = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (collider) { const n = 4; for (let i = 0; i < n; i++) step(dt / n); }
+  camera.position.set(state.pos.x, state.pos.y + EYE, state.pos.z);
+  camera.rotation.set(state.pitch, state.yaw, 0, 'YXZ');
+  renderer.render(scene, camera);
+  frames++; fpsT += dt; if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
+  if (collider) hud.innerHTML = readout(state.pos).text + '<small>' + (state.fly ? 'flying (F to walk)' : 'walking') + ' · ' + fps + ' fps</small>';
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+load().catch(err => { go.innerHTML = '<span class="err">Could not load the level: ' + err + '</span>'; console.error(err); });
+
+// test hooks (used by the build's self-check; harmless otherwise)
+window.__state = state; window.__keys = keys; window.__step = step; window.__readout = readout;
+</script>
+</body>
+</html>
