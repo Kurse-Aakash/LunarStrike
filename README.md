@@ -1,6 +1,6 @@
 # LunarStrike
 
-A Godot 4.5 gore and ballistics system for MakeHuman characters, with a basic first-person shooter controller.
+A Godot 4.8 gore and ballistics system for MakeHuman characters, with a basic first-person shooter controller.
 
 - **`maps/map01_pocket/`:** map 1, the pocket city under the ice, to walk in first person. This is the main
   scene: open the project and press F5. See [`maps/map01_pocket/README.md`](maps/map01_pocket/README.md).
@@ -35,7 +35,7 @@ A Godot 4.5 gore and ballistics system for MakeHuman characters, with a basic fi
 
 ## Requirements
 
-Godot **4.5** or newer. The project uses Jolt Physics, set in `project.godot`.
+Godot **4.8** or newer. The project uses Jolt Physics, set in `project.godot`.
 
 ## Tests
 

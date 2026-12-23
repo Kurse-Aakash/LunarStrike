@@ -3,7 +3,7 @@
 For a playable first-person controller and shooting range that use all of this, see `fps/`.
 
 Hit-location wounds, bleeding, blood spurts, floor splats and limb severing for a skinned character.
-Requires **Godot 4.3 or newer** (tested on 4.5.1, in both Forward+ and Compatibility).
+Requires **Godot 4.3 or newer** (tested on 4.8, in both Forward+ and Compatibility).
 
 ## What's in the folder
 
