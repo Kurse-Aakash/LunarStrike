@@ -16,7 +16,7 @@ def lvname(k): return 'Level 0' if k == 0 else f'Level {k:+d}'
 def lvtag(k): return 'L0' if k == 0 else f'L{k:+d}'
 ROAD = {'ns-5': 'West Avenue', 'ns0': 'Central Avenue', 'ns5': 'East Avenue', 'd30': 'Lantern Street', 'd150': 'Pump Street', 'stn': 'Station Road', 'lane': 'Tube Lane', 'dock': 'Freight dock'}
 FN = [('food', 'restaurants', '#e7a46a'), ('shop', 'shops', '#a7c98c'), ('work', 'workshops', '#9db2c8'), ('office', 'offices', '#9db2c8'),
-      ('leisure', 'bars, baths, halls', '#c3aee6'), ('farm', 'farm floors', '#5fb39b'), ('plant', 'utility plant', '#c7bd5a'),
+      ('leisure', 'bars, baths, halls, brothels', '#c3aee6'), ('farm', 'farm floors', '#5fb39b'), ('plant', 'utility plant', '#c7bd5a'),
       ('clinic', 'clinic', '#e9eef2'), ('warehouse', 'warehouses and bulk stores', '#a9746e'), ('living', 'homes', '#e2d3b8'), ('dorm', 'staff dorms', '#d4a5c9'), ('storage', 'low storage (under the dome)', '#a89f91'), ('alley', 'alley passages', '#7b6a55')]
 CT = '#0b6e6e'     # compound colour
 COMPS = D['compounds']
@@ -67,7 +67,7 @@ def callout(d, boxes, x, y, text, sub=None, color='#111', mapclip=True):
 
 def legend(d, x, y, cols=1, colw=760, rowh=40, fs=25):
     d.text((x, y), 'Legend', font=f(34, True), fill='#111'); y += 52
-    rows = [('box', '#e7a46a', 'Restaurant'), ('box', '#a7c98c', 'Shop'), ('box', '#9db2c8', 'Workshop / office'), ('box', '#c3aee6', 'Bar, bathhouse, card hall'),
+    rows = [('box', '#e7a46a', 'Restaurant'), ('box', '#a7c98c', 'Shop'), ('box', '#9db2c8', 'Workshop / office'), ('box', '#c3aee6', 'Bar, bathhouse, card hall, brothel'),
             ('box', '#5fb39b', 'Farm (vats, racks)'), ('box', '#c7bd5a', 'Utility plant (air, water, heat)'), ('box', '#e9eef2', 'Clinic'),
             ('box', '#a9746e', 'Warehouse / bulk store'), ('box', '#9ec9cf', 'Bathroom / WC (wet corner, riser at the centre)'), ('box', '#e2d3b8', 'Home (3+ tiles)'), ('box', '#d4a5c9', 'Staff dorm (bunks)'), ('box', '#a89f91', 'Low storage (under 2.4 m headroom)'),
             ('box', '#6d6a66', 'Street (covered)'), ('box', '#7b6a55', 'Alley (covered passage)'), ('box', '#d8cd9c', 'Plaza'),

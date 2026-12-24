@@ -63,7 +63,7 @@ for nm, hx in (('Wall', '#cfc9bd'), ('Floor', '#8e8a83'), ('Roof', '#b9b3a7'), (
                ('Bridge', '#9a7356'), ('Pier', '#7c7a74'), ('Prop', '#6f7a86'), ('Bulkhead', '#c9a227'), ('Glass', '#9fc7d6'),
                ('Pipes', '#86a3b4'), ('Light', '#f1ecd2'),
                ('FloorLiving', '#e2d3b8'), ('FloorFood', '#e7a46a'), ('FloorShop', '#a7c98c'), ('FloorWork', '#9db2c8'), ('FloorClinic', '#e9eef2'),
-               ('FloorDorm', '#d4a5c9'), ('FloorFarm', '#5fb39b'), ('FloorPlant', '#c7bd5a'), ('FloorLeisure', '#c3aee6'), ('FloorStore', '#a89f91'), ('FloorWare', '#a9746e'), ('FloorWet', '#9ec9cf'), ('Crate', '#8c6a3f'), ('LiftCage', '#3f4a52'),
+               ('FloorDorm', '#d4a5c9'), ('FloorFarm', '#5fb39b'), ('FloorPlant', '#c7bd5a'), ('FloorLeisure', '#c3aee6'), ('FloorStore', '#a89f91'), ('FloorWare', '#a9746e'), ('FloorWet', '#9ec9cf'), ('Screen', '#1f2a33'), ('Crate', '#8c6a3f'), ('LiftCage', '#3f4a52'),
                ('PrivStairs', '#a8571c'), ('Landing', '#c77a2a'), ('PrivLanding', '#8a4313'), ('Alley', '#7b6a55'), ('Vat', '#7fc9a8'), ('Bunk', '#7d6a8a'),
                ('Street', '#6d6a66'), ('Public', '#d8cd9c'), ('Railing', '#56534e'), ('Counter', '#8a5a3c'), ('Table', '#b07a4e'),
                ('Machine', '#4f5a66'), ('Planter', '#5f7d4f'),
@@ -468,14 +468,15 @@ PROGRAMS = {   # name: (lowest floor, middle floors, top floor), each (function,
     'algae farm':         (('farm', 'algae vats'), [('farm', 'algae vats')], ('dorm', 'shift bunks')),
     'fish farm':          (('farm', 'fish tanks'), [('work', 'fish processing')], ('dorm', 'shift bunks')),
     'bathhouse':          (('leisure', 'baths'), [('leisure', 'steam rooms')], ('dorm', 'staff bunks')),
+    'brothel':            (('leisure', 'lounge and bar'), [('leisure', 'private rooms')], ('dorm', 'staff rooms')),
     'tenement':           (('shop', 'corner shop'), [('living', 'flats')], ('living', 'flats')),
     'data broker':        (('office', 'front office'), [('office', 'records room')], ('living', "broker's flat")),
     'tailor':             (('shop', 'tailor shop'), [('work', 'sewing room')], ('living', 'family flat')),
 }
 BY_DEPTH = {   # which businesses go where: heavy, hot work deep (waste heat goes into the bowl), trade near the metro, quiet trades and homes high
     'deep':  ['air plant', 'water works', 'heat exchange', 'algae farm', 'algae farm', 'fish farm', 'bathhouse', 'machine shop', 'machine shop'],
-    'mid':   ['noodle works', 'noodle works', 'bakery', 'hostel', 'hostel', 'suit repair', 'street clinic', 'assay lab', 'card hall', 'machine shop', 'electronics repair'],
-    'upper': ['tailor', 'card hall', 'hostel', 'data broker', 'tailor', 'street clinic', 'suit repair', 'electronics repair', 'assay lab'],
+    'mid':   ['noodle works', 'noodle works', 'bakery', 'hostel', 'hostel', 'suit repair', 'street clinic', 'assay lab', 'card hall', 'brothel', 'machine shop', 'electronics repair'],
+    'upper': ['tailor', 'card hall', 'hostel', 'data broker', 'brothel', 'street clinic', 'suit repair', 'electronics repair', 'assay lab'],
 }
 def floors_of(name, n):
     lo, mids, hi = PROGRAMS[name]
@@ -1143,7 +1144,9 @@ for n0 in ROOMS:
             prism(L(n[2]), 'prop', 'Prop', [(x - 0.5, y - 0.5), (x + 0.5, y - 0.5), (x + 0.5, y + 0.5), (x - 0.5, y + 0.5)], z, z + 0.9)
             continue
         if f == 'living':
-            if bi == 0: put(n, 3.4, 5.0, 0.6, 2.2, 0.55); put(n, 1.9, 3.4, -2.5, -1.85, 0.9); put(n, 2.5, 3.3, 0.2, 1.0, 0.75)
+            if bi == 0:
+                put(n, 3.4, 5.0, 0.6, 2.2, 0.55); put(n, 1.9, 3.4, -2.5, -1.85, 0.9); put(n, 2.5, 3.3, 0.2, 1.0, 0.75)
+                put(n, 4.4, 4.6, -1.8, -0.9, 1.3, 'Screen')               # every home has a TV
             else: put(n, 3.4, 5.0, -0.8, 0.8, 0.55); put(n, 2.0, 2.6, -2.2, -1.4, 1.8)
         elif f == 'food':
             put(n, 3.9, 4.5, -2.4, 2.4, 1.05, 'Counter'); put(n, 4.6, 5.0, -1.6, 1.6, 1.0, 'Counter')
@@ -1167,6 +1170,7 @@ for n0 in ROOMS:
                 for u0 in (2.0, 3.5):
                     put(n, u0, u0 + 0.9, -2.6 + (u0 - 2.0) * 0.13, -0.6, 1.7, 'Bunk')
                 put(n, 4.9, 5.3, -0.7, 0.7, 1.9)
+                if bi == bunked[0]: put(n, 2.4, 3.4, 1.0, 1.6, 0.75, 'Table'); put(n, 2.7, 3.1, 1.45, 1.55, 1.15, 'Screen')    # the shared computer
             else: put(n, 2.6, 3.6, -0.8, 0.8, 0.75, 'Table')
         elif f == 'farm' and what == 'fish tanks':     # two big round tanks and a feed bench
             if len(tris) == 2:

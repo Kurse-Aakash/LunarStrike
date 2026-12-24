@@ -98,6 +98,7 @@ else:
     callout((-2.4, 2.9), (-8.6, 4.4), 'table for four')
 callout((-5.3, 2.7), (-8.6, 3.4), 'coats and boots')
 callout((-5.63, 1.3), (-8.6, -0.4), 'front door (street)')
+callout((-4.1, 3.9), (-8.6, 6.6), 'shared computer')
 callout((-2.815, 4.875), (-8.6, 5.6), 'side door (alley)')
 callout((0.0, -0.25), (8.6, -0.25), 'shared riser (waste, water, vent)')
 if STAIR:

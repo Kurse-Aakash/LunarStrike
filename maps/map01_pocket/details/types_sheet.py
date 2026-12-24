@@ -4,7 +4,7 @@ from kit import *
 CHK = []
 import dorm_layout as DL
 S = 40.0; PW, PH = 700, 740; COLS = 3; TOP = 130
-W, H = COLS * PW + 60, TOP + 3 * PH + 20
+W, H = COLS * PW + 60, TOP + 4 * PH + 20
 surf = cairo.ImageSurface(cairo.FORMAT_RGB24, W, H); ctx = cairo.Context(surf)
 ctx.set_source_rgb(1, 1, 1); ctx.paint()
 WD = [(2, 0.30, 1.1), (5, 0.70, 1.1)]        # the two street doors
@@ -21,9 +21,10 @@ def homes(p):
         a = (-AP, -0.94); b = (0.0, -4.19); p.wall(a, b, IW, [(0.3, 0.8)])                  # children's room
         p.on_wall(3, 0.4, 2.3, 0.9, 'bed'); p.on_wall(3, 2.6, 4.5, 0.9, 'bed')
         p.box(-5.5, -4.7, -0.45, 0.6, 'sofa'); p.table4(-3.1, 1.2); p.box(-1.75, -1.15, 1.3, 2.5, 'counter')
+        p.box(-3.75, -3.35, -0.5, 0.4, 'desk'); p.box(-3.72, -3.62, -0.4, 0.3, '#1f2a33')                 # the TV, facing the sofa
     both(p, flat); party(p)
     wet(p, 'W'); wet(p, 'E'); core(p)
-    p.text('bed', (-1.9, 4.2), 10); p.text('2 beds', (-2.6, -4.6), 10)
+    p.text('bed', (-1.9, 4.2), 10); p.text('2 beds', (-2.6, -4.6), 10); p.text('TV', (-3.55, 0.75), 9)
 def hostel(p):
     for k, pts, z0, z1, lab in [(it[1], it[2], it[3], it[4], it[5]) for it in DL.items(True)]:
         if k in ('wet', 'shower', 'wc', 'basin'): continue
@@ -63,6 +64,24 @@ def bar(p):
     p.poly([(-2.7, 3.6), (-1.15, 3.6), (-1.15, 5.84), (-2.7, 4.94)], fill='wet'); p.box(-1.9, -1.45, 4.2, 4.75, 'wc')
     wet(p, 'W', 'wc'); wet(p, 'E', 'sink'); core(p)
     p.text('private room', (-2.6, -2.55), 10); p.text('behind the bar', (3.6, -2.0), 9)
+def suite(p, t, s0, flip=False):
+    """A private room against outer wall t, 3.0 m along it from s0, 1.8 m deep: partitions, a door near one end, a bed, a basin."""
+    a, b = edge(t); d = ((b[0] - a[0]) / R, (b[1] - a[1]) / R); n = (-d[1], d[0])
+    def P_(s, o): return (a[0] + d[0] * s + n[0] * o, a[1] + d[1] * s + n[1] * o)
+    ang = math.degrees(math.atan2(d[1], d[0]))
+    f = (lambda s: s0 + 3.0 - (s - s0)) if flip else (lambda s: s)
+    q = P_(f(s0 + 1.05), 0.95); p.poly(rect(q[0], q[1], 1.95, 1.4, ang), fill='bed', stroke='#333', lw=0.8)
+    q = P_(f(s0 + 0.2), 0.95); p.poly(rect(q[0], q[1], 0.3, 1.3, ang), fill='#f4f4f4', stroke='#333', lw=0.6)
+    q = P_(f(s0 + 2.65), 0.55); p.poly(rect(q[0], q[1], 0.45, 0.4, ang), fill='wc', stroke='#333', lw=0.6)
+    p.wall(P_(s0, 0.12), P_(s0, 1.95), 0.1); p.wall(P_(s0 + 3.0, 0.12), P_(s0 + 3.0, 1.95), 0.1)
+    p.wall(P_(s0, 1.95), P_(s0 + 3.0, 1.95), 0.1, [(0.15 if flip else 0.85, 0.8)])
+def brothel(p):
+    for t, s0, fl in ((3, 0.1, False), (3, 3.2, True), (4, 1.3, False), (0, 0.9, True)): suite(p, t, s0, fl)
+    p.on_wall(1, 1.8, 4.8, 0.6, 'bar')
+    for i in range(4): (lambda q: p.rect(q[0][0], q[0][1], 0.34, 0.34, 'chair'))(along_wall(1, 2.2 + 0.75 * i, 1.0))
+    p.box(-4.9, -3.3, 0.4, 1.0, 'sofa'); p.box(3.3, 4.9, 0.4, 1.0, 'sofa'); p.box(-4.6, -4.0, -1.2, 0.0, 'counter')
+    wet(p, 'W', 'wc+shower'); wet(p, 'E', 'wc+shower'); core(p)
+    p.text('lounge', (-3.3, 2.1), 10); p.text('reception', (-4.3, -1.5), 9)
 def office(p):
     for sx in (-1, 1): p.wall((sx * AP, 2.9), (sx * 1.1, 2.9), 0.08, [(0.7, 0.85)], glass=True)
     p.box(-3.6, -2.2, 3.3, 3.95, 'desk'); p.rect(-2.9, 4.3, 0.45, 0.45, 'chair'); p.rect(-2.9, 2.95 + 0.25, 0.4, 0.4, 'chair')
@@ -105,11 +124,12 @@ def warehouse(p):
     for cx, cy in ((-2.2, -4.0), (-1.2, -4.8), (1.4, -4.4), (2.6, -3.5)): p.rect(cx, cy, 0.9, 0.9, 'crate')
     wet(p, 'W', 'wc'); core(p, doors='west')
     p.text('goods lift', (2.2, 2.6), 9)
-DESIGNS = [('Homes', homes, WD, 'Two flats of 591 sq ft for four. The core is the shared landing: upstairs, each front door opens off its vestibule. Bedroom behind the core, children\'s room on the back wall.'),
-           ('Hostel', hostel, WD + [(1, 0.5, 1.0), (0, 0.5, 1.0)], 'Two 4-bed dorms on one landing (the hostel sheet). Kitchenettes on the street walls; the stair serves both rooms without crossing either.'),
+DESIGNS = [('Homes', homes, WD, 'Two flats of 591 sq ft for four. The core is the shared landing: upstairs, each front door opens off its vestibule. Bedroom behind the core, children\'s room on the back wall, a TV facing the sofa.'),
+           ('Hostel', hostel, WD + [(1, 0.5, 1.0), (0, 0.5, 1.0)], 'Two 4-bed dorms on one landing (the hostel sheet). Kitchenettes on the street walls, a shared computer on the alley wall; the stair serves both rooms without crossing either.'),
            ('Shop', shop, WD, 'One shop on the whole floor, shopfronts on both streets, gondolas between. Stockrooms behind the bathrooms; the core takes stock and staff to the floors above.'),
            ('Restaurant', restaurant, WD + [(5, 0.17, 1.2)], 'Kitchen at the back around the riser (sink and staff WC in the wet corners); the customer WC moves beside the core. Dining both sides of the core: 24 seats.'),
            ('Bar and card hall', bar, WD, 'Card tables both sides of the core, the bar on the east, a private card room behind a door on the west. Upstairs: more tables or the owner\'s flat.'),
+           ('Brothel', brothel, WD, 'Bars, card halls, baths and brothels are the leisure trades. A brothel: four private rooms with a bed and basin on the back walls, a lounge with a bar and sofas by the doors, reception at the front.'),
            ('Office', office, WD, "The boss's office and a meeting room behind glass either side of the core; open plan in front, records and the safe on the back wall."),
            ('Clinic', clinic, [(2, 0.30, 1.1), (5, 0.1, 1.2)], 'Two treatment rooms either side of the core, a 3-bed ward with curtains, a dispensary and a sterilising room; a wide door for stretchers.'),
            ('Workshop', workshop, [(2, 0.30, 1.1), (5, 0.70, 1.8)], 'Benches on the back walls, racks on the front, machines in the middle; a wide door for suits and parts. Farms and plants use the same plan with vats or machines.'),

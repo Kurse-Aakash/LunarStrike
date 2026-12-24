@@ -55,6 +55,13 @@ def m_draw(p, kind, c, ang):
         for dy, cdy in ((-0.35, -0.95), (0.35, 0.95)): R_(0, dy, 1.4, 0.7, 'desk'); R_(0, cdy, 0.4, 0.4, 'chair')
     elif kind == 'counter3':
         R_(0, -0.2, 1.6, 0.4, 'bar'); [R_(-0.55 + 0.55 * i, 0.25, 0.32, 0.32, 'chair') for i in range(3)]
+    elif kind == 'tv': R_(0, 0, 1.2, 0.15, '#1f2a33'); R_(0, 0.02, 1.0, 0.06, '#5d8fb3')
+    elif kind == 'pcdesk': R_(0, -0.05, 1.2, 0.6, 'desk'); R_(0, -0.2, 0.55, 0.08, '#1f2a33'); R_(0, 0.5, 0.4, 0.4, 'chair')
+    elif kind == 'suite':     # a private room: partitions either side and in front, a door into the lounge, a bed and a basin
+        L, D = MOD['suite'][0], MOD['suite'][1]
+        R_(-0.45, -0.15, 1.95, 1.4, 'bed'); R_(-1.3, -0.15, 0.3, 1.3, '#f4f4f4'); R_(1.15, -0.55, 0.45, 0.4, 'wc')
+        a1, a2 = loc(c, ang, -L / 2, -D / 2), loc(c, ang, -L / 2, D / 2); b1, b2 = loc(c, ang, L / 2, -D / 2), loc(c, ang, L / 2, D / 2)
+        p.wall(a1, a2, 0.1, arcs=False); p.wall(b1, b2, 0.1, arcs=False); p.wall(a2, b2, 0.1, [(0.85, 0.8)], arcs=False)
     elif kind == 'gondola': R_(0, 0, 1.8, 0.6, 'shelf')
     elif kind == 'till': R_(0, 0, 1.4, 0.6, 'counter')
     elif kind == 'sofa': R_(0, -0.45, 2.0, 0.75, 'sofa'); R_(0, 0.45, 1.0, 0.5, 'table')
@@ -71,23 +78,25 @@ def m_draw(p, kind, c, ang):
 MOD = dict(bed_d=(1.4, 2.0, 0.3), bed_s=(2.0, 0.9, 0.3), bunk=(2.0, 0.9, 0.3), medbed=(0.9, 1.9, 0.3), counter=(1.8, 0.6, 0.4), shelf=(1.8, 0.5, 0.4),
            cook=(1.8, 0.85, 0.4), bench=(1.8, 0.8, 0.4), cabinet=(1.6, 0.5, 0.4), rack=(1.8, 0.6, 0.4), pipes=(1.8, 0.4, 0.3), barc=(3.0, 1.1, 0.4),
            table4=(1.6, 2.0, 0.35), table2=(0.8, 1.9, 0.35), card=(2.1, 2.1, 0.35), desks4=(2.9, 2.5, 0.35), desks2=(1.5, 2.5, 0.35),
-           gondola=(1.8, 0.6, 0.55), counter3=(1.6, 0.9, 0.3), till=(1.4, 0.6, 0.4), sofa=(2.0, 1.6, 0.35), machine=(1.4, 1.0, 0.5), prep=(1.6, 0.8, 0.5),
+           gondola=(1.8, 0.6, 0.55), tv=(1.2, 0.15, 0.3), pcdesk=(1.2, 1.0, 0.35), suite=(3.0, 1.8, 0.95), counter3=(1.6, 0.9, 0.3), till=(1.4, 0.6, 0.4), sofa=(2.0, 1.6, 0.35), machine=(1.4, 1.0, 0.5), prep=(1.6, 0.8, 0.5),
            vat=(1.6, 1.6, 0.45), skid=(1.3, 1.4, 0.45), rackrow=(3.0, 0.6, 0.6), lockers=(2.0, 0.5, 0.3), chairs=(2.4, 0.5, 0.3), lift=(2.0, 2.0, 0.3))
 CAP = dict(bed_d=('beds', 2), bed_s=('beds', 1), bunk=('beds', 2), medbed=('beds', 1), table4=('seats', 4), table2=('seats', 2), card=('seats', 4),
            barc=('seats', 4), desks4=('desks', 4), desks2=('desks', 2), vat=('vats', 1), skid=('skids', 1), rackrow=('racks', 1), machine=('machines', 1),
-           cook=('cook line m', 1.8), counter3=('seats', 3), gondola=('gondolas', 1))
+           cook=('cook line m', 1.8), suite=('rooms', 1), counter3=('seats', 3), gondola=('gondolas', 1))
 # ---------------------------------------------------------------- the building types: wall modules [(module, max, where)], floor modules [(module, max)]
 TYPES = [
-    ('living', 'Homes', dict(party=True, fix='wc+shower', per_unit=True, wall=[('bed_d', 1, 'back'), ('bed_s', 2, 'back'), ('counter', 1, 'any')], floor=[('table4', 1), ('sofa', 1)]),
-     'Flats of 3+ tiles for about 4 people: a double bed and two singles on the quiet walls, a kitchenette, a table and a sofa.'),
-    ('dorm', 'Staff dorms', dict(party=True, fix='wc+shower', per_unit=True, wall=[('bunk', 2, 'back'), ('counter', 1, 'any')], floor=[('table4', 1), ('lockers', 1)], beds_per_tile=1.33),
-     'Four beds in two double bunks per 3 tiles, a kitchenette, a table, lockers.'),
+    ('living', 'Homes', dict(party=True, fix='wc+shower', per_unit=True, wall=[('bed_d', 1, 'back'), ('bed_s', 2, 'back'), ('counter', 1, 'any'), ('tv', 1, 'any')], floor=[('table4', 1), ('sofa', 1)]),
+     'Flats of 3+ tiles for about 4 people: a double bed and two singles on the quiet walls, a kitchenette, a table, a sofa and a TV.'),
+    ('dorm', 'Staff dorms', dict(party=True, fix='wc+shower', per_unit=True, wall=[('bunk', 2, 'back'), ('counter', 1, 'any'), ('pcdesk', 1, 'any')], floor=[('table4', 1), ('lockers', 1)], beds_per_tile=1.33),
+     'Four beds in two double bunks per 3 tiles, a kitchenette, a table, lockers and a shared computer.'),
     ('food', 'Restaurants', dict(fix='sink|wc', kitchen=True, wall=[('cook', 3, 'kitchen'), ('bench', 1, 'kitchen')], kfloor=[('prep', 1)], floor=[('table4', 6), ('table2', 4), ('counter3', 2)]),
      'Kitchen in the tile farthest from the street, round the sink in the wet corner; tables for four and two in the rest.'),
     ('shop', 'Shops', dict(fix='wc|sink', wall=[('shelf', 8, 'any')], floor=[('till', 1), ('gondola', 6)]),
      'Shelves on every wall, a till by the door, gondolas between.'),
-    ('leisure', 'Bars, card halls, baths', dict(fix='wc|wc', wall=[('barc', 1, 'back'), ('shelf', 2, 'back')], floor=[('card', 6)]),
-     'The bar on a back wall with stools, card tables in the rest; a bathhouse puts tubs where the tables are.'),
+    ('leisure', 'Bars and card halls', dict(fix='wc|wc', wall=[('barc', 1, 'back'), ('shelf', 2, 'back')], floor=[('card', 6)]),
+     'Bars, card halls, baths, brothels: the leisure trades. The bar on a back wall with stools, card tables in the rest; a bathhouse puts tubs where the tables are.'),
+    ('brothel', 'Brothels', dict(fix='wc+shower|wc+shower', wall=[('suite', 6, 'any'), ('barc', 1, 'any')], floor=[('till', 1), ('sofa', 2)]),
+     'Bars, card halls, baths, brothels: the leisure trades. A brothel puts private rooms with a bed and basin on the back walls, a lounge with a bar and sofas by the door.'),
     ('office', 'Offices', dict(fix='wc|wc', wall=[('cabinet', 4, 'back')], floor=[('till', 1), ('desks4', 3), ('desks2', 2)]),
      'Records on the back walls, reception by the door, desks in fours and twos.'),
     ('clinic', 'Clinics', dict(fix='wc+shower|sink', wall=[('medbed', 5, 'back'), ('cabinet', 1, 'any')], floor=[('till', 1), ('chairs', 1)]),
@@ -197,7 +206,7 @@ def layout(var, typ, mode='multi'):
     wets = []
     wets = wets0
     door_zones = [Point(d_[0][0] + math.cos(d_[1]) * 0.6, d_[0][1] + math.sin(d_[1]) * 0.6).buffer(1.0) for d_ in v['doors']]
-    blocked = unary_union([core_clear] + [w[1].buffer(0.12) for w in wets] + [w[2] for w in wets] + door_zones)
+    blocked = unary_union([core_clear] + [w[1].buffer(0.06) for w in wets] + [w[2] for w in wets] + door_zones)
     placed = []           # (kind, centre, ang, polygon)
     out = dict(units=U, core=core_poly, wets=wets, placed=placed, kitchen=None, v=v)
     for ui, u in enumerate(U):
@@ -238,6 +247,8 @@ def layout(var, typ, mode='multi'):
                 while s + L < Lw - 0.2 and got < n:
                     c = (a[0] + d[0] * (s + L / 2) + nrm[0] * (0.18 + D / 2), a[1] + d[1] * (s + L / 2) + nrm[1] * (0.18 + D / 2))
                     poly = affinity.rotate(sbox(c[0] - L / 2, c[1] - D / 2, c[0] + L / 2, c[1] + D / 2), math.degrees(ang), origin=c)
+                    if mod == 'suite':        # a room keeps a clear apron in front of its door
+                        poly = affinity.rotate(sbox(c[0] - L / 2, c[1] - D / 2, c[0] + L / 2, c[1] + D / 2 + 0.9), math.degrees(ang), origin=c)
                     if fits(poly, region, 0.05): placed.append((mod, c, ang, poly)); got += 1; s += L + 0.15
                     else: s += 0.15
                 if got >= n: return
@@ -330,11 +341,20 @@ def draw_floor(p, var, typ, key, mode='multi'):
     for mod, c, ang, poly in L_['placed']:
         if mod in CAP: k_, n_ = CAP[mod]; cap[k_] = cap.get(k_, 0) + n_
     area = sum(u.area for u in L_['units'])
-    n, bad = door_check(p, [q[3] for q in L_['placed']])
+    n, bad = door_check(p, solids_of(L_['placed']))
     mark_bad(p, bad)
     STATS['doors'] += n; STATS['bad'] += len(bad); STATS['moved'] += v['_moved']
     return cap, area
 STATS = dict(doors=0, bad=0, moved=0)
+def solids_of(placed):
+    """Furniture for the door check: a private room counts by its bed and basin, not its whole footprint."""
+    out = []
+    for mod, c, ang, poly in placed:
+        if mod == 'suite':
+            for dx, dy, w, h in ((-0.45, -0.15, 1.95, 1.4), (1.15, -0.55, 0.45, 0.4)):
+                q = loc(c, ang, dx, dy); out.append(Polygon(rect(q[0], q[1], w, h, math.degrees(ang))))
+        else: out.append(poly)
+    return out
 def doorm(p, pt, ang):
     p.poly([(pt[0] - math.cos(ang) * 0.9, pt[1] - math.sin(ang) * 0.9), (pt[0] - math.cos(ang) * 0.15 - math.sin(ang) * 0.4, pt[1] - math.sin(ang) * 0.15 + math.cos(ang) * 0.4),
             (pt[0] - math.cos(ang) * 0.15 + math.sin(ang) * 0.4, pt[1] - math.sin(ang) * 0.15 - math.cos(ang) * 0.4)], fill='#1d6e3a')
@@ -373,6 +393,6 @@ def sheet(rows, out, part):
     surf.write_to_png(out); print(out, W, H)
 ROWS = [(k, n, s, c) for k, n, s, c in TYPES]
 if __name__ == '__main__':
-    sheet(ROWS[:6], '/home/claude/blk/building types by tile variation 1.png', '1 of 2')
-    sheet(ROWS[6:], '/home/claude/blk/building types by tile variation 2.png', '2 of 2')
+    sheet(ROWS[:7], '/home/claude/blk/building types by tile variation 1.png', '1 of 2')
+    sheet(ROWS[7:], '/home/claude/blk/building types by tile variation 2.png', '2 of 2')
     print('door check:', STATS)

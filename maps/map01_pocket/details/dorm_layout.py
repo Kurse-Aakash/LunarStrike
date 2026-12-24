@@ -10,7 +10,7 @@ def rect(cx, cy, w, h, ang=0.0):
 def box(x0, x1, y0, y1): return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 def mirror(poly): return [(-x, y) for x, y in poly][::-1]
 
-COL = dict(floor='#e9ddc8', wet='#9ec9cf', bunk='#7d6a8a', mattress='#d9d2e6', locker='#5d6f7f', counter='#8a5a3c', fridge='#c9cfd4',
+COL = dict(pcdesk='#c8b28e', screen='#1f2a33', floor='#e9ddc8', wet='#9ec9cf', bunk='#7d6a8a', mattress='#d9d2e6', locker='#5d6f7f', counter='#8a5a3c', fridge='#c9cfd4',
            table='#b07a4e', stool='#6f4a30', wc='#f4f4f4', shower='#bfe3ea', basin='#f4f4f4', riser='#4f6d7a', rack='#6f7a86', curtain='#a58fb8')
 
 def west_unit(stair=False):
@@ -52,6 +52,10 @@ def west_unit(stair=False):
     for sx, sy in ((tx - 0.9, 2.88), (tx + 0.9, 2.88), (tx, 2.2), (tx, 3.55)):
         it.append(('stool', rect(sx, sy, 0.36, 0.36), 0.0, 0.45, None))
     it.append(('rack', box(-5.5, -5.15, 2.35, 3.0), 0.0, 1.7, 'coats and boots'))
+    # a shared computer on the alley wall (the north-west wall), clear of the side door
+    it.append(('pcdesk', rect(-4.025, 3.77, 1.1, 0.6, 30), 0.0, 0.75, 'shared computer'))
+    it.append(('screen', rect(-4.14, 3.97, 0.5, 0.08, 30), 0.75, 1.15, None))
+    it.append(('stool', rect(-3.775, 3.34, 0.4, 0.4, 30), 0.0, 0.45, None))
     return it
 WALL_H, WT, IW = 3.15, 0.25, 0.12
 # doors: (wall from, wall to, position along the wall 0..1, width, label)
