@@ -22,8 +22,9 @@ controls are in [`../../fps/README.md`](../../fps/README.md).
 | `test_pocket.gd` | Self-test: colliders, the spawn, walking the platform, climbing a public and a private stair. |
 
 Notes:
-- **Stairs:** spiral stairs climb anticlockwise (seen from above). Keep to the outer half of a compound's
-  private stair; its inner edge is too steep to walk.
+- **Stairs:** spiral stairs climb anticlockwise (seen from above), three-quarters of a turn per storey, with a
+  flat landing flush with every floor they serve (a fifth to a quarter of the circle, turned to face the most usable
+  floor); the rest of the opening is railed. Keep to the outer half of a compound's private stair.
 - **Coordinates:** Blender's (x, y, z) is Godot's (x, z, −y). North on the plans is Godot's −Z.
 
 Self-test: `godot --headless --path . -s res://maps/map01_pocket/test_pocket.gd`

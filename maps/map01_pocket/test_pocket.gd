@@ -68,11 +68,15 @@ func run() -> void:
 	await physics(90)
 	Input.action_release("fps_forward")
 	check(p.global_position.x - x0 > 3.0 and absf(p.global_position.y) < 0.2, "walks east along the platform (%.1f m)" % (p.global_position.x - x0))
-	# a public spiral stair: S2 (G2), levels -4 to +4; start at its foot on level 0, east side of the turn
+	# a public spiral stair: S2 (G2), levels -4 to +4; start on its landing at level 0 and climb anticlockwise
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://maps/map01_pocket/mapdata.json"))
 	var s: Dictionary = data["stairs"].filter(func(s): return s["id"] == 2)[0]
 	var c := Vector3(s["x"], 0.0, -s["y"])
-	p.global_position = c + Vector3(1.45, 0.05, 0)
+	var la := deg_to_rad(float(s["landing_deg"]) + 45.0)
+	p.global_position = c + Vector3(1.45 * cos(la), 0.05, -1.45 * sin(la))
+	p.velocity = Vector3.ZERO
+	await physics(60)
+	check(p.is_on_floor() and absf(p.global_position.y) < 0.15, "stands on S2's landing at level 0 (y %.2f)" % p.global_position.y)
 	p.velocity = Vector3.ZERO
 	await physics(20)
 	var gain := await climb(p, c, 1.45, 5.0)
@@ -80,10 +84,11 @@ func run() -> void:
 	# a compound's private stair: the first compound with its lowest floor at level 0 or above
 	var comp: Dictionary = data["compounds"].filter(func(c): return c["k0"] >= 0 and c["k1"] > c["k0"])[0]
 	var cc := Vector3(comp["x"], comp["k0"] * 3.5, -comp["y"])
-	p.global_position = cc + Vector3(1.05, 0.05, 0)
+	var lc := deg_to_rad(float(comp["landing_deg"]) + 30.0)
+	p.global_position = cc + Vector3(1.0 * cos(lc), 0.05, -1.0 * sin(lc))
 	p.velocity = Vector3.ZERO
 	await physics(20)
-	var gain2 := await climb(p, cc, 1.05, 5.0)
+	var gain2 := await climb(p, cc, 1.0, 5.0)
 	check(gain2 > 2.5, "climbs compound C%d's private stair (%.2f m in 5 s)" % [comp["id"], gain2])
 	printerr("%d failures" % fails)
 	quit(1 if fails else 0)

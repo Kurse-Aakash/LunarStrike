@@ -69,7 +69,7 @@ def legend(d, x, y, cols=1, colw=760, rowh=40, fs=25):
             ('box', '#e2d3b8', 'Home (studio)'), ('box', '#d4a5c9', 'Staff dorm (bunks)'),
             ('box', '#6d6a66', 'Street (covered)'), ('box', '#7b6a55', 'Alley (covered passage)'), ('box', '#d8cd9c', 'Plaza (open 2 storeys)'),
             ('box', '#9c978d', 'Roof of a lower stack'), ('box', '#4c4a46', 'Open below / the liner'),
-            ('disc', '#e39a3b', 'Public spiral stair (S#)'), ('hex', CT, 'Compound C#: one business, 2-4 floors'), ('pdisc', '#a8571c', 'Private stair inside a compound'),
+            ('disc', '#e39a3b', 'Public spiral stair (S#)'), ('box', '#c77a2a', 'Stair landing (flush with the floor)'), ('hex', CT, 'Compound C#: one business, 2-4 floors'), ('pdisc', '#a8571c', 'Private stair inside a compound'),
             ('cin', CT, 'Compound street door (lowest floor)'), ('cout', CT, 'Compound back door (top floor)'),
             ('box', '#c4a07c', 'Bridge across a light well (W#)'), ('bstair', '#e39a3b', 'Back stair (straight flight)'),
             ('guard', '#d14b3c', 'Guard (A crew A, B crew B, P police)'), ('line', '#d14b3c', 'Patrol route'),

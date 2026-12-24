@@ -63,7 +63,7 @@ for nm, hx in (('Wall', '#cfc9bd'), ('Floor', '#8e8a83'), ('Roof', '#b9b3a7'), (
                ('Pipes', '#86a3b4'), ('Light', '#f1ecd2'),
                ('FloorLiving', '#e2d3b8'), ('FloorFood', '#e7a46a'), ('FloorShop', '#a7c98c'), ('FloorWork', '#9db2c8'), ('FloorClinic', '#e9eef2'),
                ('FloorDorm', '#d4a5c9'), ('FloorFarm', '#5fb39b'), ('FloorPlant', '#c7bd5a'), ('FloorLeisure', '#c3aee6'),
-               ('PrivStairs', '#a8571c'), ('Alley', '#7b6a55'), ('Vat', '#7fc9a8'), ('Bunk', '#7d6a8a'),
+               ('PrivStairs', '#a8571c'), ('Landing', '#c77a2a'), ('PrivLanding', '#8a4313'), ('Alley', '#7b6a55'), ('Vat', '#7fc9a8'), ('Bunk', '#7d6a8a'),
                ('Street', '#6d6a66'), ('Public', '#d8cd9c'), ('Railing', '#56534e'), ('Counter', '#8a5a3c'), ('Table', '#b07a4e'),
                ('Machine', '#4f5a66'), ('Planter', '#5f7d4f'),
                ('Guard', '#d14b3c'), ('PatrolLine', '#d14b3c'), ('HQ', '#7b4fc9'), ('Objective', '#2f6fd1'), ('Contact', '#222222'),
@@ -214,6 +214,30 @@ for c in sorted(cands, key=lambda c: not on_ns_line(c)):
     gap = 2.2 if on_ns_line(c) else 3.2
     if all(math.dist(CELLS[c], CELLS[s]) > gap * 2 * AP for s in STAIRS):
         STAIRS.add(c)
+# Landings: each spiral climbs a storey in less than a full turn and leaves a flat landing at every floor it serves,
+# a sector of LAND_PUB (public) or LAND_PRIV (compound) degrees, turned to face the most usable floor. The flights stack
+# under one another; the rest of the opening round the stair gets a railing.
+LAND_PUB, LAND_PRIV = math.radians(90), math.radians(60)
+def tri_in_sector(t, A, F):
+    lo = math.radians(30 + 60 * (t % 6)); hi = lo + math.radians(60)
+    return any(min(hi, A + F + o) - max(lo, A + o) > math.radians(5) for o in (-2 * math.pi, 0, 2 * math.pi))
+def pick_landing(cell, ks, F, good):
+    best = None
+    for i in range(12):
+        A = math.radians(30 * i)
+        sc = sum(1 for k in ks for t in range(6) if tri_in_sector(t, A, F) and good(ttype(cell, t, k)))
+        if best is None or sc > best[0]: best = (sc, A)
+    return best[1]
+STAIR_SPANS = {}
+for cell in STAIRS:
+    ks_ = sorted(LEVELS_OF[cell])
+    if len(ks_) < 2: continue
+    k0_, k1_ = ks_[0], ks_[-1]
+    if cell in EXITS: k0_, k1_ = min(k0_, -2), max(k1_, 2)
+    STAIR_SPANS[cell] = (k0_, k1_)
+LAND_A = {cell: pick_landing(cell, range(k0_ + 1, k1_ + 1), LAND_PUB, walkable) for cell, (k0_, k1_) in STAIR_SPANS.items()}
+for c_ in EXITS:
+    if c_ in LAND_A: LAND_A[c_] = math.radians(135)       # the station exits land facing west, where their platform door is
 RC = 1.6                      # private stair radius at the centre of a compound hexagon
 COMP_AT = {}                  # (cell, level) -> compound index
 def rin(cell, k=None):
@@ -355,6 +379,7 @@ for ci, cp in enumerate(COMPOUNDS):
         cp['air'] = 'A%d' % (AIR.index(ci) + 1)
     elif cp['type'] == 'air plant':      # no stray air plants: the town's air comes from the three sized ones
         cp['type'] = 'water works' if cp['k0'] <= -3 else 'machine shop'; cp['floors'] = floors_of(cp['type'], n)
+COMP_LAND = [pick_landing(cp['cell'], range(cp['k0'] + 1, cp['k1'] + 1), LAND_PRIV, lambda ty: ty == 'room') for cp in COMPOUNDS]
 print('air plants', [(COMPOUNDS[ci]['air'], COMPOUNDS[ci]['k0'], COMPOUNDS[ci]['k1'], tuple(round(v) for v in CELLS[COMPOUNDS[ci]['cell']])) for ci in AIR])
 
 def station_dist(n): x, y, z = node_pos(n); return math.dist((x, y), (0, 3))
@@ -401,19 +426,21 @@ for cell in CELLS:
             else:
                 EDGES.append((na, nb, 'door', (key, k, mid), key[0] == 'r'))
         if cell in STAIRS:
-            here = sorted({n for t in range(6) for n in [node_of(cell, t, k)] if n}, key=str)
+            sp_ = STAIR_SPANS.get(cell, (k, k))
+            here = sorted({n for t in range(6) for n in [node_of(cell, t, k)] if n and (k <= sp_[0] or tri_in_sector(t, LAND_A.get(cell, 0), LAND_PUB))}, key=str)
             for n in here[1:]: EDGES.append((here[0], n, 'stair', (cell, k), True))
-            up = [kk for kk in sorted(LEVELS_OF[cell]) if kk > k and any(node_of(cell, t, kk) for t in range(6))]
+            up = [kk for kk in sorted(LEVELS_OF[cell]) if kk > k and any(node_of(cell, t, kk) and tri_in_sector(t, LAND_A.get(cell, 0), LAND_PUB) for t in range(6))]
             if up and here:
-                there = sorted({n for t in range(6) for n in [node_of(cell, t, up[0])] if n}, key=str)
+                there = sorted({n for t in range(6) for n in [node_of(cell, t, up[0])] if n and tri_in_sector(t, LAND_A.get(cell, 0), LAND_PUB)}, key=str)
                 EDGES.append((here[0], there[0], 'stair', (cell, k, up[0]), True))
         if (cell, k) in COMP_AT:      # the private stair: every room on a floor opens onto it, and it climbs to the next floor
             ci = COMP_AT[(cell, k)]
-            here = sorted({n for t in range(6) for n in [node_of(cell, t, k)] if n in COMP_ROOM}, key=str)
+            A_ = COMP_LAND[ci]
+            here = sorted({n for t in range(6) for n in [node_of(cell, t, k)] if n in COMP_ROOM and (k == COMPOUNDS[ci]['k0'] or tri_in_sector(t, A_, LAND_PRIV))}, key=str)
             for n in here[1:]: EDGES.append((here[0], n, 'cstair', (cell, k), True))
-            if k < COMPOUNDS[ci]['k1']:
-                there = sorted({n for t in range(6) for n in [node_of(cell, t, k + 1)] if n in COMP_ROOM}, key=str)
-                EDGES.append((here[0], there[0], 'cstair', (cell, k, k + 1), True))
+            if k < COMPOUNDS[ci]['k1'] and here:
+                there = sorted({n for t in range(6) for n in [node_of(cell, t, k + 1)] if n in COMP_ROOM and tri_in_sector(t, A_, LAND_PRIV)}, key=str)
+                if there: EDGES.append((here[0], there[0], 'cstair', (cell, k, k + 1), True))
 # pick each compound's street entrance and back door
 for ci, cp in enumerate(COMPOUNDS):
     ins = cp.get('in_c', []); random.shuffle(ins); ins.sort(key=lambda r: r[0])           # streets first
@@ -566,13 +593,6 @@ for e in CHOSEN:
     ADJ[e[0]].append((e[1], e)); ADJ[e[1]].append((e[0], e))
 
 # ------------------------------------------------------------------ build the modules
-STAIR_SPANS = {}
-for cell in STAIRS:
-    ks = sorted(LEVELS_OF[cell])
-    if len(ks) < 2: continue
-    k0, k1 = ks[0], ks[-1]
-    if cell in EXITS: k0, k1 = min(k0, -2), max(k1, 2)
-    STAIR_SPANS[cell] = (k0, k1)
 def well_r(cell, k):
     if cell in STAIR_SPANS and STAIR_SPANS[cell][0] < k <= STAIR_SPANS[cell][1]: return RH
     ci = COMP_AT.get((cell, k))
@@ -662,46 +682,79 @@ def ramp_quads(level, quads, th=0.08):
     for q in quads:
         b = len(V); V += [tuple(p) for p in q] + [(p[0], p[1], p[2] - th) for p in q]
         F.append((b, b + 1, b + 2, b + 3)); F.append((b + 7, b + 6, b + 5, b + 4))
-def helix(level, cx, cy, z0, turns, r0, r1, seg=32):
-    qs = []
-    for i in range(int(seg * turns)):
-        a0 = 2 * math.pi * i / seg; a1 = 2 * math.pi * (i + 1) / seg
-        za, zb = z0 + SH * i / seg, z0 + SH * (i + 1) / seg
-        qs.append([(cx + r0 * math.cos(a0), cy + r0 * math.sin(a0), za), (cx + r1 * math.cos(a0), cy + r1 * math.sin(a0), za),
-                   (cx + r1 * math.cos(a1), cy + r1 * math.sin(a1), zb), (cx + r0 * math.cos(a1), cy + r0 * math.sin(a1), zb)])
-    ramp_quads(level, qs)
+def helix(level, cx, cy, z0, r0, r1, A0, sweep, seg=64, rings=6, th=0.08):
+    # a shared grid, fine in both directions: every triangle of a coarse helicoid slopes steeply near the core,
+    # and a character treats anything over 45 degrees as a wall
+    V, F = _acc(level, 'ramp', 'Stairs', 'only'); n_ = max(4, int(seg * sweep / (2 * math.pi)))
+    b = len(V); W = rings + 1
+    for i in range(n_ + 1):
+        a = A0 + sweep * i / n_; z = z0 + SH * i / n_
+        for j in range(W):
+            r_ = r0 + (r1 - r0) * j / rings; V.append((cx + r_ * math.cos(a), cy + r_ * math.sin(a), z))
+    top = b; bot = len(V)
+    V += [(x, y, z - th) for x, y, z in V[top:bot]]
+    for i in range(n_):
+        for j in range(rings):
+            q = (i * W + j, i * W + j + 1, (i + 1) * W + j + 1, (i + 1) * W + j)
+            F.append(tuple(top + v for v in q)); F.append(tuple(bot + v for v in reversed(q)))
 # spiral stairs: one full turn per storey, the whole height of the stack
 def wedge(level, a0, a1, r0, r1, cx, cy, z0, z1, m='Stairs'):
     pts = [(cx + r0 * math.cos(a0), cy + r0 * math.sin(a0)), (cx + r1 * math.cos(a0), cy + r1 * math.sin(a0)),
            (cx + r1 * math.cos(a1), cy + r1 * math.sin(a1)), (cx + r0 * math.cos(a1), cy + r0 * math.sin(a1))]
     prism(level, 'stairs', m, pts, z0, z1, col=False)
-for cp in COMPOUNDS:     # private stairs: tighter, one turn per storey, only inside the compound
-    cx, cy = CELLS[cp['cell']]; n = 16
-    for k in range(cp['k0'], cp['k1']):
-        for s in range(n):
-            a0 = 2 * math.pi * s / n; a1 = 2 * math.pi * (s + 1.08) / n; zt = ZF(k) + SH * (s + 1) / n
-            wedge(L(k), a0, a1, 0.25, RC - 0.12, cx, cy, zt - 0.18, zt, 'PrivStairs')
+def hex_r(theta, wr):     # distance from the centre to the edge of a hexagonal opening (vertices at 30 + 60t degrees)
+    t = math.floor((math.degrees(theta) - 30) / 60); mid = math.radians(60 + 60 * t)
+    return wr * math.cos(math.radians(30)) / math.cos(theta - mid)
+def landing(level, cx, cy, z, A, F, wr, m):
+    pts = [(cx, cy)]; angs = [A] + [math.radians(30 + 60 * i) + 2 * math.pi * j for j in (0, 1) for i in range(6)
+                                    if A < math.radians(30 + 60 * i) + 2 * math.pi * j < A + F] + [A + F]
+    for a in sorted(angs): r_ = hex_r(a, wr) - 0.01; pts.append((cx + r_ * math.cos(a), cy + r_ * math.sin(a)))
+    prism(level, 'landing', m, pts, z - SLAB, z)
+def well_rail(level, cell, cx, cy, z, A, F, wr, k, ok):
+    # a railing round the opening, on the floor side, except at the landing
+    for t in range(6):
+        shaft = not any(ok(ttype(cell, t_, k)) for t_ in range(6))    # inside an enclosed shaft: rail the whole opening
+        if not shaft and not ok(ttype(cell, t, k)): continue
+        a, b = hv((cx, cy), t), hv((cx, cy), t + 1); f_ = (wr + 0.06) / R
+        a = (cx + (a[0] - cx) * f_, cy + (a[1] - cy) * f_); b = (cx + (b[0] - cx) * f_, cy + (b[1] - cy) * f_)
+        run = None
+        for i in range(9):
+            u0, u1 = i / 9, (i + 1) / 9; m_ = (a[0] + (b[0] - a[0]) * (u0 + u1) / 2, a[1] + (b[1] - a[1]) * (u0 + u1) / 2)
+            th = math.atan2(m_[1] - cy, m_[0] - cx) % (2 * math.pi)
+            inside = any(A + o <= th <= A + F + o for o in (-2 * math.pi, 0, 2 * math.pi))
+            if not inside: run = (run[0] if run else u0, u1)
+            if (inside or i == 8) and run:
+                p_ = (a[0] + (b[0] - a[0]) * run[0], a[1] + (b[1] - a[1]) * run[0]); q_ = (a[0] + (b[0] - a[0]) * run[1], a[1] + (b[1] - a[1]) * run[1])
+                owall(level, 'railing', 'Railing', p_, q_, z, 1.0, (), 0.08); run = None
+def flights(cx, cy, k0, k1, A, F, r0, r1, n, m, wr, cell, ok, tread=0.2):
+    sweep = 2 * math.pi - F
+    for k in range(k0, k1):
+        for s in range(n - 1):           # n risers: n-1 treads, then the step up onto the landing above
+            a0 = A + F + sweep * s / (n - 1); a1 = A + F + sweep * (s + 1.06) / (n - 1); zt = ZF(k) + SH * (s + 1) / n
+            wedge(L(k), a0, a1, r0, r1, cx, cy, zt - tread, zt, m)
+        helix(L(k), cx, cy, ZF(k), r0, r1, A + F, sweep)
+    for k in range(k0 + 1, k1 + 1):
+        landing(L(k), cx, cy, ZF(k), A, F, wr, 'PrivLanding' if m == 'PrivStairs' else 'Landing')
+        well_rail(L(k), cell, cx, cy, ZF(k), A, F, wr, k, ok)
+for ci, cp in enumerate(COMPOUNDS):     # private stairs: tighter, only inside the compound
+    cx, cy = CELLS[cp['cell']]
+    flights(cx, cy, cp['k0'], cp['k1'], COMP_LAND[ci], LAND_PRIV, 0.25, RC - 0.12, 18, 'PrivStairs', RC, cp['cell'], lambda ty: ty == 'room', 0.18)
     for k in range(cp['k0'], cp['k1'] + 1):     # where a street crosses the hexagon, a partition keeps the stair private
         for t in range(6):
             if ttype(cp['cell'], t, k) != 'road': continue
             a, b = hv((cx, cy), t), hv((cx, cy), t + 1); f_ = (RC + 0.12) / R
             owall(L(k), 'stairwell', 'Wall', (cx + (a[0] - cx) * f_, cy + (a[1] - cy) * f_), (cx + (b[0] - cx) * f_, cy + (b[1] - cy) * f_), ZF(k), SH, (), 0.15)
-    for k in range(cp['k0'], cp['k1']): helix(L(k), cx, cy, ZF(k), 1, 0.25, RC - 0.12)
     prism(L(cp['k0']), 'stairs', 'PrivStairs', [(cx + 0.24 * math.cos(math.radians(60 * t)), cy + 0.24 * math.sin(math.radians(60 * t))) for t in range(6)], ZF(cp['k0']), ZF(cp['k1']) + 1.1)
 for cell, (k0, k1) in STAIR_SPANS.items():
-    cx, cy = CELLS[cell]; n = 20
-    for k in range(k0, k1):
-        for s in range(n):
-            a0 = 2 * math.pi * s / n; a1 = 2 * math.pi * (s + 1.08) / n; zt = ZF(k) + SH * (s + 1) / n
-            wedge(L(k), a0, a1, 0.35, RH - 0.15, cx, cy, zt - 0.2, zt)
+    cx, cy = CELLS[cell]; A = LAND_A[cell]
+    flights(cx, cy, k0, k1, A, LAND_PUB, 0.35, RH - 0.15, 20, 'Stairs', RH, cell, walkable)
     prism(L(k0), 'stairs', 'Stairs', [(cx + 0.33 * math.cos(math.radians(60 * t)), cy + 0.33 * math.sin(math.radians(60 * t))) for t in range(6)], ZF(k0), ZF(k1) + 1.2)
-    for k in range(k0, k1): helix(L(k), cx, cy, ZF(k), 1, 0.35, RH - 0.15)
     for k in range(k0, k1 + 1):
         if any(walkable(ttype(cell, t, k)) for t in range(6)): continue
         for t in range(6):
             p, q = hv((cx, cy), t), hv((cx, cy), t + 1)
             p = (cx + (p[0] - cx) * (RH + 0.2) / R, cy + (p[1] - cy) * (RH + 0.2) / R); q = (cx + (q[0] - cx) * (RH + 0.2) / R, cy + (q[1] - cy) * (RH + 0.2) / R)
-            ops = [DOOR(math.dist(p, q), 1.4)] if (k == 0 and t in (2, 5)) else []
+            ops = [DOOR(math.dist(p, q), 1.4)] if (k == 0 and tri_in_sector(t, A + math.radians(15), LAND_PUB - math.radians(30))) else []   # the shaft's door is at the landing
             owall(L(k), 'stairwell', 'Wall', p, q, ZF(k), SH, ops, 0.2)
 
 # ------------------------------------------------------------------ furniture by room function (also the cover)
@@ -829,9 +882,25 @@ def rect_minus(x0, x1, y0, y1, holes):
             if not any(h[0] < cx_ < h[1] and h[2] < cy_ < h[3] for h in holes): out.append((xs[i], xs[i + 1], ys[j], ys[j + 1]))
     return out
 HOLES = [(CELLS[c][0] - 2.7, CELLS[c][0] + 2.7, CELLS[c][1] - 2.7, CELLS[c][1] + 2.7) for c in EXITS]
+def hole_fill(kind, m, z0, z1, ylim=None):
+    # the square cut round each exit shaft, filled back in up to the shaft's hexagonal opening
+    for c in EXITS:
+        cx, cy = CELLS[c]; h = 2.7
+        def sq(th):
+            d_ = (math.cos(th), math.sin(th)); tt = min(h / abs(d_[0]) if abs(d_[0]) > 1e-9 else 1e9, h / abs(d_[1]) if abs(d_[1]) > 1e-9 else 1e9)
+            return (cx + d_[0] * tt, cy + d_[1] * tt)
+        for t in range(6):
+            a0, a1 = math.radians(30 + 60 * t), math.radians(90 + 60 * t)
+            va, vb = hv((cx, cy), t), hv((cx, cy), t + 1)
+            va = (cx + (va[0] - cx) * RH / R, cy + (va[1] - cy) * RH / R); vb = (cx + (vb[0] - cx) * RH / R, cy + (vb[1] - cy) * RH / R)
+            corners = [math.radians(45 + 90 * i) + o for i in range(4) for o in (0, 2 * math.pi) if a0 < math.radians(45 + 90 * i) + o < a1]
+            pts = [va, vb, sq(a1)] + [sq(a) for a in sorted(corners, reverse=True)] + [sq(a0)]
+            if ylim and any(p_[1] > ylim for p_ in pts): pts = [(x_, min(y_, ylim)) for x_, y_ in pts]
+            prism('Metro', kind, m, pts, z0, z1)
 for x0, x1, y0, y1 in rect_minus(-TX, TX, -TUBE_Y - 0.4, TUBE_Y + 0.4, HOLES):
     box('Metro', 'tuberoof', 'Tube', x0, x1, y0, y1, TUBE_Z1, TUBE_Z1 + 0.5)
     box('Metro', 'tube', 'Tube', x0, x1, y0, y1, TUBE_Z0 - 0.5, TUBE_Z0)
+hole_fill('tuberoof', 'Tube', TUBE_Z1, TUBE_Z1 + 0.5); hole_fill('tube', 'Tube', TUBE_Z0 - 0.5, TUBE_Z0)
 # merge the gate spans and cut them into the north wall, with a landing out to the street
 spans = sorted((max(a, PLAT[0] + 0.5), min(b, PLAT[1] - 0.5)) for a, b, n in STATION_GATES)
 merged = []
@@ -847,6 +916,7 @@ for a, b in GATES:
     box('Metro', 'platform', 'Street', a, b, wN - 0.2, 10.0, -SLAB - 0.02, -0.02)                       # landing to the street
 for x0, x1, y0, y1 in rect_minus(*PLAT, HOLES):
     box('Metro', 'platform', 'Platform', x0, x1, y0, y1, TUBE_Z0, 0.0)
+hole_fill('platform', 'Platform', TUBE_Z0, 0.0, PLAT[3])
 box('Metro', 'platform', 'Stairs', PLAT[0], PLAT[1], PLAT[2], PLAT[2] + 0.3, -0.02, 0.02, col=False)
 for k, y in enumerate((-4.6, -2.4)):
     box('Metro', 'track', 'Rail', -TX, TX, y - 0.06, y + 0.06, TUBE_Z0, TUBE_Z0 + 0.15, col=False)
@@ -897,7 +967,9 @@ for (level, kind, m, col), (V, F) in ACC.items():
     me = bpy.data.meshes.new(name); me.from_pydata(V, [], F); me.validate(); me.update()
     me.materials.append(MATS[m])
     o = bpy.data.objects.new(name, me); o['level'] = level; o['kind'] = kind
-    if col == 'only': o.hide_render = True; o.display_type = 'WIRE'
+    if col == 'only':
+        o.hide_render = True; o.display_type = 'WIRE'
+        me.polygons.foreach_set('use_smooth', [True] * len(me.polygons))     # lets the exporter share vertices
     C_LEVEL.objects.link(o); ALL.append(o)
 print('level meshes', len(ACC) + 1, 'faces', sum(len(f) for v, f in ACC.values()))
 
@@ -1221,7 +1293,7 @@ COMP_IDS = {ci: i + 1 for i, ci in enumerate(sorted(range(len(COMPOUNDS)), key=l
 compounds = []
 for ci, cp in enumerate(COMPOUNDS):
     c = CELLS[cp['cell']]
-    compounds.append(dict(id=COMP_IDS[ci], x=c[0], y=c[1], k0=cp['k0'], k1=cp['k1'], type=cp['type'], air=cp.get('air'), verts=[list(hv(c, t)) for t in range(6)],
+    compounds.append(dict(id=COMP_IDS[ci], x=c[0], y=c[1], k0=cp['k0'], k1=cp['k1'], type=cp['type'], air=cp.get('air'), landing_deg=round(math.degrees(COMP_LAND[ci])), landing_span=60, verts=[list(hv(c, t)) for t in range(6)],
                           floors=[dict(k=cp['k0'] + i, func=f_, what=w_) for i, (f_, w_) in enumerate(cp['floors'])],
                           entrance=dict(k=cp['entrance'][0], x=cp['entrance'][1][0], y=cp['entrance'][1][1]),
                           back=dict(k=cp['back'][0], x=cp['back'][1][0], y=cp['back'][1][1], to=cp['back'][2]) if cp['back'] else None,
@@ -1241,7 +1313,7 @@ mapdata = dict(
     streets={str(k): {rid: pts for rid, pts in v.items()} for k, v in streets.items()},
     plazas=[dict(name=nm, k0=PLAZAS[cs[0]][0], k1=PLAZAS[cs[0]][1], x=sum(CELLS[c][0] for c in cs) / len(cs), y=sum(CELLS[c][1] for c in cs) / len(cs))
             for nm in sorted({v[2] for v in PLAZAS.values()}) for cs in [[c for c, v in PLAZAS.items() if v[2] == nm]]],
-    stairs=[dict(id=STAIR_IDS[c], x=CELLS[c][0], y=CELLS[c][1], k0=STAIR_SPANS[c][0], k1=STAIR_SPANS[c][1], exit=c in EXITS) for c in STAIR_SPANS],
+    stairs=[dict(id=STAIR_IDS[c], x=CELLS[c][0], y=CELLS[c][1], k0=STAIR_SPANS[c][0], k1=STAIR_SPANS[c][1], exit=c in EXITS, landing_deg=round(math.degrees(LAND_A[c])), landing_span=90) for c in STAIR_SPANS],
     wells=[dict(id=WELL_IDS[c], x=CELLS[c][0], y=CELLS[c][1]) for c in VOIDS],
     bridges=[dict(k=k, a=list(ma), b=list(mb), well=WELL_IDS[vc]) for vc, d, k, ma, mb in BRIDGES],
     gates=[list(g) for g in GATES], platform=list(PLAT), tube_y=TUBE_Y, tube_x=TX,
