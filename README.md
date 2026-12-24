@@ -49,7 +49,7 @@ godot --headless --path . -s res://anim/tests/test_states.gd       # movement an
 godot --headless --path . -s res://gore/tests/bench_hitboxes.gd  # hitbox and shot timings
 godot --headless --path . -s res://fps/test_fps.gd                # FPS controller, treatment, pickups, debug view, shooting corpses apart (34)
 godot --headless --path . -s res://fps/test_player_body.gd        # the player's own body, first person, a steady rifle (38)
-godot --headless --path . -s res://maps/map01_pocket/test_pocket.gd  # the pocket city: colliders, spawn, gates, stairs (11)
+godot --headless --path . -s res://maps/map01_pocket/test_pocket.gd  # the pocket city: colliders, spawn, gates, freight dock, stairs (13)
 ```
 
 ## Credits

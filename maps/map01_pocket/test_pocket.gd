@@ -77,6 +77,17 @@ func run() -> void:
 	await physics(120)
 	Input.action_release("fps_forward")
 	check(p.global_position.x > 6.5 and absf(p.global_position.y) < 0.2, "through the north gate onto Station Road (x %.1f)" % p.global_position.x)
+	# the freight dock, west of the track: stand on it, then walk east through cargo door 2 and drop onto the track bed
+	p.global_position = Vector3(-8.4, 0.05, 17.5)
+	p.velocity = Vector3.ZERO
+	p.rotation.y = deg_to_rad(-90.0)
+	await physics(30)
+	check(p.is_on_floor() and absf(p.global_position.y) < 0.15 and scene.readout(p.global_position).begins_with("Level 0"), "stands on the freight dock (y %.2f)" % p.global_position.y)
+	Input.action_press("fps_forward")
+	await physics(120)
+	Input.action_release("fps_forward")
+	await physics(30)
+	check(p.global_position.x > -5.0 and p.global_position.y < -1.5, "through cargo door 2 onto the track bed (x %.1f, y %.2f)" % [p.global_position.x, p.global_position.y])
 	# a public spiral stair: S2 (G2), levels -4 to +4; start on its landing at level 0 and climb anticlockwise
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://maps/map01_pocket/mapdata.json"))
 	var s: Dictionary = data["stairs"].filter(func(s): return s["id"] == 2)[0]

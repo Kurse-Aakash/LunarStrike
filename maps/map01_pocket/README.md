@@ -5,15 +5,20 @@ insulating concrete liner, with the metro crossing it north to south at level 0.
 same base tile (an equilateral triangle, 6.5 m sides) out to the liner; only whole tiles are used, so a narrow gap is
 left where the curved wall cuts the grid. Thirteen levels (−6 to +6, 3.5 m storeys), each a solid plate with no drops to the level below: covered avenues
 and alleys, three single-storey plazas, public spiral stairs with landings, multi-storey compounds with private
-stairs, three sized air plants, and low storage under the dome where the headroom is under 2.4 m. Rooms of the same
-use that share a hexagon and floor are one unit with no partition between them; homes and dorms stay separate
-studios.
+stairs, three sized air plants, and low storage under the dome where the headroom is under 2.4 m. Neighbouring units
+of the same trade in one hexagon share one open floor.
 
 **Level 0, the arrivals floor:** the metro runs north-south in the two tile bands either side of x = 0 (the track
-pit west, the platform east). Three gates (north, main, freight) open from the platform onto Station Road, the next
-band east; Tube Lane is the band west of the tube. North of the station plaza are lodgings, a money changer and the
-two hiring halls; round the plaza food and shops; south, customs, freight forwarders and crate stores; west of the
-tube, workshops, food and homes. Named rooms are labelled on the atlas.
+pit west, the passenger platform east). Three gates (north, main, south) open from the platform onto Station Road, the
+next band east. The west side of the same track is the freight dock: the stretch of Tube Lane south of Lantern Street,
+with three cargo doors in the tube wall, warehouses behind it, goods lifts down to bulk stores on level -1, and a customs
+line with a checkpoint at each end. North of the station plaza are lodgings, a money changer and the two hiring halls;
+round the plaza food and shops; customs and the freight forwarders sit where the dock meets the town. Named rooms are
+labelled on the atlas.
+
+**Units:** no unit (a home, a dorm, a shop, a workshop, a warehouse) is smaller than 3 adjacent tiles (591 sq ft); a
+whole hexagon floor is two half-hexagon units. A pocket of 1 or 2 tiles joins the unit next door, or becomes a nook of
+the street. Homes and dorms are sized to about 150 sq ft a person.
 
 **Explore it:** open `pocket_explore.tscn` (the project's main scene) and press F5. You start on the station
 platform beside the rails by the north gate, looking south. The corner readout gives your level and grid square; match it against
@@ -29,7 +34,7 @@ controls are in [`../../fps/README.md`](../../fps/README.md).
 | `lights.json` | Light positions (Godot coordinates). |
 | `map01_pocket_atlas.pdf` | The labelled atlas. |
 | `source/` | The Blender build (`build_pocket3.py`), the plan renders and the atlas script. |
-| `test_pocket.gd` | Self-test: colliders, the spawn, walking the platform, climbing a public and a private stair. |
+| `test_pocket.gd` | Self-test: colliders, the spawn, walking the platform, the freight dock and its cargo doors, climbing a public and a private stair. |
 
 Notes:
 - **Stairs:** spiral stairs climb anticlockwise (seen from above), three-quarters of a turn per storey, with a

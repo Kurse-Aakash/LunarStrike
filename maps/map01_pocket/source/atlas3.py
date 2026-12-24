@@ -14,10 +14,10 @@ S = MW / 118.0                      # pixels per metre (ortho scale 118 m across
 def P(x, y): return (MX + MW / 2 + x * S, MY + MH / 2 - y * S)
 def lvname(k): return 'Level 0' if k == 0 else f'Level {k:+d}'
 def lvtag(k): return 'L0' if k == 0 else f'L{k:+d}'
-ROAD = {'ns-5': 'West Avenue', 'ns0': 'Central Avenue', 'ns5': 'East Avenue', 'd30': 'Lantern Street', 'd150': 'Pump Street', 'stn': 'Station Road', 'lane': 'Tube Lane'}
+ROAD = {'ns-5': 'West Avenue', 'ns0': 'Central Avenue', 'ns5': 'East Avenue', 'd30': 'Lantern Street', 'd150': 'Pump Street', 'stn': 'Station Road', 'lane': 'Tube Lane', 'dock': 'Freight dock'}
 FN = [('food', 'restaurants', '#e7a46a'), ('shop', 'shops', '#a7c98c'), ('work', 'workshops', '#9db2c8'), ('office', 'offices', '#9db2c8'),
-      ('leisure', 'bars, baths, halls', '#c3aee6'), ('farm', 'farm rooms', '#5fb39b'), ('plant', 'utility plant', '#c7bd5a'),
-      ('clinic', 'clinic rooms', '#e9eef2'), ('living', 'homes (studios)', '#e2d3b8'), ('dorm', 'staff dorms (8 bunks)', '#d4a5c9'), ('storage', 'low storage (under the dome)', '#a89f91'), ('alley', 'alley passages', '#7b6a55')]
+      ('leisure', 'bars, baths, halls', '#c3aee6'), ('farm', 'farm floors', '#5fb39b'), ('plant', 'utility plant', '#c7bd5a'),
+      ('clinic', 'clinic', '#e9eef2'), ('warehouse', 'warehouses and bulk stores', '#a9746e'), ('living', 'homes', '#e2d3b8'), ('dorm', 'staff dorms', '#d4a5c9'), ('storage', 'low storage (under the dome)', '#a89f91'), ('alley', 'alley passages', '#7b6a55')]
 CT = '#0b6e6e'     # compound colour
 COMPS = D['compounds']
 try: LINER = json.load(open(f'{OUTD}/liner_sections.json'))      # the liner's outline at each level (liner_sections.py)
@@ -69,12 +69,12 @@ def legend(d, x, y, cols=1, colw=760, rowh=40, fs=25):
     d.text((x, y), 'Legend', font=f(34, True), fill='#111'); y += 52
     rows = [('box', '#e7a46a', 'Restaurant'), ('box', '#a7c98c', 'Shop'), ('box', '#9db2c8', 'Workshop / office'), ('box', '#c3aee6', 'Bar, bathhouse, card hall'),
             ('box', '#5fb39b', 'Farm (vats, racks)'), ('box', '#c7bd5a', 'Utility plant (air, water, heat)'), ('box', '#e9eef2', 'Clinic'),
-            ('box', '#e2d3b8', 'Home (studio)'), ('box', '#d4a5c9', 'Staff dorm (bunks)'), ('box', '#a89f91', 'Low storage (under 2.4 m headroom)'),
+            ('box', '#a9746e', 'Warehouse / bulk store'), ('box', '#e2d3b8', 'Home (3+ tiles)'), ('box', '#d4a5c9', 'Staff dorm (bunks)'), ('box', '#a89f91', 'Low storage (under 2.4 m headroom)'),
             ('box', '#6d6a66', 'Street (covered)'), ('box', '#7b6a55', 'Alley (covered passage)'), ('box', '#d8cd9c', 'Plaza'),
             ('box', '#9c978d', 'Roof of a lower stack'), ('box', '#4c4a46', 'Open below / the liner'), ('lin', LC, 'Liner: inner face at waist height'), ('lind', '#f4c430', 'Liner at the floor (dashed yellow)'), ('lind', '#8fd3ff', 'Liner at the ceiling (dashed blue)'),
             ('disc', '#e39a3b', 'Public spiral stair (S#)'), ('box', '#c77a2a', 'Stair landing (flush with the floor)'), ('hex', CT, 'Compound C#: one business, 2-4 floors'), ('pdisc', '#a8571c', 'Private stair inside a compound'),
             ('cin', CT, 'Compound street door (lowest floor)'), ('cout', CT, 'Compound back door (top floor)'),
-            ('bstair', '#e39a3b', 'Back stair (straight flight)'),
+            ('bstair', '#e39a3b', 'Back stair (straight flight)'), ('lift', '#3f4a52', 'Goods lift (warehouse to bulk store)'),
             ('guard', '#d14b3c', 'Guard (A crew A, B crew B, P police)'), ('line', '#d14b3c', 'Patrol route'),
             ('dia', '#2f6fd1', 'Objective'), ('sq', '#7b4fc9', 'Crew boss HQ (radio hub)'), ('ring', '#111', 'Contact spot (one of three per run)'),
             ('stA', '#f2b632', 'Staff post, always filled'), ('stD', '#ffffff', 'Staff post, business hours'), ('civ', '#fff', 'Civilian (passer-by, customer)'), ('civz', '#fff', 'Civilian asleep (off shift)'), ('tri', '#2e9e5b', 'Player start')]
@@ -88,6 +88,7 @@ def legend(d, x, y, cols=1, colw=760, rowh=40, fs=25):
         elif kind == 'line': d.line((cx - 18, cy, cx + 18, cy), fill=c, width=6)
         elif kind == 'dia': d.polygon([(cx, cy - 17), (cx + 17, cy), (cx, cy + 17), (cx - 17, cy)], fill=c)
         elif kind == 'sq': d.rectangle((cx - 13, cy - 13, cx + 13, cy + 13), fill=c)
+        elif kind == 'lift': d.rectangle((cx - 14, cy - 14, cx + 14, cy + 14), fill=c, outline='#fff', width=2); d.text((cx, cy), 'L', font=f(18, True), fill='#fff', anchor='mm')
         elif kind == 'ring': d.ellipse((cx - 17, cy - 17, cx + 17, cy + 17), fill='#111'); d.ellipse((cx - 12, cy - 12, cx + 12, cy + 12), fill='white'); d.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill='#111')
         elif kind == 'civ': d.ellipse((cx - 10, cy - 10, cx + 10, cy + 10), fill='white', outline='#111', width=3)
         elif kind == 'tri': d.polygon([(cx + 16, cy), (cx - 10, cy - 14), (cx - 10, cy + 14)], fill=c)
@@ -115,7 +116,7 @@ def stack_diagram(d, x, y, k_now):
     return y
 
 LV_NOTE = {4: "The bidder's office and the crew boss", 3: 'Sky plaza', 2: 'Police desk above the north exit; the fixer',
-           0: 'The station, its gates and the station plaza', -2: 'Market court, the street clinic', -4: 'The mainframe'}
+           0: 'The station and its gates, the freight dock and warehouses', -1: 'Bulk stores under the warehouses', -2: 'Market court, the street clinic', -4: 'The mainframe'}
 _lk = round(D['pois']['lookout'][2] / D['storey'])
 LV_NOTE[_lk] = (LV_NOTE[_lk] + '; crew A lookout on a roof terrace') if _lk in LV_NOTE else 'Crew A lookout on a roof terrace'
 def comp_note(k):
@@ -133,7 +134,7 @@ def level_page(k):
     # title bar
     d.rectangle((0, 0, PW, 200), fill='#2d2b28')
     d.text((MX, 28), f'{lvname(k)}', font=f(84, True), fill='#ffffff')
-    d.text((MX + 520, 40), f'floor at {k * D["storey"]:+.1f} m from the metro platform  ·  {D["rooms"][str(k)]} rooms', font=f(40), fill='#e6e1d6')
+    d.text((MX + 520, 40), f'floor at {k * D["storey"]:+.1f} m from the metro platform  ·  {D["rooms"][str(k)]} units', font=f(40), fill='#e6e1d6')
     d.text((MX + 520, 100), note(k), font=f(40, True), fill='#f1c27a')
     d.text((PW - 60, 40), 'LunarStrike · map 1 · Discrete locale', font=f(34), fill='#bdb7aa', anchor='ra')
     d.text((PW - 60, 100), 'the pocket city (graybox)', font=f(30), fill='#bdb7aa', anchor='ra')
@@ -190,6 +191,28 @@ def level_page(k):
             cx, cy = P(HW + 0.2, (a + b) / 2); w_ = d.textlength(gn.upper(), font=f(22, True)) / 2 + 8
             bb = (cx - w_, cy - 15, cx + w_, cy + 15); d.rounded_rectangle(bb, 6, fill='#e3f1e6', outline='#1d4f2f', width=2)
             d.text((cx, cy), gn.upper(), font=f(22, True), fill='#1d4f2f', anchor='mm'); boxes.add(bb)
+    dk = D.get('dock')
+    if dk and k == 0:
+        x0, x1 = dk['x0'], dk['x1']
+        cx, cy = P((x0 + x1) / 2, (dk['y0'] + dk['y1']) / 2 + 3); rotated_label(img, cx, cy, 'FREIGHT DOCK', f(32, True), 90); d = ImageDraw.Draw(img)
+        boxes.add((cx - 22, cy - 130, cx + 22, cy + 130))
+        for i, (a, b) in enumerate(dk['doors']):
+            cx, cy = P(-HW - 0.2, (a + b) / 2); lab = f'CARGO DOOR {i + 1}'; w_ = d.textlength(lab, font=f(20, True)) / 2 + 8
+            bb = (cx - w_, cy - 14, cx + w_, cy + 14); d.rounded_rectangle(bb, 6, fill='#f6e7c8', outline='#7a5a10', width=2)
+            d.text((cx, cy), lab, font=f(20, True), fill='#6a4a08', anchor='mm'); boxes.add(bb)
+        for yy, lab in ((dk['y1'], 'CUSTOMS LINE (checkpoint)'), (dk['y0'], 'CUSTOMS LINE (checkpoint)')):
+            cx, cy = P((x0 + x1) / 2, yy); w_ = d.textlength(lab, font=f(20, True)) / 2 + 8
+            off = 22 if yy == dk['y1'] else -22
+            bb = (cx - w_, cy - off - 14, cx + w_, cy - off + 14); d.rounded_rectangle(bb, 6, fill='#fde3dc', outline='#9a2b1c', width=2)
+            d.text((cx, cy - off), lab, font=f(20, True), fill='#8a2b1c', anchor='mm'); boxes.add(bb)
+    if dk and k in (0, -1):
+        for lf in dk['lifts']:
+            cx, cy = P(lf['x'], lf['y']); d.rectangle((cx - 16, cy - 16, cx + 16, cy + 16), fill='#3f4a52', outline='#fff', width=3)
+            d.text((cx, cy), 'L', font=f(22, True), fill='#fff', anchor='mm'); boxes.add((cx - 18, cy - 18, cx + 18, cy + 18))
+            halo_text(d, (cx, cy + 32), 'goods lift', f(20, True), anchor='mm', fill='#2b3338', w=4)
+        if k == -1:
+            for wh in dk['warehouses']:
+                cx, cy = P(wh['x'], wh['y'] + 3.6); halo_text(d, (cx, cy), 'BULK STORE', f(22, True), anchor='mm', fill='#5a2f28', w=4)
     if k in (-1, 0, 1):
         for sy, nm in ((1, 'N'), (-1, 'S')):
             cx, cy = P(0, sy * (TL - 2.2)); halo_text(d, (cx, cy), f'bulkhead {nm} (line continues)', f(22, True), anchor='mm', fill='#6a5410', w=4)
@@ -267,6 +290,7 @@ def level_page(k):
         if len(pts) < 3: continue
         mx_ = sorted(p[0] for p in pts)[len(pts) // 2]; my_ = sorted(p[1] for p in pts)[len(pts) // 2]
         cand = sorted(pts, key=lambda p: (p[0] - mx_) ** 2 + (p[1] - my_) ** 2)
+        if rid == 'dock' or rid not in ROAD: continue          # the dock is drawn with the station; street nooks have no name
         ang = 90 if (rid.startswith('ns') or rid in ('stn', 'lane')) else (30 if rid == 'd30' else -30)
         for p in cand:
             if abs(p[0]) < D['tube_hw'] and k in (-1, 0, 1): continue
@@ -351,7 +375,7 @@ def level_page(k):
         if n:
             d.rectangle((x, y + 4, x + 28, y + 28), fill=c, outline='#555'); d.text((x + 42, y), f'{n} {nm}', font=f(26), fill='#222'); y += 35
     hs = D['housing'][str(k)]
-    d.text((x, y + 4), f"Housing: {hs['homes']} studios, {hs['beds']} dorm bunks", font=f(26, True), fill='#222'); y += 38
+    d.text((x, y + 4), f"Housing: {hs['homes']} homes for {hs.get('people', 0)} people, {hs['beds']} dorm bunks", font=f(26, True), fill='#222'); y += 38
     st = [m for m in D['marks'] if m['kind'] == 'staff' and lvl_of_mark(m) == k]
     d.text((x, y + 4), f"Staff posts: {sum(1 for m in st if m['shift'] == 'always')} always, {sum(1 for m in st if m['shift'] == 'day')} business hours", font=f(26, True), fill='#222'); y += 44
     sp = [s for s in D['stairs'] if s['k0'] <= k <= s['k1']]
@@ -379,7 +403,7 @@ def level_page(k):
             d.text((x + 66, y), f"{grid(c['x'], c['y'])}  {ctitle(c)} {c['k0']:+d}..{c['k1']:+d}: {fl}{tag}", font=f(21), fill='#222'); y += 29
     y += 16
     y = stack_diagram(d, x, y, k)
-    legend(d, MX, MY + MH + 56, cols=4, colw=610, rowh=37, fs=22)
+    legend(d, MX, MY + MH + 56, cols=5, colw=530, rowh=37, fs=21)
     return img
 
 def cover():
@@ -395,20 +419,20 @@ def cover():
     y = 240 + max(out.height, lng.height) + 70
     notes = ['A drained elliptical pocket under the ice, about 112 x 88 m and 56 m tall, sealed by an insulating concrete liner.',
              'The metro crosses it north to south at level 0 in a concrete tube, the only way in or out; thermal bulkheads close both ends.',
-             'Every level is a solid plate of one base tile (a 6.5 m equilateral triangle) out to the liner: 6 levels below the metro, 6 above.',
-             'Storeys are 3.5 m; tiles under the dome with less than 2.4 m of headroom are low storage.',
+             'Every level is a solid plate of one base tile (a 6.5 m triangle) out to the liner, 6 below the metro and 6 above, 3.5 m storeys; under the dome, low storage.',
              'Covered streets: West, Central and East Avenue on every level; Lantern Street (diagonal SW to NE) on even levels, Pump Street (SE to NW) on odd.',
              f"Plazas: station plaza (0), market court (-2), sky plaza (+3). Public spiral stairs S1 to S{len(D['stairs'])}; two of them are the station exits on Station Road.",
              f"{len(COMPS)} compounds (C1 to C{len(COMPS)}): a business stacked 2 to 4 floors in one hexagon with its staff quarters on top, joined by a private spiral stair.",
-             f"Rooms of the same use that share a hexagon and floor are one unit with no partition ({D['totals']['units']:,} units from {D['totals']['rooms']:,} rooms); homes and dorms stay separate studios.",
-             'A compound has only two doors: a street door on its lowest floor and a back door on its top floor, so its stair is a quiet way between levels.',
-             f"Alleys: {D['totals']['alleys']} rooms are covered passages cut into the blocks: every room can be reached, and all but a handful are within 3 doors of a street or alley.",
+             f"No unit is smaller than 3 adjacent tiles (591 sq ft): {D['totals']['units']:,} units, most a half hexagon. Neighbouring units of the same trade in one hexagon share one open floor.",
+             f"Homes and dorms are sized to about 150 sq ft a person: {D['totals']['homes']} homes for {D['totals']['home_people']} people, {D['totals']['dorm_beds']} dorm bunks.",
+             'Freight: the west side of the track is the freight dock, with three cargo doors, warehouses behind it, goods lifts to bulk stores on -1, and a customs line at each end.',
+             f"Alleys: {D['totals']['alleys']} units are covered passages cut into the blocks: every unit can be reached, and all but a handful are within 3 doors of a street or alley.",
              f"Air: three air plants (A1 to A3), sized so any two carry the peak load for about {D['air']['demand']['people']:,} people; page 3 has the sums.",
              'Grid squares are 10 m; letters run west to east, numbers north to south. North is up on every page. Page 2 lists every compound.']
-    for n in notes: d.text((MX, y), '·  ' + n, font=f(30), fill='#222'); y += 46
+    for n in notes: d.text((MX, y), '·  ' + n, font=f(30), fill='#222'); y += 44
     y += 20
     d.text((MX, y), 'Level index', font=f(38, True), fill='#111'); y += 56
-    cols = [(MX, 'Level'), (MX + 190, 'Rooms'), (MX + 320, 'Studios'), (MX + 470, 'Bunks'), (MX + 600, 'Compounds'), (MX + 830, 'What is there')]
+    cols = [(MX, 'Level'), (MX + 190, 'Units'), (MX + 320, 'Homes'), (MX + 470, 'Bunks'), (MX + 600, 'Compounds'), (MX + 830, 'What is there')]
     for cx, t in cols: d.text((cx, y), t, font=f(28, True), fill='#555')
     y += 40
     for k in range(6, -7, -1):
@@ -422,7 +446,7 @@ def cover():
         for cx, v in ((MX + 190, D['rooms'][str(k)]), (MX + 320, hs['homes']), (MX + 470, hs['beds']), (MX + 600, nc)): d.text((cx, y), str(v), font=f(28), fill='#222')
         d.text((MX + 830, y), '  ·  '.join(b for b in bits if b), font=f(26), fill='#222'); y += 40
     T = D['totals']
-    d.text((MX, y + 6), f"Total: {sum(D['rooms'].values())} rooms, {T['homes']} studios and {T['dorm_rooms']} staff dorms with {T['dorm_beds']} bunks: roughly {T['homes'] + T['dorm_beds']} to {2 * T['homes'] + T['dorm_beds']} residents.",
+    d.text((MX, y + 6), f"Total: {sum(D['rooms'].values())} units, {T['homes']} homes ({T['home_people']} people) and {T['dorm_rooms']} staff dorms with {T['dorm_beds']} bunks: {T['residents']:,} residents.",
            font=f(28, True), fill='#111')
     legend(d, MX + 2560, 240 + max(out.height, lng.height) + 50, rowh=31, fs=22)
     return img
@@ -467,7 +491,7 @@ def life_support():
     def line(t, bold=False, x=MX):
         nonlocal y; d.text((x, y), t, font=f(28, bold), fill='#222'); y += 42
     h('Demand')
-    line(f"Design population {dm['people']:,}: {A_['pop_lo']:,} to {A_['pop_hi']:,} residents (studios hold 1 or 2, dorm bunks 1 each), plus 10% for metro visitors and shift crews.")
+    line(f"Design population {dm['people']:,}: {A_['pop_hi']:,} residents (homes at about 150 sq ft a person, dorm bunks 1 each), plus 10% for metro visitors and shift crews.")
     line(f"Each person breathes in about 0.84 kg of oxygen a day and breathes out about 1.0 kg of CO2 (NASA planning figures). Peak = 1.3 x, for heavy work and crowds.")
     line(f"Oxygen: {dm['o2_nominal'] / 1000:.2f} t/day normally, {dm['o2_peak'] / 1000:.2f} t/day at peak.     CO2 to remove: {dm['co2_nominal'] / 1000:.2f} t/day normally, {dm['co2_peak'] / 1000:.2f} t/day at peak.", True)
     y += 20; h('Plants (rule: with any one plant down, the other two carry the peak)')
