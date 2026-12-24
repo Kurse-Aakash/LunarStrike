@@ -436,7 +436,7 @@ def cover():
              f"No unit is smaller than 3 adjacent tiles (591 sq ft): {D['totals']['units']:,} units, most a half hexagon. Neighbouring units of the same trade in one hexagon share one open floor.",
              f"Homes and dorms are sized to about 150 sq ft a person: {D['totals']['homes']} homes for {D['totals']['home_people']} people, {D['totals']['dorm_beds']} dorm bunks. {D['totals']['bathrooms']} wet corners (bathroom or WC).",
              'Freight: the west side of the track is the freight dock, with three cargo doors, warehouses behind it, goods lifts to bulk stores on -1, and a customs line at each end.',
-             f"Alleys: {D['totals']['alleys']} units are covered passages cut into the blocks: every unit can be reached, and all but a handful are within 3 doors of a street or alley.",
+             f"Every building has two entrances from a street, plaza or alley on every floor; {D['totals']['alleys']} units are covered passages (alleys) into the inner blocks.",
              f"Air: three air plants (A1 to A3), sized so any two carry the peak load for about {D['air']['demand']['people']:,} people; page 3 has the sums.",
              'Grid squares are 10 m; letters run west to east, numbers north to south. North is up on every page. Page 2 lists every compound.']
     for n in notes: d.text((MX, y), '·  ' + n, font=f(30), fill='#222'); y += 44

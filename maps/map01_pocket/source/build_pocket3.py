@@ -661,9 +661,13 @@ for c in sorted(WARE_CELLS):
     LIFTS.append((c, x_, y_, UNIT_OF[(c, t_, 0)], lo))
     EDGES.append((lo, UNIT_OF[(c, t_, 0)], 'lift', (c, x_, y_), True))
 # pick each compound's street entrance and back door
+DOUBLE = set()        # (edge key, level): a wall with two entrances in it
 for ci, cp in enumerate(COMPOUNDS):
     ins = cp.get('in_c', []); random.shuffle(ins); ins.sort(key=lambda r: r[0])           # streets first
     e = ins[0][1]; EDGES.append(e); cp['entrance'] = (cp['k0'], ins[0][2])
+    st_ = [r for r in ins if not r[0] and r[1][3][0] != e[3][0]]        # a second street door on the lowest floor, on another wall if it can
+    if not ins[0][0] and st_: EDGES.append(st_[0][1]); cp['entrance2'] = (cp['k0'], st_[0][2])
+    else: DOUBLE.add((e[3][0], e[3][1])); cp['entrance2'] = cp['entrance']
     outs = [o for o in cp.get('out_c', []) if not (cp['k0'] == cp['k1'])]; random.shuffle(outs); outs.sort(key=lambda r: (r[1], r[0]))   # streets, then ordinary rooms
     if outs and outs[0][2] is not e:
         EDGES.append(outs[0][2]); cp['back'] = (cp['k1'], outs[0][3], 'street' if not outs[0][0] else 'room')
@@ -795,6 +799,38 @@ while True:
     if not deep: break
     n = max(deep, key=lambda n: (dist.get(n, 99), str(n)))
     if not carve(n, lambda v: is_public(v) and find(v) == find('PLATFORM'), keep_home=False): EXEMPT.add(n)
+# entrances: every building (a hexagon, floor by floor) opens straight onto a street, plaza or alley, with two entrances;
+# a building with no frontage at all gets an alley cut to it first
+def hex_floors():
+    H = defaultdict(list)
+    for n in ROOMS:
+        if n not in ALLEYS and n not in COMP_ROOM: H[(n[0], n[2])].append(n)
+    return H
+def pub_edges(n): return [(v, e) for v, e in POT[n] if is_public(v) and v != 'PLATFORM']
+for _ in range(4):
+    buried = [us for h, us in sorted(hex_floors().items()) if not any(pub_edges(u) for u in us)]
+    if not buried: break
+    for us in buried:
+        if any(pub_edges(u) for u in us if u not in ALLEYS): continue
+        carve(us[0], lambda v: is_public(v) and v != 'PLATFORM' and find(v) == find('PLATFORM'), keep_home=False)
+ENTR = {}
+for h, us in sorted(hex_floors().items()):
+    keys = []
+    def kind_rank(ve): return (0 if ve[0][0] == 'S' else 1, str(ve[1][3][0]))
+    for u in us:
+        pe = sorted(pub_edges(u), key=kind_rank)
+        if pe:
+            v, e = pe[0]; add_edge(e); keys.append((e[3][0], e[3][1], u))
+    if len({k_[0] for k_ in keys}) < 2:
+        extra = [(v, e) for u in us for v, e in sorted(pub_edges(u), key=kind_rank) if e[3][0] not in {k_[0] for k_ in keys}]
+        if extra: add_edge(extra[0][1]); keys.append((extra[0][1][3][0], extra[0][1][3][1], None))
+        elif keys: DOUBLE.add((keys[0][0], keys[0][1])); keys.append(keys[0])
+    for u in us:           # a unit with no frontage of its own goes in through its neighbour in the same building
+        if not pub_edges(u):
+            for v, e in POT[u]:
+                if v in us and pub_edges(v): add_edge(e); break
+    ENTR[h] = len(keys)
+print('buildings', len(ENTR), 'with two entrances', sum(1 for v in ENTR.values() if v >= 2), 'double doors', len(DOUBLE), 'alleys now', len(ALLEYS))
 print('warehouse units not warehouse:', [(u, FUNC[u]) for u in WAREHOUSE if FUNC[u] != 'warehouse']); print('alleys', len(ALLEYS), 'back stairs', len(LADDERS), 'exempt', len(EXEMPT), 'still cut off', len([n for n in unreachable()]))
 comp = defaultdict(int)
 for n in NODES: comp[find(n)] += 1
@@ -872,7 +908,8 @@ for cell in CELLS:
             op = OPEN.get((key, k))
             if ta == 'room' and tb == 'room':
                 if na == nb or (na in ALLEYS and nb in ALLEYS) or merged(na, nb): continue
-                owall(L(k), 'wall', 'Wall', p, q, z, SH - SLAB, [DOOR(Lw)] if op else [], IW)
+                ops = ([(Lw / 3, 1.0, 0.0, 99.0), (2 * Lw / 3, 1.0, 0.0, 99.0)] if (key, k) in DOUBLE else [DOOR(Lw)]) if op else []
+                owall(L(k), 'wall', 'Wall', p, q, z, SH - SLAB, ops, IW)
             elif 'room' in (ta, tb):
                 other = tb if ta == 'room' else ta
                 room_side = A_ if ta == 'room' else B_
@@ -880,6 +917,8 @@ for cell in CELLS:
                 if other in ('road', 'plaza'):
                     ops = [(Lw / 2, min(2.8, Lw - 0.6), 0.0, 2.7)] if op == 'shop' else [DOOR(Lw)] if op else [WIN(Lw, 1.6)]
                     if op == 'shop' and FUNC[na if ta == 'room' else nb] == 'warehouse': ops = [(Lw / 2, min(3.4, Lw - 0.5), 0.0, 99.0)]    # a loading door
+                    if op and (key, k) in DOUBLE:      # two entrances in one wall: a shopfront and a door, or two doors
+                        ops = [(Lw * 0.36, min(2.6, Lw * 0.5), 0.0, 2.7), (Lw * 0.82, 1.0, 0.0, 99.0)] if op == 'shop' else [(Lw / 3, 1.0, 0.0, 99.0), (2 * Lw / 3, 1.0, 0.0, 99.0)]
                     owall(L(k), 'front', 'Wall', p, q, z, SH, ops, WT)
                 else:
                     ops = [WIN(Lw)] if Lw > 2.5 else []
@@ -1532,7 +1571,7 @@ stats['unit_sizes'] = dict(sorted(Counter(len(room_tiles(n)) for n in ROOMS).ite
 _hs = [tiles_sqft(n) / household(n) for n in ROOMS if FUNC[n] == 'living']; _ds = [tiles_sqft(n) / beds(n) for n in ROOMS if FUNC[n] == 'dorm']
 stats['sqft_per_person'] = dict(homes=[round(min(_hs)), round(sum(_hs) / len(_hs)), round(max(_hs))], dorms=[round(min(_ds)), round(sum(_ds) / len(_ds)), round(max(_ds))])
 stats['smallest_unit_tiles'] = min(len(room_tiles(n)) for n in ROOMS); stats['street_nooks'] = len(NOOK)
-stats['bathrooms'] = len(WET); stats['plazas'] = len(PLAZA_LIST); stats['home_zones'] = len(set(HOME_ZONE.values()))
+stats['bathrooms'] = len(WET); stats['buildings'] = len(ENTR); stats['buildings_two_entrances'] = sum(1 for v in ENTR.values() if v >= 2); stats['compounds_two_street_doors'] = sum(1 for cp in COMPOUNDS if cp.get('entrance2')); stats['plazas'] = len(PLAZA_LIST); stats['home_zones'] = len(set(HOME_ZONE.values()))
 stats['units'] = len(ROOMS); stats['premises'] = len(MERGED_UNITS); stats['merged_units'] = sum(1 for u, c in MERGED_UNITS.items() if c > 1); stats['rooms_in_merged_units'] = sum(c for c in MERGED_UNITS.values() if c > 1)
 stats['compound_types'] = dict(Counter(cp['type'] for cp in COMPOUNDS))
 json.dump(stats, open(os.path.join(OUT, 'stats.json'), 'w'), indent=1)

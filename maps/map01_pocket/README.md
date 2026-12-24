@@ -25,7 +25,10 @@ of homes (west and east; on level 0, behind the tube and south of the station), 
 and between them. Staff bunks stay inside the businesses' compounds. Public spiral stairs and compound stairs only
 stand in hexagons that are built all round on every floor they serve, never at the open edge of the pocket. Inside a
 building the partitions need not follow the tiles: each home, dorm, shop and workshop has a wet corner (bathroom or
-WC) cut from the tile at the hexagon's centre, back to back with its neighbour's round one riser.
+WC) cut from the tile at the hexagon's centre, back to back with its neighbour's round one riser. Every building (a hexagon,
+floor by floor) has two entrances from a street, plaza or alley, and every compound two street doors on its lowest
+floor; blocks with no frontage get a covered alley cut to them. `details/dorm_hexagon_detail.png` is a detail view of
+a staff dorm hexagon (two 4-bed units), drawn by the scripts beside it.
 
 **Explore it:** open `pocket_explore.tscn` (the project's main scene) and press F5. You start on the station
 platform beside the rails by the north gate, looking south. The corner readout gives your level and grid square; match it against
