@@ -18,13 +18,13 @@ def spoke_pt(t, r): v = V(t); return (v[0] * r / R, v[1] * r / R)
 VARIANTS = [
     ('whole', 'Whole hexagon', dict(units=[(1, 2, 3), (4, 5, 0)], street=(), core=(0, 0.0, 'both'), wet=[3, 4],
                                     doors=[(edge_pt(2, 0.3), 0.0, 2), (edge_pt(5, 0.7), math.pi, 5)])),
-    ('half', 'Half hexagon on an avenue', dict(units=[(1, 2, 3)], street=(4, 5, 0), core=(60, 0.6, 'south+west'), wet=[3],
+    ('half', 'Half hexagon on an avenue', dict(units=[(1, 2, 3)], street=(4, 5, 0), core=(60, 0.6, 'south+west'), wet=[],
                                     doors=[(spoke_pt(1, 4.0), math.pi, 's1'), (spoke_pt(4, 4.6), math.pi, 's4')])),
     ('arc4', 'Four tiles, diagonal street', dict(units=[(0, 1, 2, 3)], street=(4, 5), core=(60, 0.6, 'south+west+east'), wet=[3],
                                     doors=[(spoke_pt(4, 4.2), math.radians(180), 's4'), (spoke_pt(0, 4.2), math.radians(-150), 's0')])),
     ('arc5', 'Five tiles, one tile of street', dict(units=[(0, 1, 2, 3, 4)], street=(5,), core=(0, 0.0, 'both'), wet=[3, 4],
                                     doors=[(spoke_pt(5, 4.2), math.radians(150), 's5'), (spoke_pt(0, 4.2), math.radians(-150), 's0')])),
-    ('public', 'Round a public spiral (S#)', dict(units=[(1, 2, 3)], street=(4, 5, 0), core='spiral', wet=[3],
+    ('public', 'Round a public spiral (S#)', dict(units=[(1, 2, 3)], street=(4, 5, 0), core='spiral', wet=[],
                                     doors=[(spoke_pt(1, 4.7), math.pi, 's1'), (spoke_pt(4, 4.9), math.pi, 's4')])),
 ]
 # ---------------------------------------------------------------- modules: (length along the wall or x, depth or y), drawing, capacity
@@ -245,7 +245,7 @@ def draw_floor(p, var, typ, key):
             a = math.radians(a0); b = math.radians(a0 + 10); r_ = rs + 0.1; p.line((r_ * math.cos(a), r_ * math.sin(a)), (r_ * math.cos(b), r_ * math.sin(b)), '#2d2b28', 2.5)
     else:
         rot, sh, ds = v['core']; core(p, doors=ds, rot=rot, shift=sh, label=False)
-    riser(p, (0.0, -0.25) if v['core'] != 'spiral' else (0.0, -2.75))
+    if v['wet']: riser(p, (0.0, -0.25) if v['core'] != 'spiral' else (0.0, -2.75))
     for pt, an, _ in v['doors']: doorm(p, pt, an)
     cap = {}
     for mod, c, ang, poly in L_['placed']:
@@ -257,7 +257,7 @@ def doorm(p, pt, ang):
             (pt[0] - math.cos(ang) * 0.15 + math.sin(ang) * 0.4, pt[1] - math.sin(ang) * 0.15 - math.cos(ang) * 0.4)], fill='#1d6e3a')
 # ---------------------------------------------------------------- the sheets
 def sheet(rows, out, part):
-    S = 27.0; PW, PH = 420, 430; LW = 330; TOP = 250
+    S = 27.0; PW, PH = 420, 430; LW = 330; TOP = 270
     W, H = LW + len(VARIANTS) * PW + 30, TOP + len(rows) * PH + 30
     surf = cairo.ImageSurface(cairo.FORMAT_RGB24, W, H); ctx = cairo.Context(surf); ctx.set_source_rgb(1, 1, 1); ctx.paint()
     ctx.set_source_rgb(*hexc('#2d2b28')); ctx.rectangle(0, 0, W, 120); ctx.fill()
@@ -272,6 +272,7 @@ def sheet(rows, out, part):
         ctx.select_font_face('DejaVu Sans', 0, 0); ctx.set_font_size(16); ctx.set_source_rgb(*hexc('#555')); ctx.move_to(x, 196); ctx.show_text('in the map: ' + counts[key])
         core_txt = 'core on the north spoke' if v['core'] == (0, 0.0, 'both') else 'the public spiral at the centre' if v['core'] == 'spiral' else 'core turned 60°, opening to the street'
         ctx.move_to(x, 220); ctx.show_text(core_txt)
+        if not v['wet']: ctx.move_to(x, 244); ctx.show_text('no WC: public toilets on the street')
     for i, (key, tname, spec, cap_txt) in enumerate(rows):
         y0 = TOP + i * PH
         ctx.set_source_rgb(*hexc('#f4f1ea' if i % 2 == 0 else '#ffffff')); ctx.rectangle(0, y0, W, PH); ctx.fill()
