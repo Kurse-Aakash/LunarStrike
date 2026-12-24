@@ -32,10 +32,10 @@ def full(p):
     label_unit(p, (-3.1, 0.5), 'UNIT A', '3 tiles'); label_unit(p, (3.1, 0.5), 'UNIT B', '3 tiles')
 def half(p):
     street_tiles(p, (4, 5, 0)); tiles(p, (1, 2, 3), 'unitA'); grid(p)
-    p.wall((0, 6.5), (0, -6.5), WT, [(0.35, 1.1), (0.72, 1.1)], arcs=False)
-    wetT(p, 3); core(p, doors='south+west', rot=60, shift=0.6); riser(p)
-    outer(p, (1, 2, 3)); doorm(p, (0, 2.0), math.pi); doorm(p, (0, -2.9), math.pi); 
-    label_unit(p, (-3.6, -0.6), 'ONE UNIT', '3 tiles, 591 sq ft'); p.text('AVENUE', (3.0, 4.6), 13, True, '#5a5752')
+    p.wall((0, 6.5), (0, -6.5), WT, [(0.35, 1.1), (0.602, 0.9), (0.85, 1.1)], arcs=False)
+    core(p, doors='south+west', shift=-2.0, dx=1.25)
+    outer(p, (1, 2, 3)); doorm(p, (0, 2.0), math.pi); doorm(p, (0, -1.33), math.pi); doorm(p, (0, -4.6), math.pi); 
+    label_unit(p, (-3.2, -0.6), 'ONE UNIT', '3 tiles, 591 sq ft'); p.text('AVENUE', (3.0, 4.6), 13, True, '#5a5752')
 def arc4(p):
     street_tiles(p, (4, 5)); tiles(p, (0, 1, 2, 3), 'unitA'); grid(p)
     p.wall((0, 0), V(4), WT, [(0.55, 1.1)], arcs=False); p.wall((0, 0), V(0), WT, [(0.6, 1.1)], arcs=False)
@@ -77,7 +77,7 @@ def section(p):
     p.poly(box(-0.12, 0.12, -6.3, 4.5), fill='riser', raw=True)
     p.text('core', (0.0, 5.2), 13, True); p.text('riser', (0.6, -6.9), 11, False, '#2b3338')
 PANELS = [('Whole hexagon, two units', full, f"The common case in the map. The core sits on the spoke between the two units' north halves and serves both from one vestibule; the bathrooms sit back to back on the far side of the riser."),
-          ('Half hexagon on an avenue', half, f"An avenue takes the other half (in the map, {st['unit_sizes'].get('3', 0)} units are 3 tiles). The core turns 60° onto the unit's middle spoke; its vestibule opens straight onto the street, so upper floors get their own street door."),
+          ('Half hexagon on an avenue', half, f"An avenue takes the other half (in the map, {st['unit_sizes'].get('3', 0)} units are 3 tiles). The core stands outside the unit, against its avenue wall: the unit keeps all three tiles, the stair opens onto the avenue and into the unit, and no WC."),
           ('Four tiles beside a diagonal street', arc4, f"Lantern or Pump Street takes two tiles ({st['unit_sizes'].get('4', 0)} units in the map). The core again takes the middle spoke and its vestibule opens to the street; the unit gets doors on both street faces."),
           ('Five tiles, one tile of street', arc5, f"One tile is street ({st['unit_sizes'].get('5', 0)} units in the map). The standard core fits as in a whole hexagon; both wet corners stay, as two WCs or a bathroom and a kitchen sink."),
           ('Public stair hexagon (S#)', public, 'The map\'s public spirals stand at the centre of a hexagon on an avenue, landing open to the street. The unit wraps round the shaft; its bathroom is a strip cut off the shaft wall.'),

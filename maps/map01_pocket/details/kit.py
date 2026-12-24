@@ -81,10 +81,10 @@ def door_marks(p, doors):
     for t, pos, wd in doors:
         a, b = edge(t); m = (a[0] + (b[0] - a[0]) * pos, a[1] + (b[1] - a[1]) * pos); n = (m[0] * 1.12, m[1] * 1.12)
         p.poly([(m[0] * 1.03, m[1] * 1.03), (n[0] - m[1] * 0.04, n[1] + m[0] * 0.04), (n[0] + m[1] * 0.04, n[1] - m[0] * 0.04)], fill='#1d6e3a')
-def core(p, doors='both', up=True, label=True, rot=0.0, shift=0.0):
+def core(p, doors='both', up=True, label=True, rot=0.0, shift=0.0, dx=0.0):
     p.rot += math.radians(rot); R0 = p.R
-    if shift:
-        p.R = lambda q, R0=R0: R0((q[0], q[1] + shift))
+    if shift or dx:
+        p.R = lambda q, R0=R0: (lambda r: (r[0] + dx * p.mx, r[1]))(R0((q[0], q[1] + shift)))
     try: _core(p, doors, up, label)
     finally: p.rot -= math.radians(rot); p.R = R0
 def _core(p, doors='both', up=True, label=True):

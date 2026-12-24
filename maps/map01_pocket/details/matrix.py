@@ -18,8 +18,8 @@ def spoke_pt(t, r): v = V(t); return (v[0] * r / R, v[1] * r / R)
 VARIANTS = [
     ('whole', 'Whole hexagon', dict(units=[(1, 2, 3), (4, 5, 0)], street=(), core=(0, 0.0, 'both'), wet=[3, 4],
                                     doors=[(edge_pt(2, 0.3), 0.0, 2), (edge_pt(5, 0.7), math.pi, 5)])),
-    ('half', 'Half hexagon on an avenue', dict(units=[(1, 2, 3)], street=(4, 5, 0), core=(60, 0.6, 'south+west'), wet=[],
-                                    doors=[(spoke_pt(1, 4.0), math.pi, 's1'), (spoke_pt(4, 4.6), math.pi, 's4')])),
+    ('half', 'Half hexagon on an avenue', dict(units=[(1, 2, 3)], street=(4, 5, 0), core=(0, -2.0, 'south+west', 1.25), wet=[],
+                                    doors=[(spoke_pt(1, 4.0), math.pi, 's1'), (spoke_pt(4, 4.6), math.pi, 's4'), ((0.0, -1.33), math.pi, 's4')])),
     ('arc4', 'Four tiles, diagonal street', dict(units=[(0, 1, 2, 3)], street=(4, 5), core=(60, 0.6, 'south+west+east'), wet=[3],
                                     doors=[(spoke_pt(4, 4.2), math.radians(180), 's4'), (spoke_pt(0, 4.2), math.radians(-150), 's0')])),
     ('arc5', 'Five tiles, one tile of street', dict(units=[(0, 1, 2, 3, 4)], street=(5,), core=(0, 0.0, 'both'), wet=[3, 4],
@@ -109,8 +109,9 @@ def layout(var, typ):
     if v['core'] == 'spiral':
         core_poly = Point(0, 0).buffer(2.75, 32); core_clear = Point(0, 0).buffer(2.9, 32)
     else:
-        rot, sh, _ = v['core']; core_poly = Polygon(rot_pts([(-1.1, 0.2), (1.1, 0.2), (1.1, 4.85), (-1.1, 4.85)], rot, sh))
-        core_clear = unary_union([core_poly.buffer(0.1), Polygon(rot_pts([(-2.1, 0.2), (2.1, 0.2), (2.1, 1.3), (-2.1, 1.3)], rot, sh))])
+        rot, sh, _ = v['core'][:3]; dx = v['core'][3] if len(v['core']) > 3 else 0.0
+        core_poly = affinity.translate(Polygon(rot_pts([(-1.1, 0.2), (1.1, 0.2), (1.1, 4.85), (-1.1, 4.85)], rot, sh)), dx, 0)
+        core_clear = unary_union([core_poly.buffer(0.1), affinity.translate(Polygon(rot_pts([(-2.1, 0.2), (2.1, 0.2), (2.1, 1.3), (-2.1, 1.3)], rot, sh)), dx, 0)])
     wets = []
     for t in v['wet'][:len(v['wet'])]:
         a, b = V(t), V(t + 1); da = (a[0] / R, a[1] / R); db = (b[0] / R, b[1] / R)
@@ -244,7 +245,7 @@ def draw_floor(p, var, typ, key):
         for a0 in range(90, 271, 10):
             a = math.radians(a0); b = math.radians(a0 + 10); r_ = rs + 0.1; p.line((r_ * math.cos(a), r_ * math.sin(a)), (r_ * math.cos(b), r_ * math.sin(b)), '#2d2b28', 2.5)
     else:
-        rot, sh, ds = v['core']; core(p, doors=ds, rot=rot, shift=sh, label=False)
+        rot, sh, ds = v['core'][:3]; core(p, doors=ds, rot=rot, shift=sh, dx=v['core'][3] if len(v['core']) > 3 else 0.0, label=False)
     if v['wet']: riser(p, (0.0, -0.25) if v['core'] != 'spiral' else (0.0, -2.75))
     for pt, an, _ in v['doors']: doorm(p, pt, an)
     cap = {}
@@ -270,7 +271,8 @@ def sheet(rows, out, part):
         x = LW + j * PW + 20
         ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(21); ctx.set_source_rgb(*hexc('#111')); ctx.move_to(x, 170); ctx.show_text(name)
         ctx.select_font_face('DejaVu Sans', 0, 0); ctx.set_font_size(16); ctx.set_source_rgb(*hexc('#555')); ctx.move_to(x, 196); ctx.show_text('in the map: ' + counts[key])
-        core_txt = 'core on the north spoke' if v['core'] == (0, 0.0, 'both') else 'the public spiral at the centre' if v['core'] == 'spiral' else 'core turned 60°, opening to the street'
+        core_txt = ('core on the north spoke' if v['core'] == (0, 0.0, 'both') else 'the public spiral at the centre' if v['core'] == 'spiral'
+                    else 'core outside the unit, on the avenue' if len(v['core']) > 3 else 'core turned 60°, opening to the street')
         ctx.move_to(x, 220); ctx.show_text(core_txt)
         if not v['wet']: ctx.move_to(x, 244); ctx.show_text('no WC: public toilets on the street')
     for i, (key, tname, spec, cap_txt) in enumerate(rows):
