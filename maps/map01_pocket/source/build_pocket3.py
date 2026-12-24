@@ -30,12 +30,13 @@ KMIN, KMAX = -6, 6            # levels; level 0 is the metro / station level
 def ZF(k): return k * SH      # floor height of level k
 R = 6.5                       # hexagon circumradius (side length)
 AP = R * math.sqrt(3) / 2     # apothem
+TUBE_HW = AP                  # the tube's half-width: exactly one tile band each side of x = 0 (track pit west, platform east)
+PLAT = (0.0, AP, -30.0, 30.0)                # station platform: the tiles of the band 0..AP, y -30..30
 Y0 = 3.4                      # row 0 of the honeycomb is centred on the station platform
 A, B, C, ZC = 56.0, 44.0, 28.0, 1.75     # pocket ellipsoid semi-axes and centre height
 CLEAR = 1.0                   # clearance between buildings and the liner
-TUBE_Y, TUBE_Z0, TUBE_Z1 = 6.0, -2.0, 5.4   # metro tube half-width and bottom/top
-BAND = 6.5                    # no modules within this distance of the tube axis on levels -1..1
-PLAT = (-32.0, 32.0, -1.0, 6.0)             # station platform
+TUBE_Z0, TUBE_Z1 = -2.0, 5.4   # metro tube bottom and top
+TY = 42.5                     # the tube runs north-south from y = -TY to +TY, between the lattice lines x = -AP and x = +AP
 RH = 2.6                      # stairwell radius at the centre of a stair hexagon
 WT, IW, SLAB = 0.3, 0.15, 0.3
 
@@ -139,9 +140,9 @@ def nearest_cell(x, y, pool=None):
     return min(pool, key=lambda k: (CELLS[k][0] - x) ** 2 + (CELLS[k][1] - y) ** 2)
 
 # light wells: hexagons left empty top to bottom
-VOIDS = {nearest_cell(x, y) for x, y in ((-29, 22), (16, 24), (-6, -26), (33, -16), (-38, -12))}
-# station exits: stair hexagons on row 0 whose spiral drops through the platform
-EXITS = {nearest_cell(x, Y0) for x in (-22.5, 11.3)}
+VOIDS = {nearest_cell(x, y) for x, y in ((-29, 22), (22, 25), (-17, -27), (33, -16), (-38, -12))}
+# station exits: stair hexagons on Station Road (centred on its outer edge, x = 2 AP), north and south of the plaza
+EXITS = {nearest_cell(2 * AP, y) for y in (22.9, -16.1)}
 
 def tri_pts(cell, t):
     c = CELLS[cell]; return [c, hv(c, t), hv(c, t + 1)]
@@ -149,11 +150,13 @@ def tri_pts(cell, t):
 def tri_ok(cell, t, k):
     if cell in VOIDS: return False
     pts = tri_pts(cell, t)
-    for z in (ZF(k) - SLAB, ZF(k) + SH + 0.6):
-        if not all(inside(x, y, z) for x, y in pts): return False
-    if -1 <= k <= 1:
-        ys = [p[1] for p in pts]
-        if min(ys) < BAND and max(ys) > -BAND: return False
+    # solid floor plates: every whole tile whose floor and standing headroom (2.4 m) are inside the liner;
+    # where the dome comes down, the concrete is the ceiling
+    for z in (ZF(k) + 0.05, ZF(k) + 2.4):
+        if not all(inside(x, y, z, 0.35) for x, y in pts): return False
+    if -1 <= k <= 1:              # the metro tube: the two tile bands either side of x = 0
+        xs = [p[0] for p in pts]
+        if min(xs) < TUBE_HW - 0.01 and max(xs) > -TUBE_HW + 0.01: return False
     return True
 
 PRESENT = {}   # (cell, t, k) -> True
@@ -172,15 +175,13 @@ def tri_centroid(cell, t):
     p = tri_pts(cell, t); return ((p[0][0] + p[1][0] + p[2][0]) / 3, (p[0][1] + p[1][1] + p[2][1]) / 3)
 U0 = 0.8660254 * Y0
 ROADS_NS = (-5, 0, 5)
-# Level 0 is the arrivals floor. Station Road runs along the tube's north wall (the lower triangles of the first row
-# of hexagons, plus a deck over the gap to the wall); Tube Lane runs along its south wall the same way.
-STN_N = {(c, t) for c, (cx_, cy_) in CELLS.items() if c[1] == 1 and abs(cx_) < 50 for t in (3, 4)}
-STN_S = {(c, t) for c, (cx_, cy_) in CELLS.items() if c[1] == -2 and abs(cx_) < 50 for t in (0, 1)}
-GATE_SPANS = [(-31.5, -27.0, 'West gate'), (-6.0, 5.0, 'Main gate'), (21.2, 26.8, 'Freight gate')]
+# Level 0 is the arrivals floor. The metro runs north-south in the tile bands either side of x = 0; Station Road is
+# the next band east (AP..2AP), along the tube's east wall with the gates in it; Tube Lane the next band west.
+GATE_SPANS = [(23.0, 28.5, 'North gate'), (-2.5, 9.0, 'Main gate'), (-26.5, -21.0, 'Freight gate')]   # spans of y
 def road_id(cell, t, k):
-    if k == 0 and (cell, t % 6) in STN_N: return 'stn'
-    if k == 0 and (cell, t % 6) in STN_S: return 'lane'
     x, y = tri_centroid(cell, t)
+    if k == 0 and AP < x < 2 * AP: return 'stn'
+    if k == 0 and -2 * AP < x < -AP: return 'lane'
     for m in ROADS_NS:
         if m * AP < x < (m + 1) * AP: return 'ns%d' % m
     u = (-0.5 * x if k % 2 == 0 else 0.5 * x) + 0.8660254 * y
@@ -193,7 +194,7 @@ PLAZAS = {}
 def plaza(name, x, y, k0, k1, radius):
     for c, (cx, cy) in CELLS.items():
         if c not in VOIDS and c not in EXITS and math.dist((cx, cy), (x, y)) <= radius: PLAZAS[c] = (k0, k1, name)
-plaza('STATION PLAZA', 0.0, 16.0, 0, 1, 8.0)
+plaza('STATION PLAZA', 19.0, 3.4, 0, 1, 8.5)
 plaza('MARKET COURT', -20.0, 17.0, -2, -1, 11.5)
 plaza('SKY PLAZA', -22.0, -14.0, 3, 4, 10.0)
 
@@ -214,11 +215,11 @@ def node_of(cell, t, k):
 
 # stair hexagons: the station exits, then cells whose centre sits on an avenue edge (the stairwell opens onto the road)
 def on_ns_line(c): return any(abs(CELLS[c][0] - m * AP) < 0.1 or abs(CELLS[c][0] - (m + 1) * AP) < 0.1 for m in ROADS_NS)
-cands = [c for c in CELLS if c not in VOIDS and c not in EXITS and c not in PLAZAS and abs(CELLS[c][1] - Y0) > 2 and len(LEVELS_OF[c]) >= 4]
+cands = [c for c in CELLS if c not in VOIDS and c not in EXITS and c not in PLAZAS and abs(CELLS[c][0]) > AP + 1 and len(LEVELS_OF[c]) >= 4]
 random.shuffle(cands)
 STAIRS = set(EXITS)
 for c in sorted(cands, key=lambda c: not on_ns_line(c)):
-    gap = 2.2 if on_ns_line(c) else 3.2
+    gap = 1.8 if on_ns_line(c) else 2.6
     if all(math.dist(CELLS[c], CELLS[s]) > gap * 2 * AP for s in STAIRS):
         STAIRS.add(c)
 # Landings: each spiral climbs a storey in less than a full turn and leaves a flat landing at every floor it serves,
@@ -260,7 +261,7 @@ def room_centroid(cell, r, k):
     pts = [tri_centroid(cell, t) for t in (2 * r, 2 * r + 1) if ttype(cell, t, k) == 'room']
     return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts), ZF(k))
 def node_pos(n):
-    if n == 'PLATFORM': return (-10.0, 3.0, 0.0)
+    if n == 'PLATFORM': return (AP / 2, 0.0, 0.0)
     if n[0] == 'S':
         x, y = tri_centroid(n[1], n[2]); return (x, y, ZF(n[3]))
     return room_centroid(*n)
@@ -328,6 +329,7 @@ def floors_of(name, n):
     lo, mids, hi = PROGRAMS[name]
     return [lo] + [mids[i % len(mids)] for i in range(n - 2)] + [hi]
 def full_rooms(cell, k):   # at least three room triangles; anything else in the hexagon is street (the stair gets a partition there)
+    if k == 0 and CELLS[cell][0] > 0: return False      # the station side of the arrivals floor stays shops, food and services
     ts = [t for t in range(6) if P(cell, t, k)]
     rooms = [t for t in ts if ttype(cell, t, k) == 'room']
     return len(rooms) >= 3 and all(ttype(cell, t, k) in ('room', 'road') for t in ts) and not any(node_of(cell, t, k) in SPECIAL for t in rooms)
@@ -392,21 +394,21 @@ print('air plants', [(COMPOUNDS[ci]['air'], COMPOUNDS[ci]['k0'], COMPOUNDS[ci]['
 def station_dist(n): x, y, z = node_pos(n); return math.dist((x, y), (0, 3))
 # named rooms of the arrivals floor, each the free room nearest its spot (and on a street where it serves the public)
 NAMED = {}
-for name_, f_, x_, y_, pub_ in (('Ticket office', 'office', -9, 11, True), ('Left luggage', 'shop', 3, 11, True), ('Transit police post', 'office', 8, 11, True),
-                                ('Money changer', 'shop', -25, 11, True), ('Customs and weighing', 'office', 20, 11, True),
-                                ('Freight forwarder', 'work', 30, 12, True), ('Freight forwarder', 'work', 36, 21, False), ('Crate store', 'work', 27, 21, False),
-                                ('Crate store', 'work', 41, 14, False), ('Hiring hall: SubstrataSys', 'office', -16, 20, True), ('Hiring hall: Katabatic', 'office', -11, 28, True)):
+for name_, f_, x_, y_, pub_ in (('Ticket office', 'office', 14, -8, True), ('Left luggage', 'shop', 14, 13, True), ('Transit police post', 'office', 14, 17, True),
+                                ('Money changer', 'shop', 14, 29, True), ('Customs and weighing', 'office', 14, -22, True),
+                                ('Freight forwarder', 'work', 20, -20, True), ('Freight forwarder', 'work', 27, -27, False), ('Crate store', 'work', 19, -31, False),
+                                ('Crate store', 'work', 31, -12, False), ('Hiring hall: SubstrataSys', 'office', 24, 17, True), ('Hiring hall: Katabatic', 'office', 21, 30, True)):
     pool_ = [n for n in ROOMS if n[2] == 0 and n not in COMP_ROOM and n not in SPECIAL and n not in NAMED and (PUBLIC_ADJ[n] or not pub_)]
     if not pool_: continue
     n = min(pool_, key=lambda n: math.dist(node_pos(n)[:2], (x_, y_)))
     NAMED[n] = name_; SPECIAL[n] = f_
 ZONE0 = {   # level 0, by quarter: (rooms on a street, rooms inside the block), each [(function, weight)]
-    'west':   ([('dorm', 3), ('food', 2.5), ('shop', 2), ('office', 1.5), ('living', 1)], [('dorm', 6), ('living', 4)]),
-    'centre': ([('food', 5), ('shop', 3), ('leisure', 1), ('office', 1)], [('living', 5), ('office', 3), ('dorm', 2)]),
-    'east':   ([('work', 4.5), ('shop', 1.5), ('office', 1.5), ('food', 1.5), ('dorm', 1)], [('work', 6), ('dorm', 4)]),
-    'south':  ([('work', 3.5), ('food', 2), ('shop', 2), ('living', 2.5)], [('living', 5.5), ('work', 4.5)])}
+    'north':  ([('food', 3.5), ('shop', 2.5), ('dorm', 2.5), ('office', 1.5), ('living', 1)], [('dorm', 6), ('living', 4)]),     # lodgings, hiring
+    'centre': ([('food', 5), ('shop', 3), ('leisure', 1), ('office', 1)], [('living', 5), ('office', 3), ('dorm', 2)]),        # round the plaza
+    'south':  ([('work', 3.5), ('food', 2), ('shop', 2), ('office', 1.5), ('dorm', 1)], [('work', 6), ('dorm', 4)]),      # freight
+    'west':   ([('food', 3), ('shop', 2.5), ('work', 2.5), ('living', 2)], [('living', 5.5), ('work', 4.5)])}                 # behind the tube
 RNG0 = random.Random(1801)
-def zone0(x, y): return 'south' if y < 0 else 'west' if x < -10 else 'east' if x > 10 else 'centre'
+def zone0(x, y): return 'west' if x < 0 else 'north' if y > 12 else 'south' if y < -12 else 'centre'
 FUNC = {}
 for n in ROOMS:
     if n in SPECIAL: FUNC[n] = SPECIAL[n]; continue
@@ -477,28 +479,17 @@ for ci, cp in enumerate(COMPOUNDS):
     if outs and outs[0][2] is not e:
         EDGES.append(outs[0][2]); cp['back'] = (cp['k1'], outs[0][3], 'street' if not outs[0][0] else 'room')
     else: cp['back'] = None
-for cell in EXITS:
-    ks = sorted(k for k in LEVELS_OF[cell] if any(node_of(cell, t, k) for t in range(6)))
-    for kk in [k for k in ks if k >= 2][:1] + [k for k in ks if k <= -2][-1:]:
-        here = sorted({n for t in range(6) for n in [node_of(cell, t, kk)] if n}, key=str)
-        if here: EDGES.append(('PLATFORM', here[0], 'exit', (cell, kk), True))
 # station entrances: streets and the station plaza that reach the tube on level 0
 STATION_GATES = []
 for ga, gb, gname in GATE_SPANS:
     for n in STREETS:
-        if n[3] != 0 or (n[1], n[2]) not in STN_N: continue
-        xs = [p[0] for p in tri_pts(n[1], n[2])]
-        if min(xs) < gb and max(xs) > ga:
-            x, y = tri_centroid(n[1], n[2]); STATION_GATES.append((ga, gb, n))
-            EDGES.append(('PLATFORM', n, 'gate', ((max(ga, min(xs)) + min(gb, max(xs))) / 2, y), True))
-# the decks join Station Road and Tube Lane from hexagon to hexagon (their triangles only touch at a corner)
-for road_set, ta_, tb_, yd in ((STN_N, 4, 3, 8.0), (STN_S, 0, 1, -8.0)):
-    for (c, t) in road_set:
-        if t != ta_: continue
-        c2 = (c[0] + 1, c[1])
-        if (c2, tb_) in road_set:
-            a_, b_ = node_of(c, ta_, 0), node_of(c2, tb_, 0)
-            if a_ and b_ and a_[0] == 'S' and b_[0] == 'S': EDGES.append((a_, b_, 'deck', (CELLS[c][0] + AP, yd), True))
+        if n[3] != 0 or road_id(n[1], n[2], 0) != 'stn': continue
+        pts_ = tri_pts(n[1], n[2])
+        if not any(abs(p_[0] - AP) < 0.05 for p_ in pts_): continue         # only tiles with an edge on the tube wall
+        ys_ = [p_[1] for p_ in pts_]
+        if min(ys_) < gb and max(ys_) > ga:
+            STATION_GATES.append((ga, gb, n))
+            EDGES.append(('PLATFORM', n, 'gate', (AP, (max(ga, min(ys_)) + min(gb, max(ys_))) / 2), True))
 
 # bridges across the light wells
 BRIDGES = []
@@ -701,14 +692,14 @@ for cell in CELLS:
                 if other in ('road', 'plaza'): continue
                 side = A_ if ta in ('road', 'plaza') else B_
                 mx_, my_ = (p[0] + q[0]) / 2, (p[1] + q[1]) / 2
-                if k == 0 and other is None and (6.0 < my_ < 10.5 or -13.5 < my_ < -6.0) and abs(mx_) < 53.5: continue     # open onto the decks of Station Road and Tube Lane
+                if k == 0 and other is None and abs(abs(mx_) - TUBE_HW) < 0.05: continue     # the tube wall stands here
                 gap = [(Lw / 2, 1.4, 0.0, 9.0)] if (side[0], side[1], k) in BRIDGE_ENDS else []
                 owall(L(k), 'railing', 'Railing', p, q, z, 1.1, gap, 0.12)
     # piers down to the bowl under the lowest floor
     ks = [k for k in LEVELS_OF[cell] if any(walkable(ttype(cell, t, k)) for t in range(6))]
     if ks:
         c = CELLS[cell]; kmin = min(ks); zb = bowl_z(*c)
-        if not (abs(c[1]) < BAND + R and kmin >= 2) and ZF(kmin) - SLAB - zb > 0.6:
+        if not (abs(c[0]) < TUBE_HW + R and kmin >= 2) and ZF(kmin) - SLAB - zb > 0.6:
             prism(L(kmin), 'pier', 'Pier', [(c[0] + 0.6 * math.cos(math.radians(30 + 60 * t)), c[1] + 0.6 * math.sin(math.radians(30 + 60 * t))) for t in range(6)], zb - 0.5, ZF(kmin) - SLAB)
 
 # walking surfaces for the stairs: the treads are only drawn; a character walks up a smooth invisible ramp
@@ -906,69 +897,36 @@ for n in STREETS:
         prism(L(n[3]), 'prop', 'Counter', [(x - 0.6, y - 0.6), (x + 0.6, y - 0.6), (x + 0.6, y + 0.6), (x - 0.6, y + 0.6)], z, z + 1.1)
 
 
-# ------------------------------------------------------------------ the metro tube and station, with gates onto the streets
-TX = 53.5
-def rect_minus(x0, x1, y0, y1, holes):
-    xs = sorted({x0, x1, *[min(max(h[0], x0), x1) for h in holes], *[min(max(h[1], x0), x1) for h in holes]})
-    ys = sorted({y0, y1, *[min(max(h[2], y0), y1) for h in holes], *[min(max(h[3], y0), y1) for h in holes]})
+# ------------------------------------------------------------------ the metro tube and station, north-south, from tiles
+def band_tris(x0, x1, y0, y1):
+    # the whole tiles of a band between two lattice lines, by centroid
     out = []
-    for i in range(len(xs) - 1):
-        for j in range(len(ys) - 1):
-            cx_, cy_ = (xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2
-            if not any(h[0] < cx_ < h[1] and h[2] < cy_ < h[3] for h in holes): out.append((xs[i], xs[i + 1], ys[j], ys[j + 1]))
-    return out
-HOLES = [(CELLS[c][0] - 2.7, CELLS[c][0] + 2.7, CELLS[c][1] - 2.7, CELLS[c][1] + 2.7) for c in EXITS]
-def hole_fill(kind, m, z0, z1, ylim=None):
-    # the square cut round each exit shaft, filled back in up to the shaft's hexagonal opening
-    for c in EXITS:
-        cx, cy = CELLS[c]; h = 2.7
-        def sq(th):
-            d_ = (math.cos(th), math.sin(th)); tt = min(h / abs(d_[0]) if abs(d_[0]) > 1e-9 else 1e9, h / abs(d_[1]) if abs(d_[1]) > 1e-9 else 1e9)
-            return (cx + d_[0] * tt, cy + d_[1] * tt)
+    for c in CELLS:
         for t in range(6):
-            a0, a1 = math.radians(30 + 60 * t), math.radians(90 + 60 * t)
-            va, vb = hv((cx, cy), t), hv((cx, cy), t + 1)
-            va = (cx + (va[0] - cx) * RH / R, cy + (va[1] - cy) * RH / R); vb = (cx + (vb[0] - cx) * RH / R, cy + (vb[1] - cy) * RH / R)
-            corners = [math.radians(45 + 90 * i) + o for i in range(4) for o in (0, 2 * math.pi) if a0 < math.radians(45 + 90 * i) + o < a1]
-            pts = [va, vb, sq(a1)] + [sq(a) for a in sorted(corners, reverse=True)] + [sq(a0)]
-            if ylim and any(p_[1] > ylim for p_ in pts): pts = [(x_, min(y_, ylim)) for x_, y_ in pts]
-            prism('Metro', kind, m, pts, z0, z1)
-for x0, x1, y0, y1 in rect_minus(-TX, TX, -TUBE_Y - 0.4, TUBE_Y + 0.4, HOLES):
-    box('Metro', 'tuberoof', 'Tube', x0, x1, y0, y1, TUBE_Z1, TUBE_Z1 + 0.5)
-    box('Metro', 'tube', 'Tube', x0, x1, y0, y1, TUBE_Z0 - 0.5, TUBE_Z0)
-hole_fill('tuberoof', 'Tube', TUBE_Z1, TUBE_Z1 + 0.5); hole_fill('tube', 'Tube', TUBE_Z0 - 0.5, TUBE_Z0)
-# merge the gate spans and cut them into the north wall, with a landing out to the street
-spans = sorted((max(a, PLAT[0] + 0.5), min(b, PLAT[1] - 0.5)) for a, b, n in STATION_GATES)
+            cx_, cy_ = tri_centroid(c, t)
+            if x0 < cx_ < x1 and y0 < cy_ < y1: out.append(tri_pts(c, t))
+    return out
+for pts in band_tris(-TUBE_HW, 0, -TY, TY): prism('Metro', 'tube', 'Tube', pts, TUBE_Z0 - 0.5, TUBE_Z0)               # the pit floor under the track
+for pts in band_tris(-TUBE_HW, TUBE_HW, -TY, TY): prism('Metro', 'tuberoof', 'Tube', pts, TUBE_Z1, TUBE_Z1 + 0.5)       # the roof
+for pts in band_tris(0, TUBE_HW, PLAT[2], PLAT[3]): prism('Metro', 'platform', 'Platform', pts, TUBE_Z0, 0.0)           # the platform
+for pts in band_tris(0, TUBE_HW, -TY, PLAT[2]) + band_tris(0, TUBE_HW, PLAT[3], TY): prism('Metro', 'tube', 'Tube', pts, TUBE_Z0 - 0.5, TUBE_Z0)
+box('Metro', 'platform', 'Stairs', 0.0, 0.3, PLAT[2], PLAT[3], -0.02, 0.02, col=False)                              # the edge line
+# merge the gate spans and cut them into the east wall
+spans = sorted((max(a, PLAT[2] + 0.5), min(b, PLAT[3] - 0.5)) for a, b, n in STATION_GATES)
 merged = []
 for a, b in spans:
     if merged and a <= merged[-1][1] + 0.5: merged[-1] = (merged[-1][0], max(merged[-1][1], b))
     else: merged.append((a, b))
 GATES = merged
-wN = TUBE_Y + 0.2
-ops = [((a + b) / 2 + TX, b - a, TUBE_Z0 + 2.0 + 0.0 - TUBE_Z0, 2.0 + 2.8) for a, b in GATES]   # openings from the platform (z 0) to 2.8 m
-owall('Metro', 'tube', 'Tube', (-TX, wN), (TX, wN), TUBE_Z0, TUBE_Z1 - TUBE_Z0, [(c, w, 2.0, 4.8) for c, w, _, _ in ops], 0.4)
-box('Metro', 'tube', 'Tube', -TX, TX, -wN - 0.2, -wN + 0.2, TUBE_Z0, TUBE_Z1)
-# the decks: Station Road and Tube Lane carried over the gap between the hexagons and the tube walls
-for road_set, sgn in ((STN_N, 1), (STN_S, -1)):
-    for (c, t) in road_set:
-        if ttype(c, t, 0) != 'road': continue
-        a, b = hv(CELLS[c], t), hv(CELLS[c], t + 1)      # the triangle's outer edge, the one that faces the tube
-        wall_y = sgn * (wN + 0.2)
-        pts = [(a[0], wall_y), (b[0], wall_y), b, a]
-        if sum(pts[i][0] * pts[(i + 1) % 4][1] - pts[(i + 1) % 4][0] * pts[i][1] for i in range(4)) < 0: pts.reverse()
-        prism(L(0), 'floor', 'Street', pts, -SLAB, 0.0)
-for x0, x1, y0, y1 in rect_minus(*PLAT, HOLES):
-    box('Metro', 'platform', 'Platform', x0, x1, y0, y1, TUBE_Z0, 0.0)
-hole_fill('platform', 'Platform', TUBE_Z0, 0.0, PLAT[3])
-box('Metro', 'platform', 'Stairs', PLAT[0], PLAT[1], PLAT[2], PLAT[2] + 0.3, -0.02, 0.02, col=False)
-for k, y in enumerate((-4.6, -2.4)):
-    box('Metro', 'track', 'Rail', -TX, TX, y - 0.06, y + 0.06, TUBE_Z0, TUBE_Z0 + 0.15, col=False)
-box('Metro', 'track', 'Prop', -22.0, 2.0, -5.6, -1.4, TUBE_Z0 + 0.15, TUBE_Z0 + 3.8)
-for sx in (-1, 1):
-    x = sx * TX
-    box('Metro', 'bulkhead', 'Bulkhead', x - 0.6, x + 0.6, -TUBE_Y, TUBE_Y, TUBE_Z0, TUBE_Z1)
-    box('Metro', 'bulkhead', 'Bulkhead', x - 0.9, x + 0.9, -TUBE_Y - 0.6, -TUBE_Y + 0.6, TUBE_Z0, TUBE_Z1 + 0.6)
-    box('Metro', 'bulkhead', 'Bulkhead', x - 0.9, x + 0.9, TUBE_Y - 0.6, TUBE_Y + 0.6, TUBE_Z0, TUBE_Z1 + 0.6)
+owall('Metro', 'tube', 'Tube', (TUBE_HW, -TY), (TUBE_HW, TY), TUBE_Z0, TUBE_Z1 - TUBE_Z0, [((a + b) / 2 + TY, b - a, 2.0, 4.8) for a, b in GATES], 0.4)
+owall('Metro', 'tube', 'Tube', (-TUBE_HW, -TY), (-TUBE_HW, TY), TUBE_Z0, TUBE_Z1 - TUBE_Z0, [], 0.4)
+for x_ in (-TUBE_HW / 2 - 0.72, -TUBE_HW / 2 + 0.72):
+    box('Metro', 'track', 'Rail', x_ - 0.06, x_ + 0.06, -TY, TY, TUBE_Z0, TUBE_Z0 + 0.15, col=False)
+for sy in (-1, 1):
+    y = sy * TY
+    box('Metro', 'bulkhead', 'Bulkhead', -TUBE_HW, TUBE_HW, y - 0.6, y + 0.6, TUBE_Z0, TUBE_Z1)
+    box('Metro', 'bulkhead', 'Bulkhead', -TUBE_HW - 0.6, -TUBE_HW + 0.6, y - 0.9, y + 0.9, TUBE_Z0, TUBE_Z1 + 0.6)
+    box('Metro', 'bulkhead', 'Bulkhead', TUBE_HW - 0.6, TUBE_HW + 0.6, y - 0.9, y + 0.9, TUBE_Z0, TUBE_Z1 + 0.6)
 
 # ------------------------------------------------------------------ bridges over the light wells
 for vc, d, k, ma, mb in BRIDGES:
@@ -1054,9 +1012,7 @@ def edge_point(e, frm):
     if kind == 'stair': cell = data[0]; cx, cy = CELLS[cell]; return [(cx + 0.8, cy, node_pos(frm)[2])]
     if kind == 'cstair': cx, cy = CELLS[data[0]]; return [(cx + 0.6, cy, node_pos(frm)[2])]
     if kind == 'ladder': x_, y_ = tri_centroid(data[0], data[1]); return [(x_, y_, node_pos(frm)[2])]
-    if kind == 'gate': return [(data[0], TUBE_Y + 0.2, 0.0)]
-    if kind == 'deck': return [(data[0], data[1], 0.0)]
-    if kind == 'exit': cell = data[0]; cx, cy = CELLS[cell]; return [(cx, cy, 0.0 if frm == 'PLATFORM' else ZF(data[1]))]
+    if kind == 'gate': return [(data[0], data[1], 0.0)]
     return []
 def route(a, b, allow=lambda n: True):
     prev = {a: None}; q = deque([a])
@@ -1100,15 +1056,16 @@ def patrol(name, pts, level, squad, guards, loop=False):
             d -= Ls
 
 # player start on the platform, west end
-cyl('PlayerStart', -28.0, 3.0, 0.0, 0.5, 0.2, 'PlayerStart', 'Metro', 'player_start', 3)
-empty('PlayerStart_Spawn', -28.0, 3.0, 0.0, 'Metro', 'player_start')
+SPAWN_XY = (1.3, 25.5)          # on the platform by the north gate, 1.3 m from the edge
+cyl('PlayerStart', *SPAWN_XY, 0.0, 0.5, 0.2, 'PlayerStart', 'Metro', 'player_start', 3)
+empty('PlayerStart_Spawn', *SPAWN_XY, 0.0, 'Metro', 'player_start')
 # police: a pair at the street gates, a beat pair on the platform, a desk pair in an office above the east exit
 gx = [((a + b) / 2) for a, b in GATES] or [0.0]
-guard('Guard_Police_Gate1', (GATE_SPANS[0][0] + GATE_SPANS[0][1]) / 2 + 1.6, TUBE_Y - 0.8, 0.0, 'Metro', 'post', 'Police')   # the west gate
-guard('Guard_Police_Gate2', GATE_SPANS[1][0] - 0.8, TUBE_Y - 0.8, 0.0, 'Metro', 'post', 'Police')                             # the main gate
-east_exit = max(EXITS, key=lambda c: CELLS[c][0])
+guard('Guard_Police_Gate1', TUBE_HW - 0.8, GATE_SPANS[0][0] - 0.8, 0.0, 'Metro', 'post', 'Police')   # the north gate
+guard('Guard_Police_Gate2', TUBE_HW - 0.8, GATE_SPANS[1][0] - 0.8, 0.0, 'Metro', 'post', 'Police')   # the main gate
+east_exit = max(EXITS, key=lambda c: CELLS[c][1])        # the north exit
 kd = min(k for k in LEVELS_OF[east_exit] if k >= 2)
-desk = room_near(CELLS[east_exit][0], CELLS[east_exit][1] + 6, kd); USED.add(desk); FUNC_NOTE = {desk: 'police desk'}
+desk = room_near(CELLS[east_exit][0] + 6, CELLS[east_exit][1], kd); USED.add(desk); FUNC_NOTE = {desk: 'police desk'}
 dx, dy, dz = node_pos(desk)
 guard('Guard_Police_Desk1', dx - 0.8, dy, dz, L(kd), 'post', 'Police'); guard('Guard_Police_Desk2', dx + 0.8, dy, dz, L(kd), 'post', 'Police')
 
@@ -1156,7 +1113,7 @@ def contact(name, n, who):
     x, y, z = node_pos(n); USED.add(n)
     o = cyl(name, x, y, z, 0.4, 1.7, 'Contact', L(n[2]), 'contact_spot'); o['contact'] = who
     cyl(name + '_ring', x, y, z + 0.01, 0.9, 0.05, 'Civilian', L(n[2]), 'contact_spot', 24)
-contact('ContactSpot_InfoBroker', room_near(-12.0, 14.0, 0, func=('food',), comp=True), 'Info broker (noodle bar on the station plaza, level 0)')
+contact('ContactSpot_InfoBroker', room_near(15.0, 10.0, 0, func=('food',), comp=True), 'Info broker (noodle bar on the station plaza, level 0)')
 contact('ContactSpot_Fixer', room_near(-24.0, -22.0, 2, func=('living',)), 'Fixer (flat, level +2)')
 contact('ContactSpot_Medic', CLINIC, 'Medic (street clinic, level -2)')
 # civilians: diners and shoppers, people in the plazas and streets, residents at home, travellers
@@ -1180,7 +1137,7 @@ for x in (-12.0, 4.0, 20.0): civ_at(x, 4.0, 0.0, 'Metro')
 def beat(k):
     sts = [n for n in STREETS if n[3] == k and find(n) == PLAT_ROOT and ttype(n[1], n[2], k) == 'road']
     if k == 0:
-        pts = [(-30.0, 0.2, 0.0), (30.0, 0.2, 0.0), (-30.0, 0.2, 0.0)]          # the station beat walks the platform
+        pts = [(AP / 2, -28.0, 0.0), (AP / 2, 28.0, 0.0), (AP / 2, -28.0, 0.0)]          # the station beat walks the platform
     else:
         if len(sts) < 3: print('no beat on', k, len(sts)); return
         # walk only the biggest part of this level that is joined up on this level (the tube splits -1..+1 north and south)
@@ -1260,8 +1217,8 @@ for n in ROOMS:
         STAFF.append((p[0], p[1], z, n, label_, shift, yaw, f))
 for i, (x, y, z, n, role, shift, yaw, f) in enumerate(STAFF):
     o = cyl(f'Staff_{i + 1:03d}', x, y, z, 0.3, 1.7, 'Staff', L(n[2]), 'staff'); o['role'] = role; o['shift'] = shift; o['yaw'] = yaw; o['room'] = f
-o = cyl('Staff_FreightChecker', (GATE_SPANS[2][0] + GATE_SPANS[2][1]) / 2, TUBE_Y - 1.0, 0.0, 0.3, 1.7, 'Staff', 'Metro', 'staff')
-o['role'] = 'freight checker (freight gate)'; o['shift'] = 'always'; o['yaw'] = math.pi / 2; o['room'] = 'gate'
+o = cyl('Staff_FreightChecker', TUBE_HW - 1.0, (GATE_SPANS[2][0] + GATE_SPANS[2][1]) / 2, 0.0, 0.3, 1.7, 'Staff', 'Metro', 'staff')
+o['role'] = 'freight checker (freight gate)'; o['shift'] = 'always'; o['yaw'] = 0.0; o['room'] = 'gate'
 print('staff posts', len(STAFF), dict(Counter(s[5] for s in STAFF)))
 
 assert all(v['scrub'] <= 0 and v['stack'] <= 0 for v in LEFT.values()), ('not enough plant floor space', LEFT)
@@ -1362,7 +1319,7 @@ mapdata = dict(
     stairs=[dict(id=STAIR_IDS[c], x=CELLS[c][0], y=CELLS[c][1], k0=STAIR_SPANS[c][0], k1=STAIR_SPANS[c][1], exit=c in EXITS, landing_deg=round(math.degrees(LAND_A[c])), landing_span=90) for c in STAIR_SPANS],
     wells=[dict(id=WELL_IDS[c], x=CELLS[c][0], y=CELLS[c][1]) for c in VOIDS],
     bridges=[dict(k=k, a=list(ma), b=list(mb), well=WELL_IDS[vc]) for vc, d, k, ma, mb in BRIDGES],
-    gates=[list(g) for g in GATES], gate_names=[[a, b, n] for a, b, n in GATE_SPANS], platform=list(PLAT), tube_y=TUBE_Y, tube_x=TX,
+    gates=[list(g) for g in GATES], gate_names=[[a, b, n] for a, b, n in GATE_SPANS], platform=list(PLAT), tube_hw=TUBE_HW, tube_len=TY, tube_axis='ns',
     named=[dict(name=nm, k=n[2], x=room_centroid(*n)[0], y=room_centroid(*n)[1]) for n, nm in NAMED.items()],
     marks=marks, routes=ROUTES, functions=fcount, compounds=compounds, housing=housing, totals=stats, alleys=alleys, ladders=ladders, unreachable=comp_unreach, air=air,
     rooms={str(k): sum(1 for n in ROOMS if n[2] == k) for k in range(KMIN, KMAX + 1)},

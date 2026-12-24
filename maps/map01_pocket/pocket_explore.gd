@@ -9,9 +9,10 @@ const LEVEL_GLB := "res://maps/map01_pocket/map01_pocket.glb"
 const LIGHTS_JSON := "res://maps/map01_pocket/lights.json"
 const STOREY := 3.5
 
-## Start on the platform, about a metre from its edge, looking east along the rails.
-@export var spawn_position := Vector3(-28.0, 0.05, -0.3)
-@export var spawn_yaw_degrees := -90.0
+## Start on the platform by the north gate, a metre and a bit from its edge, looking south along the rails.
+## (The metro runs north-south: Godot's -Z is north on the plans.)
+@export var spawn_position := Vector3(1.3, 0.05, -25.5)
+@export var spawn_yaw_degrees := 180.0
 ## Ceiling lights along the streets, alleys, stairs and platform (no shadows; faded out with distance).
 @export var street_lights := true
 

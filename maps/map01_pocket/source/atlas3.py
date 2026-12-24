@@ -182,16 +182,20 @@ def level_page(k):
             cx, cy = P(pl['x'], pl['y']); halo_text(d, (cx, cy), f"open to {pl['name'].lower()} below", f(32, True), anchor='mm', fill='#5a4b1c', w=5)
             boxes.add((cx - 250, cy - 25, cx + 250, cy + 25))
     # station, tube, bulkheads
-    if k == 0:
-        cx, cy = P(-2, 1.2); halo_text(d, (cx, cy), 'STATION PLATFORM', f(40, True), anchor='mm', w=6); boxes.add((cx - 230, cy - 26, cx + 230, cy + 26))
-        cx, cy = P(30, -3.6); halo_text(d, (cx, cy), 'track (metro line)', f(28), anchor='mm', fill='#eee', halo='#333')
-        for a, b, gn in D.get('gate_names', [[a, b, 'Gate'] for a, b in D['gates']]):
-            cx, cy = P((a + b) / 2, 4.9); halo_text(d, (cx, cy), gn.upper(), f(26, True), anchor='mm', fill='#1d4f2f', w=5); boxes.add((cx - 110, cy - 18, cx + 110, cy + 18))
+    HW, TL = D['tube_hw'], D['tube_len']
+    if k == 0:       # the metro runs north-south: track pit west of x = 0, platform east of it
+        cx, cy = P(HW / 2, -6); rotated_label(img, cx, cy, 'STATION PLATFORM', f(34, True), 90); boxes.add((cx - 22, cy - 190, cx + 22, cy + 190))
+        cx, cy = P(-HW / 2, 18); rotated_label(img, cx, cy, 'TRACK (METRO LINE)', f(26, True), 90); d = ImageDraw.Draw(img); boxes.add((cx - 20, cy - 170, cx + 20, cy + 170))
+        for a, b, gn in D.get('gate_names', []):
+            cx, cy = P(HW + 0.2, (a + b) / 2); w_ = d.textlength(gn.upper(), font=f(22, True)) / 2 + 8
+            bb = (cx - w_, cy - 15, cx + w_, cy + 15); d.rounded_rectangle(bb, 6, fill='#e3f1e6', outline='#1d4f2f', width=2)
+            d.text((cx, cy), gn.upper(), font=f(22, True), fill='#1d4f2f', anchor='mm'); boxes.add(bb)
     if k in (-1, 0, 1):
-        for sx, nm in ((-1, 'W'), (1, 'E')):
-            cx, cy = P(sx * (D['tube_x'] - 3), 9.5 if k else -8.5); halo_text(d, (cx, cy), f'bulkhead {nm} (line continues)', f(24, True), anchor='mm', fill='#6a5410', w=4)
+        for sy, nm in ((1, 'N'), (-1, 'S')):
+            cx, cy = P(0, sy * (TL - 2.2)); halo_text(d, (cx, cy), f'bulkhead {nm} (line continues)', f(22, True), anchor='mm', fill='#6a5410', w=4)
+            boxes.add((cx - 150, cy - 16, cx + 150, cy + 16))
         if k != 0:
-            cx, cy = P(18, 0); halo_text(d, (cx, cy), 'metro tube ' + ('roof below' if k == 1 else 'above'), f(30, True), anchor='mm', fill='#eee', halo='#333')
+            cx, cy = P(0, -12); rotated_label(img, cx, cy, 'METRO TUBE ' + ('ROOF BELOW' if k == 1 else 'ABOVE'), f(26, True), 90); d = ImageDraw.Draw(img)
     # light wells and bridges
     for w in D['wells']:
         cx, cy = P(w['x'], w['y']); halo_text(d, (cx, cy - 60), f"W{w['id']}", f(34, True), anchor='mm', fill='#ffffff', halo='#222', w=5)
@@ -263,12 +267,9 @@ def level_page(k):
         if len(pts) < 3: continue
         mx_ = sorted(p[0] for p in pts)[len(pts) // 2]; my_ = sorted(p[1] for p in pts)[len(pts) // 2]
         cand = sorted(pts, key=lambda p: (p[0] - mx_) ** 2 + (p[1] - my_) ** 2)
-        ang = 90 if rid.startswith('ns') else 0 if rid in ('stn', 'lane') else (30 if rid == 'd30' else -30)
-        if rid in ('stn', 'lane'):       # the station streets run along the tube walls: label them along their decks
-            yy = 8.6 if rid == 'stn' else -9.4
-            cand = sorted([(x_, yy) for x_ in range(-44, 45, 4)], key=lambda p: abs(p[0] + 12))
+        ang = 90 if (rid.startswith('ns') or rid in ('stn', 'lane')) else (30 if rid == 'd30' else -30)
         for p in cand:
-            if abs(p[1]) < 8 and k in (-1, 0, 1): continue
+            if abs(p[0]) < D['tube_hw'] and k in (-1, 0, 1): continue
             cx, cy = P(*p); bb = label_box(cx, cy, ROAD[rid].upper(), ang)
             if all(math.dist(p, q) > 12 for q in placed) and boxes.free(bb, 2):
                 rotated_label(img, cx, cy, ROAD[rid].upper(), f(30, True), ang)
@@ -296,7 +297,7 @@ def level_page(k):
             callout(d, boxes, m['x'], m['y'], 'PLAYER START', 'arrive by metro  ·  ' + grid(m['x'], m['y']), '#2e9e5b')
     gnames = {'Guard_Police_Desk1': ('POLICE DESK', 'two officers, 4 min check-ins'), 'Guard_CrewA_Lookout': ('LOOKOUT', 'crew A, roof terrace'),
               'Guard_CrewA_Mainframe1': ('MAINFRAME GUARDS', 'crew A pair'), 'Guard_CrewA_Door1': ('DOOR GUARDS', "crew A, the bidder's doors"),
-              'Guard_Police_Gate1': ('GATE POLICE', 'west gate'), 'Guard_Police_Gate2': ('GATE POLICE', 'main gate')}
+              'Guard_Police_Gate1': ('GATE POLICE', 'north gate'), 'Guard_Police_Gate2': ('GATE POLICE', 'main gate')}
     for m in marks:
         if m['name'] in gnames:
             t, sub = gnames[m['name']]; callout(d, boxes, m['x'], m['y'], t, sub + '  ·  ' + grid(m['x'], m['y']), '#b23a2e')

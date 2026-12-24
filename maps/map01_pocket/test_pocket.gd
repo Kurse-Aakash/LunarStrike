@@ -60,14 +60,23 @@ func run() -> void:
 	var p: FPSPlayer = scene.player
 	await physics(60)
 	check(p.is_on_floor() and absf(p.global_position.y) < 0.15, "player stands on the platform (y %.2f)" % p.global_position.y)
-	check(p.global_position.z > -1.5 and p.global_position.z < 1.0, "beside the rails, the platform edge is within reach (z %.2f)" % p.global_position.z)
+	check(p.global_position.x > 0.3 and p.global_position.x < 2.5, "beside the rails, the platform edge is within reach (x %.2f)" % p.global_position.x)
 	check(scene.readout(p.global_position).begins_with("Level 0"), "readout: " + scene.readout(p.global_position))
-	# walk east along the platform
-	var x0 := p.global_position.x
+	# walk south along the platform
+	var z0 := p.global_position.z
 	Input.action_press("fps_forward")
 	await physics(90)
 	Input.action_release("fps_forward")
-	check(p.global_position.x - x0 > 3.0 and absf(p.global_position.y) < 0.2, "walks east along the platform (%.1f m)" % (p.global_position.x - x0))
+	check(p.global_position.z - z0 > 3.0 and absf(p.global_position.y) < 0.2, "walks south along the platform (%.1f m)" % (p.global_position.z - z0))
+	# out through the north gate onto Station Road: face east and walk
+	p.global_position = Vector3(3.0, 0.05, -25.75)
+	p.velocity = Vector3.ZERO
+	p.rotation.y = deg_to_rad(-90.0)
+	await physics(10)
+	Input.action_press("fps_forward")
+	await physics(120)
+	Input.action_release("fps_forward")
+	check(p.global_position.x > 6.5 and absf(p.global_position.y) < 0.2, "through the north gate onto Station Road (x %.1f)" % p.global_position.x)
 	# a public spiral stair: S2 (G2), levels -4 to +4; start on its landing at level 0 and climb anticlockwise
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://maps/map01_pocket/mapdata.json"))
 	var s: Dictionary = data["stairs"].filter(func(s): return s["id"] == 2)[0]

@@ -1,17 +1,20 @@
 # Map 1, Discrete locale: the pocket city
 
 A town in a drained pocket under Europa's ice: an elliptical void about 112 x 88 m and 56 m tall, sealed by an
-insulating concrete liner, with the metro crossing it at level 0. Thirteen levels (−6 to +6, 3.5 m storeys) of
+insulating concrete liner, with the metro crossing it north to south at level 0. Every level is a solid plate of the
+same base tile (an equilateral triangle, 6.5 m sides) out to the liner; only whole tiles are used, so a narrow gap is
+left where the curved wall cuts the grid. Thirteen levels (−6 to +6, 3.5 m storeys) of
 hexagonal modules: covered avenues and alleys, three plazas, eight public spiral stairs, 51 multi-storey
 compounds with private stairs, light wells with bridges, and three sized air plants.
 
-**Level 0, the arrivals floor:** the platform opens through three gates (west, main, freight) onto Station Road,
-a covered street along the tube's north wall; Tube Lane runs along its south wall. West of the station plaza are
-lodgings, a money changer and the two hiring halls; round the plaza food and shops; east, customs, freight
-forwarders and crate stores; south of the tube, workshops and homes. Named rooms are labelled on the atlas.
+**Level 0, the arrivals floor:** the metro runs north-south in the two tile bands either side of x = 0 (the track
+pit west, the platform east). Three gates (north, main, freight) open from the platform onto Station Road, the next
+band east; Tube Lane is the band west of the tube. North of the station plaza are lodgings, a money changer and the
+two hiring halls; round the plaza food and shops; south, customs, freight forwarders and crate stores; west of the
+tube, workshops, food and homes. Named rooms are labelled on the atlas.
 
 **Explore it:** open `pocket_explore.tscn` (the project's main scene) and press F5. You start on the station
-platform beside the rails, looking east. The corner readout gives your level and grid square; match it against
+platform beside the rails by the north gate, looking south. The corner readout gives your level and grid square; match it against
 `map01_pocket_atlas.pdf` (a page per level, a compound directory and the air budget). R reloads. The FPS
 controls are in [`../../fps/README.md`](../../fps/README.md).
 
