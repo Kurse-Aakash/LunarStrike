@@ -127,10 +127,14 @@ function vert(ci, t, i) {
 }
 const col = h => new THREE.Color(h);
 const GREY = new THREE.Color('#3f3d39');
+function hlOn(tl) {
+  const use = D.uses[tl[3]];
+  return st.hl === 'none' ? true : st.hl === 'west' ? tl[5] === 0 : st.hl === 'east' ? tl[5] === 1 :
+    st.hl === 'homes' ? (use === 'living' || use === 'dorm') : st.hl === 'comps' ? (tl[7] >= 0 && tl[4] >= 0) : true;
+}
 function tileColor(tl) {
   const use = D.uses[tl[3]]; const c = col(USE[use][1]);
-  const on = st.hl === 'none' ? true : st.hl === 'west' ? tl[5] === 0 : st.hl === 'east' ? tl[5] === 1 :
-    st.hl === 'homes' ? (use === 'living' || use === 'dorm') : st.hl === 'comps' ? tl[7] >= 0 : true;
+  const on = hlOn(tl);
   if (!on && use !== 'road') c.lerp(GREY, 0.8);
   if (on && st.hl !== 'none') c.offsetHSL(0, 0.25, 0.02);
   return c;
@@ -168,13 +172,17 @@ function box4(b, pts, z0, z1, top, side, tile) {           // a wall segment: 4-
 // the selected building: one hexagon column, every level, with the units that reach into it from next door
 // st.sel is the clicked tile; 'hex' keeps its whole hexagon column, 'biz' keeps its business (a unit, or a whole compound)
 let selUnits = new Set(), selCell = null, selComp = -1, selUnit = -1;
+let hlCells = null;
 function selSet() {
+  hlCells = null;
+  if (st.hl !== 'none') { hlCells = new Set(); for (const t of D.tiles) if (hlOn(t)) hlCells.add(t[1]); }
   selUnits = new Set(); selCell = null; selComp = -1; selUnit = -1;
   if (st.sel == null) return;
   const t0 = D.tiles[st.sel]; selCell = t0[1]; selComp = t0[7]; selUnit = t0[4];
   if (st.selKind === 'hex') for (const t of D.tiles) if (t[1] === selCell && t[4] >= 0) selUnits.add(t[4]);
 }
-const keep = t => st.sel == null || (st.selKind === 'hex' ? (t[1] === selCell || selUnits.has(t[4])) : selComp >= 0 ? (t[7] === selComp && t[4] >= 0 && D.uses[t[3]] !== 'alley') : t[4] === selUnit);
+const inHl = (x, y) => !hlCells || [...hlCells].some(ci => Math.hypot(x - D.cells[ci][0], y - D.cells[ci][1]) < D.R * 1.05);
+const keep = t => st.sel == null ? (!hlCells || hlCells.has(t[1])) : (st.selKind === 'hex' ? (t[1] === selCell || selUnits.has(t[4])) : selComp >= 0 ? (t[7] === selComp && t[4] >= 0 && D.uses[t[3]] !== 'alley') : t[4] === selUnit);
 const near = (x, y) => st.sel != null && Math.hypot(x - D.cells[selCell][0], y - D.cells[selCell][1]) < D.R * 1.05;
 function inTile(t, x, y) {
   const [a, b, c] = [0, 1, 2].map(j => vert(t[1], t[2], j));
@@ -182,7 +190,7 @@ function inTile(t, x, y) {
   const d1 = d(P, a, b), d2 = d(P, b, c), d3 = d(P, c, a);
   return !((d1 < -1e-6 || d2 < -1e-6 || d3 < -1e-6) && (d1 > 1e-6 || d2 > 1e-6 || d3 > 1e-6));
 }
-const ringOK = (ci, cp) => st.sel == null || (st.selKind === 'hex' ? near(cp.x, cp.y) : selComp === ci);
+const ringOK = (ci, cp) => st.sel == null ? inHl(cp.x, cp.y) : (st.selKind === 'hex' ? near(cp.x, cp.y) : selComp === ci);
 function build() {
   selSet();
   for (const g of groups) scene.remove(g);
@@ -226,7 +234,7 @@ function build() {
     const walls = wb.mesh(); walls.userData.kind = 'cut'; walls.userData.walls = true; g.add(walls);
     // wet corners
     const bb = new Builder();
-    for (const w of D.baths) if (w[0] === k && (st.sel == null || ids.some(i => inTile(D.tiles[i], w[1], w[2])))) {
+    for (const w of D.baths) if (w[0] === k && ((st.sel == null && !hlCells) || ids.some(i => inTile(D.tiles[i], w[1], w[2])))) {
       const r = 0.55, pts = [[w[1] - r, w[2] - r], [w[1] + r, w[2] - r], [w[1] + r, w[2] + r], [w[1] - r, w[2] + r]];
       box4(bb, pts, z, z + 0.9, col(TIER[w[3]]), col(TIER[w[3]]).multiplyScalar(0.7), -1);
     }
@@ -239,7 +247,7 @@ function build() {
     } });
     // the liner at this floor
     const C = 28, f = 1 - (k * D.storey / C) ** 2;
-    if (f > 0 && st.sel == null) {
+    if (f > 0 && st.sel == null) {          // the liner stays as context
       const ring = []; for (let i = 0; i <= 96; i++) { const a = i / 96 * 2 * Math.PI; ring.push(W3(D.A * Math.sqrt(f) * Math.cos(a), D.B * Math.sqrt(f) * Math.sin(a), z + 0.05)); }
       const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(ring), new THREE.LineBasicMaterial({color:'#8fd3ff', transparent:true, opacity:0.8}));
       ln.userData.liner = true; g.add(ln);
@@ -249,6 +257,7 @@ function build() {
   const sg = new THREE.Group(); scene.add(sg); groups.push(sg); sg.userData.stairs = true;
   for (const s of D.stairs) {
     if (st.sel != null && (st.selKind === 'biz' || !near(s.x, s.y))) continue;
+    if (st.sel == null && !inHl(s.x, s.y)) continue;
     const top = Math.min(s.k1, st.cut), h = Yk(top) + (st.mode === 'stack' ? 1.6 : 1.6) - Yk(st.mode === 'stack' ? s.k0 : Math.max(s.k0, st.cut));
     if (s.k0 > st.cut || h <= 0) continue;
     const m = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, h, 20), new THREE.MeshLambertMaterial({color:'#e39a3b'}));
@@ -257,9 +266,9 @@ function build() {
   }
   // labels for the cut level
   const k = st.cut, z = Yk(k) + 3;
-  if (st.sel == null) for (const p of D.plazas) if (p.k0 <= k && k <= p.k1) labels.push({t:p.name, cls:'plaza', v:W3(p.x, p.y, z)});
-  if (st.sel == null) for (const zn of D.zones) if (zn[0] === k) labels.push({t:zn[1] ? 'Homes East' : 'Homes West', cls:'zone', v:W3(zn[2], zn[3], z + 1)});
-  for (const s of D.stairs) if (s.k0 <= k && k <= s.k1 && (st.sel == null || (st.selKind === 'hex' && near(s.x, s.y)))) labels.push({t:'S' + s.id, cls:'stair', v:W3(s.x, s.y, z + 1)});
+  if (st.sel == null && !hlCells) for (const p of D.plazas) if (p.k0 <= k && k <= p.k1) labels.push({t:p.name, cls:'plaza', v:W3(p.x, p.y, z)});
+  if (st.sel == null) for (const zn of D.zones) if (zn[0] === k && (st.hl === 'none' || (st.hl === 'west' && zn[1] === 0) || (st.hl === 'east' && zn[1] === 1) || st.hl === 'homes')) labels.push({t:zn[1] ? 'Homes East' : 'Homes West', cls:'zone', v:W3(zn[2], zn[3], z + 1)});
+  for (const s of D.stairs) if (s.k0 <= k && k <= s.k1 && (st.sel == null ? inHl(s.x, s.y) : (st.selKind === 'hex' && near(s.x, s.y)))) labels.push({t:'S' + s.id, cls:'stair', v:W3(s.x, s.y, z + 1)});
   D.comps.forEach((cp, ci) => { if (cp.k0 <= k && k <= cp.k1 && ringOK(ci, cp)) labels.push({t:'C' + cp.id, cls:'comp', v:W3(cp.x, cp.y + 3.2, z)}); });
   $('labels').innerHTML = labels.map((l, i) => `<div class="lab ${l.cls}" id="lb${i}">${esc(l.t)}</div>`).join('');
   show();
@@ -325,14 +334,15 @@ function ui() {
   $('kHex').setAttribute('aria-pressed', st.selKind === 'hex'); $('kBiz').setAttribute('aria-pressed', st.selKind === 'biz');
   $('selhint').textContent = st.sel == null ? 'Click any building to show it alone.' : 'Showing one building. Click another to switch.';
   if (st.sel != null) return bcard();
-  const k = st.cut, ts = D.tiles.filter(t => t[0] === k);
+  const k = st.cut, ts = D.tiles.filter(t => t[0] === k && keep(t));
   const homes = new Map(), dorms = new Set();
   for (const t of ts) { const u = D.uses[t[3]]; if (u === 'living') homes.set(t[4], t[6]); if (u === 'dorm') dorms.add(t[4]); }
   const people = [...homes.values()].reduce((a, b) => a + b, 0);
-  const plz = D.plazas.filter(p => p.k0 <= k && k <= p.k1).map(p => p.name);
-  const cps = D.comps.filter(c => c.k0 <= k && k <= c.k1);
-  const wet = D.baths.filter(b => b[0] === k);
-  $('card').innerHTML = `<h3>${k ? 'Level ' + (k > 0 ? '+' : '') + k : 'Level 0, the metro'}</h3>
+  const plz = D.plazas.filter(p => p.k0 <= k && k <= p.k1 && inHl(p.x, p.y)).map(p => p.name);
+  const cps = D.comps.filter((c, ci) => c.k0 <= k && k <= c.k1 && ringOK(ci, c));
+  const wet = D.baths.filter(b => b[0] === k && inHl(b[1], b[2]));
+  const hn = {west:'Homes West', east:'Homes East', homes:'homes and dorms', comps:'compounds'}[st.hl];
+  $('card').innerHTML = `<h3>${k ? 'Level ' + (k > 0 ? '+' : '') + k : 'Level 0, the metro'}</h3>${hn ? `<div style="font-size:14px;color:var(--hot)">Only the hexagons that hold ${hn} on any floor</div>` : ''}
     <div class="big"><div><b>${homes.size}</b><span>homes</span></div><div><b>${people}</b><span>people in them</span></div><div><b>${dorms.size}</b><span>staff dorms</span></div><div><b>${cps.length}</b><span>compounds</span></div></div>
     <div style="font-size:14px;color:var(--dim)">Plazas: ${esc(plz.join(' and ') || 'none')} · bathrooms: ${wet.filter(b => b[3] === 'BWS').length} with showers, ${wet.filter(b => b[3] === 'BW').length} toilets, ${wet.filter(b => b[3] === 'SINK').length} utility sinks</div>
     <ul>${cps.map(c => `<li><b>C${c.id}</b> ${esc(c.type)} · ${esc(c.floors[k] || '')}</li>`).join('')}</ul>`;
@@ -394,7 +404,14 @@ function start(saved) {
     $('sExpl').onclick = () => { st.expl = true; build(); moveTarget(); };
     $('kHex').onclick = () => { st.selKind = 'hex'; st.sel != null ? select(st.sel) : ui(); };
     $('kBiz').onclick = () => { st.selKind = 'biz'; st.sel != null ? select(st.sel) : ui(); };
-    $('hl').onchange = e => { st.hl = e.target.value; build(); };
+    $('hl').onchange = e => {
+      st.hl = e.target.value; build();
+      if (st.sel != null) return;
+      if (!hlCells) return frame3(0, 0, 1);
+      const cs = [...hlCells].map(ci => D.cells[ci]), xs = cs.map(c => c[0]), ys = cs.map(c => c[1]);
+      const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) + 2 * D.R;
+      frame3((Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...ys) + Math.min(...ys)) / 2, Math.max(1, Math.min(1.7, 95 / span)));
+    };
     $('tLiner').onclick = () => { st.liner = !st.liner; show(); };
     $('tBath').onclick = () => { st.bath = !st.bath; show(); };
     $('vSW').onclick = () => setView(-Math.PI / 4, Math.atan(1 / Math.SQRT2));
