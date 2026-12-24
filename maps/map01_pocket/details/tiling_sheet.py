@@ -40,13 +40,13 @@ def half(p):
 def arc4(p):
     street_tiles(p, (4, 5)); tiles(p, (0, 1, 2, 3), 'unitA'); grid(p)
     p.wall((0, 0), V(4), WT, [(0.55, 1.1)], arcs=False); p.wall((0, 0), V(0), WT, [(0.6, 1.1)], arcs=False)
-    wetT(p, 3); core(p, doors='west+east', rot=60, shift=0.6); riser(p)
+    wetT(p, 3); core(p, doors='west+east', rot=60, shift=0.6, open_=True); riser(p)
     outer(p, (0, 1, 2, 3)); doorm(p, (0.0, -3.6), math.pi * 0.17); doorm(p, (3.4, 1.95), -math.pi * 0.33)
     label_unit(p, (-3.6, -0.9), 'ONE UNIT', '4 tiles, 788 sq ft'); p.text('LANTERN ST', (3.2, -2.8), 12, True, '#5a5752')
 def arc5(p):
     street_tiles(p, (5,)); tiles(p, (0, 1, 2, 3, 4), 'unitA'); grid(p)
     p.wall((0, 0), V(5), WT, [(0.6, 1.1)], arcs=False); p.wall((0, 0), V(0), WT, [(0.6, 1.1)], arcs=False)
-    wetT(p, 3); wetT(p, 4); p.wall((0, 0), (0, -3.0), IW); core(p, doors='west'); riser(p)
+    wetT(p, 3); wetT(p, 4); p.wall((0, 0), (0, -3.0), IW); core(p, doors='west', open_=True); riser(p)
     outer(p, (0, 1, 2, 3, 4)); doorm(p, (3.4, -1.95), math.pi * 0.83); doorm(p, (3.4, 1.95), -math.pi * 0.83)
     label_unit(p, (-3.2, 0.4), 'ONE UNIT', '5 tiles, 985 sq ft'); p.text('STREET', (4.3, 0.0), 11, True, '#5a5752')
 def public(p):

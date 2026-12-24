@@ -85,15 +85,16 @@ def door_marks(p, doors):
     for t, pos, wd in doors:
         a, b = edge(t); m = (a[0] + (b[0] - a[0]) * pos, a[1] + (b[1] - a[1]) * pos); n = (m[0] * 1.12, m[1] * 1.12)
         p.poly([(m[0] * 1.03, m[1] * 1.03), (n[0] - m[1] * 0.04, n[1] + m[0] * 0.04), (n[0] + m[1] * 0.04, n[1] - m[0] * 0.04)], fill='#1d6e3a')
-def core(p, doors='both', up=True, label=True, rot=0.0, shift=0.0, dx=0.0):
+def core(p, doors='both', up=True, label=True, rot=0.0, shift=0.0, dx=0.0, open_=False):
     p.rot += math.radians(rot); R0 = p.R
     if shift or dx:
         p.R = lambda q, R0=R0: (lambda r: (r[0] + dx * p.mx, r[1]))(R0((q[0], q[1] + shift)))
-    try: _core(p, doors, up, label)
+    try: _core(p, doors, up, label, open_)
     finally: p.rot -= math.radians(rot); p.R = R0
-def _core(p, doors='both', up=True, label=True):
+def _core(p, doors='both', up=True, label=True, open_=False):
     """The switchback stair core on the north spoke: vestibule at the centre end, a flight up on the west side to the half
-    landing, a flight up on the east side to the next floor."""
+    landing, a flight up on the east side to the next floor. open_: a stair inside one unit needs no enclosure: a 1.1 m
+    balustrade round the well, and the landing open to the room on every side that has clear floor in front of it."""
     x0, x1, y0, y1 = CORE
     p.rec.append(('solid', 'core', [p.R(z) for z in box(x0 + 0.1, x1 - 0.1, 1.25, y1 - 0.1)]))     # the flights and landing
     p.box(x0, x1, y0, 1.2, 'core', None)
@@ -105,6 +106,15 @@ def _core(p, doors='both', up=True, label=True):
     p.box(x0 + 0.05, x1 - 0.05, 3.75, y1, 'land', '#7a4a10')
     p.line((-0.55, 1.4), (-0.55, 3.3), '#111', 1.2); p.poly([(-0.55, 3.55), (-0.7, 3.25), (-0.4, 3.25)], fill='#111')
     gw = [(0.1, 0.85)]; ds = doors.split('+')
+    if open_:
+        rail = '#8a6a48'
+        for xs, k in ((x0, 'west'), (x1, 'east')):
+            p.wall((xs, y0), (xs, 1.2), 0.06, [(0.5, 1.0)] if ('both' in ds or k in ds) else [], col=rail)      # the landing side: open or a rail
+            p.wall((xs, 1.2), (xs, y1), 0.06, col=rail)                                                       # balustrade along the well
+        p.wall((x0, y1), (x1, y1), 0.06, col=rail)
+        p.wall((x0, y0), (x1, y0), 0.06, [(0.5, 2.2)] if 'south' in ds else [], col=rail)
+        if label: p.text('UP', (-0.55, 0.72), 10, True)
+        return
     p.wall((x0, y0), (x0, y1), 0.15, gw if ('both' in ds or 'west' in ds) else [])
     p.wall((x1, y0), (x1, y1), 0.15, gw if ('both' in ds or 'east' in ds) else [])
     p.wall((x0, y1), (x1, y1), 0.15); p.wall((x0, y0), (x1, y0), 0.15, [(0.5, 0.85)] if 'south' in ds else [])

@@ -31,7 +31,7 @@ for i, (mode, name, cap) in enumerate(rows):
 st = M.STATS
 rules = [('1  One floor', "A unit on one floor has no stair. Every level has its own streets, so it is entered from its level's street or alley, and people change levels on the public stairs (S#) out on the avenues."),
          ('2  Several floors', 'A unit stacked over several floors (a compound: one business or household) gets a private stair that only it uses:'),
-         ('   a', '4 tiles or more: inside the unit, the switchback core on a spoke beside the riser; its doors open only into the unit.'),
+         ('   a', '4 tiles or more: inside the unit, the switchback core on a spoke beside the riser, open: a 1.1 m balustrade round the well and the landing open to the room (walls and doors only where two flats share it).'),
          ('   b', '3 tiles (a half hexagon): outside the unit, on the avenue against its wall, one door into the unit and one onto the avenue; only beside a full avenue band, leaving 3.4 m clear.'),
          ('   c', 'A 3-tile unit beside an alley or a one-tile street stays on one floor; so does any unit in a hexagon with a public stair (S#).'),
          ('3  Doors', f"Every door keeps a zone 0.9 m deep and as wide as the door clear on both sides: no walls, stair flights or furniture. A street door that fails slides along its wall in 0.25 m steps; a core gets doors only on sides that pass."),

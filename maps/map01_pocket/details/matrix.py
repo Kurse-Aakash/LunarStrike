@@ -187,6 +187,7 @@ def layout(var, typ, mode='multi'):
         core_poly = Polygon(); core_clear = Polygon(); v['core'] = None
     else:
         cs = v['core']; core_poly, sides = core_geom(cs)
+        v['_open'] = len(units) == 1 and not cs.get('outside')          # one unit: an open stair with a balustrade
         core_doors, core_unit_zones = choose_core_doors(cs, U, street, wets0)
         if cs.get('outside'):        # the unit's wall gets a door where the core's vestibule meets it
             for k_ in core_doors:
@@ -397,7 +398,7 @@ def draw_floor(p, var, typ, key, mode='multi'):
         for a0 in range(90, 271, 10):
             a = math.radians(a0); b = math.radians(a0 + 10); r_ = rs + 0.1; p.line((r_ * math.cos(a), r_ * math.sin(a)), (r_ * math.cos(b), r_ * math.sin(b)), '#2d2b28', 2.5)
     elif v['core'] is not None:
-        cs = v['core']; core(p, doors=v['_core_doors'] or 'none', rot=cs['rot'], shift=cs['shift'], dx=cs.get('dx', 0.0), label=False)
+        cs = v['core']; core(p, doors=v['_core_doors'] or 'none', rot=cs['rot'], shift=cs['shift'], dx=cs.get('dx', 0.0), label=False, open_=v.get('_open', False))
     if v['wet']: riser(p, (0.0, -0.25) if v['core'] != 'spiral' else (0.0, -2.75))
     for d_ in v['doors']: doorm(p, d_[0], d_[1])
     cap = {}
@@ -427,9 +428,9 @@ def sheet(rows, out, part):
     W, H = LW + len(VARIANTS) * PW + 30, TOP + len(rows) * PH + 30
     surf = cairo.ImageSurface(cairo.FORMAT_RGB24, W, H); ctx = cairo.Context(surf); ctx.set_source_rgb(1, 1, 1); ctx.paint()
     ctx.set_source_rgb(*hexc('#2d2b28')); ctx.rectangle(0, 0, W, 150); ctx.fill()
-    ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(46); ctx.set_source_rgb(1, 1, 1); ctx.move_to(40, 62); ctx.show_text(f'Units on several floors: building types × tile variations ({part})')
+    ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(46); ctx.set_source_rgb(1, 1, 1); ctx.move_to(40, 62); ctx.show_text('Units on several floors: building types × tile variations' + (f' ({part})' if part else ''))
     ctx.select_font_face('DejaVu Sans', 0, 0); ctx.set_font_size(22); ctx.set_source_rgb(*hexc('#e6e1d6')); ctx.move_to(40, 100)
-    ctx.show_text('a unit stacked over several floors gets a private stair (inside if 4+ tiles, on the avenue if 3); every door checked for 0.9 m clear both sides  ·  LunarStrike map 1')
+    ctx.show_text('private stair: open with a balustrade inside one unit of 4+ tiles; enclosed where two flats share it, or on the avenue (3 tiles)  ·  doors 0.9 m clear  ·  LunarStrike map 1')
     ctx.set_font_size(20); ctx.set_source_rgb(*hexc('#9ed3dc')); ctx.move_to(40, 134)
     ctx.show_text('wet corners:  BWS basin + WC + shower  ·  BW basin + WC  ·  SINK utility sink, open corner, not a bathroom  ·  B hand basin on a wall')
     st = json.load(open('/home/claude/blk/pocket/out3/stats.json'))['unit_sizes']
@@ -461,6 +462,5 @@ def sheet(rows, out, part):
     surf.write_to_png(out); print(out, W, H)
 ROWS = [(k, n, s, c) for k, n, s, c in TYPES]
 if __name__ == '__main__':
-    sheet(ROWS[:7], '/home/claude/blk/building types by tile variation 1.png', '1 of 2')
-    sheet(ROWS[7:], '/home/claude/blk/building types by tile variation 2.png', '2 of 2')
+    sheet(ROWS, '/home/claude/blk/building types by tile variation.png', None)
     print('door check:', STATS)
