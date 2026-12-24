@@ -1,6 +1,8 @@
 import bpy, math, sys, bmesh
+sys.argv = [a for a in sys.argv]
 sys.path.insert(0, '/home/claude/blk/dorm')
 from dorm_layout import *
+STAIR = 'stair' in sys.argv
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene
 def mat(name, hexs):
@@ -24,14 +26,20 @@ def wall(a, b, th, z0, z1, gaps=(), col='#e4ded2'):
     seg(t, L, z0, z1)
 H = 2.2           # walls cut at 2.4 m so the rooms can be seen
 prism('floor', HEX, -0.2, 0.0, '#e9ddc8')
-for side, k, pts, z0, z1, lab in items(): prism(k, pts, z0, z1, COL[k])
+for side, k, pts, z0, z1, lab in items(STAIR): prism(k, pts, z0, z1, COL[k])
+if STAIR:
+    for k, pts, z0, z1, lab in core_items(): prism(k, pts, max(0.0, z0 - (0.0 if k == 'vest' else 0.18)) if k.startswith('tread') else z0, z1, COL[k])
 doors = {}
 for a, b, pos, w, lab in DOORS_W:
     doors.setdefault((a, b), []).append((pos, w, 2.1)); doors.setdefault(((-b[0], b[1]), (-a[0], a[1])), []).append((1 - pos, w, 2.1))
 for t in range(6):
     a, b = V(t), V(t + 1); g = doors.get((a, b)) or [(1 - p, w, zt) for p, w, zt in doors.get((b, a), [])]
     wall(a, b, WT, 0, H, g)
-wall(V(4), V(1), IW, 0, H)
+if STAIR:
+    wall(V(4), (0, CORE[2]), IW, 0, H); wall((0, CORE[3]), V(1), IW, 0, H)
+    for a_, b_, th_, g_ in CORE_WALLS: wall(a_, b_, th_, 0, H, [(p_, w_, 2.05) for p_, w_ in g_], '#d8d2c4')
+else:
+    wall(V(4), V(1), IW, 0, H)
 a, b, pos, w = DOOR_WET
 wall(a, b, IW, 0, H, [(pos, w, 2.05)], '#d6e8eb'); wall((-a[0], a[1]), (-b[0], b[1]), IW, 0, H, [(pos, w, 2.05)], '#d6e8eb')
 prism('riser', [(0.12 * math.cos(i * math.pi / 3), -0.25 + 0.12 * math.sin(i * math.pi / 3)) for i in range(6)], 0, H + 0.4, '#4f6d7a')
@@ -47,4 +55,4 @@ sh.light = 'STUDIO'; sh.color_type = 'OBJECT'; sh.show_shadows = True; sh.show_c
 sc.display.shadow_focus = 0.6; sc.display.shadow_shift = 0.3; sh.shadow_intensity = 0.35
 sc.render.resolution_x, sc.render.resolution_y = 1400, 1050; sc.render.film_transparent = False
 w_ = bpy.data.worlds.new('w'); sc.world = w_; sh.background_type = 'VIEWPORT'; sh.background_color = (1, 1, 1)
-sc.render.filepath = '/home/claude/blk/dorm/iso.png'; bpy.ops.render.render(write_still=True); print('rendered')
+sc.render.filepath = '/home/claude/blk/dorm/iso_stair.png' if STAIR else '/home/claude/blk/dorm/iso.png'; bpy.ops.render.render(write_still=True); print('rendered')
