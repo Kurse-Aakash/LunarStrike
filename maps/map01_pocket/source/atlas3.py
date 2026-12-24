@@ -69,7 +69,7 @@ def legend(d, x, y, cols=1, colw=760, rowh=40, fs=25):
     d.text((x, y), 'Legend', font=f(34, True), fill='#111'); y += 52
     rows = [('box', '#e7a46a', 'Restaurant'), ('box', '#a7c98c', 'Shop'), ('box', '#9db2c8', 'Workshop / office'), ('box', '#c3aee6', 'Bar, bathhouse, card hall, brothel'),
             ('box', '#5fb39b', 'Farm (vats, racks)'), ('box', '#c7bd5a', 'Utility plant (air, water, heat)'), ('box', '#e9eef2', 'Clinic'),
-            ('box', '#a9746e', 'Warehouse / bulk store'), ('box', '#9ec9cf', 'Bathroom / WC (wet corner, riser at the centre)'), ('box', '#e2d3b8', 'Home (3+ tiles)'), ('box', '#d4a5c9', 'Staff dorm (bunks)'), ('box', '#a89f91', 'Low storage (under 2.4 m headroom)'),
+            ('box', '#a9746e', 'Warehouse / bulk store'), ('box', '#9ec9cf', 'BWS bathroom: basin, WC, shower'), ('box', '#cfe6e2', 'BW toilet: basin, WC (B: hand basin outside)'), ('box', '#97a2a8', 'Utility sink, open corner (not a bathroom)'), ('box', '#e2d3b8', 'Home (3+ tiles)'), ('box', '#d4a5c9', 'Staff dorm (bunks)'), ('box', '#a89f91', 'Low storage (under 2.4 m headroom)'),
             ('box', '#6d6a66', 'Street (covered)'), ('box', '#7b6a55', 'Alley (covered passage)'), ('box', '#d8cd9c', 'Plaza'),
             ('box', '#9c978d', 'Roof of a lower stack'), ('box', '#4c4a46', 'Open below / the liner'), ('lin', LC, 'Liner: inner face at waist height'), ('lind', '#f4c430', 'Liner at the floor (dashed yellow)'), ('lind', '#8fd3ff', 'Liner at the ceiling (dashed blue)'),
             ('disc', '#e39a3b', 'Public spiral stair (S#)'), ('box', '#c77a2a', 'Stair landing (flush with the floor)'), ('hex', CT, 'Compound C#: one business, 2-4 floors'), ('pdisc', '#a8571c', 'Private stair inside a compound'),
@@ -387,6 +387,8 @@ def level_page(k):
     pz = [pl['name'].title() for pl in D['plazas'] if pl['k0'] == k]
     if pz: d.text((x, y + 4), 'Plazas: ' + ' and '.join(pz), font=f(26, True), fill='#222'); y += 38
     st = [m for m in D['marks'] if m['kind'] == 'staff' and lvl_of_mark(m) == k]
+    wt = [w for w in D.get('bathrooms', []) if w['k'] == k]; nb_ = sum(1 for w in D.get('basins', []) if w['k'] == k); ns_ = sum(1 for w in D.get('sinks', []) if w['k'] == k)
+    d.text((x, y + 4), f"Wet corners: {sum(1 for w in wt if w.get('tier') == 'BWS')} BWS, {sum(1 for w in wt if w.get('tier') == 'BW')} BW, {ns_} sinks, {nb_} hand basins", font=f(26, True), fill='#222'); y += 38
     d.text((x, y + 4), f"Staff posts: {sum(1 for m in st if m['shift'] == 'always')} always, {sum(1 for m in st if m['shift'] == 'day')} business hours", font=f(26, True), fill='#222'); y += 44
     sp = [s for s in D['stairs'] if s['k0'] <= k <= s['k1']]
     y += 14; d.text((x, y), 'Stairs here', font=f(30, True), fill='#111'); y += 42
@@ -434,7 +436,7 @@ def cover():
              f"Two plazas and two neighbourhoods of homes on every level, trade round them. Public stairs S1 to S{len(D['stairs'])}, never at the open edge.",
              f"{len(COMPS)} compounds (C1 to C{len(COMPS)}): a business stacked 2 to 4 floors in one hexagon with its staff quarters on top, joined by a private spiral stair.",
              f"No unit is smaller than 3 adjacent tiles (591 sq ft): {D['totals']['units']:,} units, most a half hexagon. Neighbouring units of the same trade in one hexagon share one open floor.",
-             f"Homes and dorms are sized to about 150 sq ft a person: {D['totals']['homes']} homes for {D['totals']['home_people']} people, {D['totals']['dorm_beds']} dorm bunks. {D['totals']['bathrooms']} wet corners (bathroom or WC).",
+             f"Homes and dorms are sized to about 150 sq ft a person: {D['totals']['homes']} homes for {D['totals']['home_people']} people, {D['totals']['dorm_beds']} dorm bunks. Bathrooms: {sum(1 for w in D['bathrooms'] if w.get('tier') == 'BWS')} BWS where people sleep or wash, {sum(1 for w in D['bathrooms'] if w.get('tier') == 'BW')} BW in trades, {len(D.get('basins', []))} hand basins, {len(D.get('sinks', []))} utility sinks.",
              'Freight: the west side of the track is the freight dock, with three cargo doors, warehouses behind it, goods lifts to bulk stores on -1, and a customs line at each end.',
              f"Every building has two entrances from a street, plaza or alley on every floor; {D['totals']['alleys']} units are covered passages (alleys) into the inner blocks.",
              f"Air: three air plants (A1 to A3), sized so any two carry the peak load for about {D['air']['demand']['people']:,} people; page 3 has the sums.",

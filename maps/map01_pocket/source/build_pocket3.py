@@ -63,7 +63,7 @@ for nm, hx in (('Wall', '#cfc9bd'), ('Floor', '#8e8a83'), ('Roof', '#b9b3a7'), (
                ('Bridge', '#9a7356'), ('Pier', '#7c7a74'), ('Prop', '#6f7a86'), ('Bulkhead', '#c9a227'), ('Glass', '#9fc7d6'),
                ('Pipes', '#86a3b4'), ('Light', '#f1ecd2'),
                ('FloorLiving', '#e2d3b8'), ('FloorFood', '#e7a46a'), ('FloorShop', '#a7c98c'), ('FloorWork', '#9db2c8'), ('FloorClinic', '#e9eef2'),
-               ('FloorDorm', '#d4a5c9'), ('FloorFarm', '#5fb39b'), ('FloorPlant', '#c7bd5a'), ('FloorLeisure', '#c3aee6'), ('FloorStore', '#a89f91'), ('FloorWare', '#a9746e'), ('FloorWet', '#9ec9cf'), ('Screen', '#1f2a33'), ('Crate', '#8c6a3f'), ('LiftCage', '#3f4a52'),
+               ('FloorDorm', '#d4a5c9'), ('FloorFarm', '#5fb39b'), ('FloorPlant', '#c7bd5a'), ('FloorLeisure', '#c3aee6'), ('FloorStore', '#a89f91'), ('FloorWare', '#a9746e'), ('FloorWet', '#9ec9cf'), ('FloorWC', '#cfe6e2'), ('FloorSink', '#97a2a8'), ('Basin', '#f4f4f4'), ('Steel', '#b9c2c8'), ('Screen', '#1f2a33'), ('Crate', '#8c6a3f'), ('LiftCage', '#3f4a52'),
                ('PrivStairs', '#a8571c'), ('Landing', '#c77a2a'), ('PrivLanding', '#8a4313'), ('Alley', '#7b6a55'), ('Vat', '#7fc9a8'), ('Bunk', '#7d6a8a'),
                ('Street', '#6d6a66'), ('Public', '#d8cd9c'), ('Railing', '#56534e'), ('Counter', '#8a5a3c'), ('Table', '#b07a4e'),
                ('Machine', '#4f5a66'), ('Planter', '#5f7d4f'),
@@ -377,7 +377,7 @@ def room_tiles(n):            # every (cell, t) of a unit, or of a bay
     if is_bay(n): return [(n[0], int(t)) for t in n[1][1:].split('.')]
     return list(UNITS[n])
 def room_tris(n): return [t for c, t in room_tiles(n) if c == n[0]]      # the tiles in its home hexagon
-WET_F = {'living', 'dorm', 'food', 'shop', 'work', 'office', 'leisure', 'clinic'}
+WET_F = {'living', 'dorm', 'food', 'shop', 'work', 'office', 'leisure', 'clinic', 'farm', 'warehouse', 'plant'}
 FUNC = {}
 def wet_tile(n):
     # the tile that holds the unit's bathroom: an end of its arc, in the corner at the hexagon's centre, back to back with
@@ -389,7 +389,45 @@ def wet_tile(n):
     if n[1] == 0: pick = [t for t in ends if (t + 1) % 6 not in s_ and other(t, 1)]
     else: pick = [t for t in ends if (t - 1) % 6 not in s_ and other(t, -1)]
     return (pick or ends)[0]
-def has_wet(n): return FUNC.get(n) in WET_F
+def comp_type(n):
+    ci = COMP_ROOM.get(n); return COMPOUNDS[ci]['type'] if ci is not None else None
+def comp_what(n):
+    ci = COMP_ROOM.get(n)
+    if ci is None or n in ANNEX: return None
+    cp = COMPOUNDS[ci]; return cp['floors'][n[2] - cp['k0']][1]
+# bathroom tiers (the same tags on the detail sheets and in mapdata.json):
+#   BWS  basin + WC + shower: anywhere people sleep or get wet or dirty: homes, dorms, clinics, bathhouses, brothels
+#   BW   basin + WC: a customer or staff toilet: restaurants, shops, bars, card halls, offices, workshops, farms, warehouses
+#   B    a hand basin, a fixture on the wall, not a room: kitchens, food lines, labs, treatment rooms, brothel rooms, farms
+#   SINK a utility sink in an open corner (scullery, sluice, wash-down): not a bathroom, the second corner of a one-trade floor
+# a one-trade floor of two units has two wet corners back to back: the second is another bathroom where people live or many
+# use it (homes, dorms, offices, bars, bathhouses, brothels), a utility sink where the trade needs one, else nothing
+TWIN = {'living': 'same', 'dorm': 'same', 'office': 'same', 'leisure': 'same', 'food': 'SINK', 'shop': 'SINK', 'work': 'SINK',
+        'farm': 'SINK', 'clinic': 'SINK', 'warehouse': None, 'plant': None}
+B_WHAT = {'kitchen and noodle line', 'fish processing', 'assay lab', 'ovens', 'bakery counter', 'noodle bar', 'treatment rooms', 'ward',
+          'private rooms', 'algae vats', 'fish tanks', 'sample desk'}
+def bath_tier(n):
+    f = FUNC.get(n); ct = comp_type(n)
+    if f in ('living', 'dorm', 'clinic'): return 'BWS'
+    if f == 'leisure': return 'BWS' if ct in ('bathhouse', 'brothel') else 'BW'
+    if f == 'plant': return None if ct else 'BW'          # plant crews use the shift-bunk floor of their compound
+    if f in ('food', 'shop', 'office', 'work', 'farm', 'warehouse'): return 'BW'
+    return None
+def wet_role(n):
+    # (tier of this unit's wet corner or None, whether it also gets a hand basin B outside the corner)
+    t = bath_tier(n)
+    if t is None: return None, False
+    twins = sorted([u for u in ROOMS if u != n and u[0] == n[0] and u[2] == n[2] and same_floor_trade(n, u)], key=str)
+    if twins and str(twins[0]) < str(n):
+        tw = TWIN.get(FUNC[n])
+        if FUNC[n] == 'leisure' and comp_type(n) not in ('bathhouse', 'brothel'): tw = 'SINK'          # a glass-wash sink behind the bar
+        t = t if tw == 'same' else tw
+        if t is None: return None, False
+    f = FUNC[n]; w = comp_what(n)
+    b = t in ('BW', 'BWS') and (f in ('food', 'farm') or (f == 'clinic') or (w in B_WHAT))
+    return t, b
+def has_wet(n): return FUNC.get(n) in WET_F and (FUNC.get(n) != 'plant' or comp_type(n) is None) and (n not in MERGE_READY or wet_role(n)[0] is not None)
+MERGE_READY = set()
 def bays(n):
     # a unit's furniture bays: pairs of neighbouring tiles in its home hexagon (a diamond, like the old rooms), then single tiles;
     # the bathroom's tile stays a single bay of its own
@@ -876,6 +914,7 @@ MERGE_F = {'food', 'shop', 'work', 'office', 'leisure', 'storage', 'farm', 'plan
 def merged(a, b):
     return (a[0] == b[0] and a[2] == b[2] and FUNC[a] == FUNC[b] and FUNC[a] in MERGE_F and a not in SPECIAL and b not in SPECIAL
             and COMP_ROOM.get(a) == COMP_ROOM.get(b))
+MERGE_READY.update(ROOMS); same_floor_trade = merged
 UNIT = {n: n for n in ROOMS}
 def unit_of(n):
     while UNIT[n] != n: n = UNIT[n]
@@ -949,9 +988,15 @@ for cell in CELLS:
 # bathrooms: a wet corner in each home, dorm, shop, restaurant and workshop, cut from the tile at the hexagon's centre by a
 # wall across it (inside a building the partitions need not follow the tiles); the two of a hexagon floor sit back to back
 # round one riser, and the risers of a hexagon stack straight up
-WET = []; RISERS = set()
+WET = []; RISERS = set(); BASINS = []; SINKS = []
+def rbox(level, m, c_, u_, w_, h0, h1, col=False):
+    # a box w_ wide along the unit vector u_ and d deep along its normal, centred at c_ (w_, d given as (w, d))
+    (wd, dd) = w_; nx, ny = -u_[1], u_[0]
+    pts = [(c_[0] + u_[0] * a + nx * b, c_[1] + u_[1] * a + ny * b) for a, b in ((-wd / 2, -dd / 2), (wd / 2, -dd / 2), (wd / 2, dd / 2), (-wd / 2, dd / 2))]
+    prism(level, 'prop', m, pts, h0, h1, col=col)
 for n in ROOMS:
     if not has_wet(n): continue
+    tier, extra_b = wet_role(n)
     cell, _, k = n; c = CELLS[cell]; t = wet_tile(n); z = ZF(k)
     r_in = well_r(cell, k) if cell in STAIRS or (cell, k) in COMP_AT else 0.0
     r_in = max(r_in, rin(cell, k))
@@ -960,24 +1005,42 @@ for n in ROOMS:
     da = ((va[0] - c[0]) / R, (va[1] - c[1]) / R); db = ((vb[0] - c[0]) / R, (vb[1] - c[1]) / R)
     def at(d, r): return (c[0] + d[0] * r, c[1] + d[1] * r)
     poly = [at(da, r0), at(da, r1), at(db, r1), at(db, r0)] if r0 > 0 else [c, at(da, r1), at(db, r1)]
-    prism(L(k), 'floor', 'FloorWet', poly, z, z + 0.02, col=False)
+    prism(L(k), 'floor', {'BWS': 'FloorWet', 'BW': 'FloorWC', 'SINK': 'FloorSink'}[tier], poly, z, z + 0.02, col=False)
     pa, pb = at(da, r1), at(db, r1)
-    owall(L(k), 'wall', 'Wall', pa, pb, z, SH - SLAB, [DOOR(math.dist(pa, pb), 0.8)], IW)         # the bathroom wall, with its door
-    for d, nt in ((da, (t - 1) % 6), (db, (t + 1) % 6)):     # a side inside the same unit (or an open same-trade floor) needs its own wall
-        nb = node_of(cell, nt, k)
-        if nb == n or (nb and nb[0] != 'S' and merged(n, nb)):
-            owall(L(k), 'wall', 'Wall', at(d, r0), at(d, r1), z, SH - SLAB, (), IW)
     m = (da[0] + db[0], da[1] + db[1]); ml = math.hypot(*m); m = (m[0] / ml, m[1] / ml)
-    tx, ty = c[0] + m[0] * (r0 + 0.85), c[1] + m[1] * (r0 + 0.85)
-    box(L(k), 'prop', 'Prop', tx - 0.22, tx + 0.22, ty - 0.22, ty + 0.22, z, z + 0.45, col=False)            # WC
-    sx, sy = pb[0] - db[0] * 0.55 - m[0] * 0.15, pb[1] - db[1] * 0.55 - m[1] * 0.15
-    box(L(k), 'prop', 'Glass', sx - 0.4, sx + 0.4, sy - 0.4, sy + 0.4, z, z + 0.06, col=False)              # shower tray
+    ux, uy = (pb[0] - pa[0]) / math.dist(pa, pb), (pb[1] - pa[1]) / math.dist(pa, pb)        # along the corner's front wall
+    def on_wall(f_, off):   # a point on the front wall, f_ of the way from pa, off metres out (+, into the unit) or in (-)
+        return (pa[0] + (pb[0] - pa[0]) * f_ + m[0] * off, pa[1] + (pb[1] - pa[1]) * f_ + m[1] * off)
+    if tier == 'SINK':      # an open corner: a steel sink on the riser wall, a drain in the floor, no door
+        q = (c[0] + m[0] * (r0 + 1.2), c[1] + m[1] * (r0 + 1.2))
+        rbox(L(k), 'Steel', q, (ux, uy), (1.2, 0.6), z, z + 0.9)
+        SINKS.append(dict(k=k, x=round(q[0], 2), y=round(q[1], 2), func=FUNC[n], use={'food': 'scullery', 'clinic': 'sluice', 'farm': 'wash-down', 'leisure': 'glass wash',
+                                                                                 'work': 'wash-up', 'shop': "cleaner's sink"}.get(FUNC[n], 'utility')))
+    else:
+        owall(L(k), 'wall', 'Wall', pa, pb, z, SH - SLAB, [DOOR(math.dist(pa, pb), 0.8)], IW)         # the bathroom wall, with its door
+        for d, nt in ((da, (t - 1) % 6), (db, (t + 1) % 6)):     # a side inside the same unit (or an open same-trade floor) needs its own wall
+            nb = node_of(cell, nt, k)
+            if nb == n or (nb and nb[0] != 'S' and merged(n, nb)):
+                owall(L(k), 'wall', 'Wall', at(d, r0), at(d, r1), z, SH - SLAB, (), IW)
+        tx, ty = c[0] + m[0] * (r0 + 0.85), c[1] + m[1] * (r0 + 0.85)
+        box(L(k), 'prop', 'Prop', tx - 0.22, tx + 0.22, ty - 0.22, ty + 0.22, z, z + 0.45, col=False)            # WC
+        fx = ['basin', 'wc']
+        bq = on_wall(0.27, -0.3); rbox(L(k), 'Basin', bq, (ux, uy), (0.5, 0.4), z + 0.75, z + 0.9)              # basin, inside by the door
+        if tier == 'BWS':
+            sx, sy = pb[0] - db[0] * 0.55 - m[0] * 0.15, pb[1] - db[1] * 0.55 - m[1] * 0.15
+            box(L(k), 'prop', 'Glass', sx - 0.4, sx + 0.4, sy - 0.4, sy + 0.4, z, z + 0.06, col=False)              # shower tray
+            fx.append('shower')
+        WET.append(dict(k=k, x=round(tx, 2), y=round(ty, 2), func=FUNC[n], tier=tier, fixtures=fx, what=comp_what(n) or comp_type(n) or FUNC[n]))
+    if extra_b:             # a hand basin on the outside of the corner wall, where the work is
+        q = on_wall(0.27, 0.3); rbox(L(k), 'Basin', q, (ux, uy), (0.5, 0.4), z + 0.75, z + 0.9)
+        BASINS.append(dict(k=k, x=round(q[0], 2), y=round(q[1], 2), func=FUNC[n], what=comp_what(n) or FUNC[n]))
     rd = db if (UNIT_OF.get((cell, (t + 1) % 6, k)) not in (None, n)) else da
     rx, ry = round(c[0] + rd[0] * (r0 + 0.14), 2), round(c[1] + rd[1] * (r0 + 0.14), 2)
-    RISERS.add((cell, k, rx, ry)); WET.append(dict(k=k, x=tx, y=ty, func=FUNC[n]))
+    RISERS.add((cell, k, rx, ry))
 for cell, k, rx, ry in RISERS:
     prism(L(k), 'prop', 'Pipes', [(rx + 0.11 * math.cos(a * math.pi / 3), ry + 0.11 * math.sin(a * math.pi / 3)) for a in range(6)], ZF(k), ZF(k) + SH - SLAB, col=False)
-print('bathrooms', len(WET), 'risers', len(RISERS))
+from collections import Counter as _C
+print('bathrooms', len(WET), dict(_C(w['tier'] for w in WET)), 'basins', len(BASINS), 'sinks', len(SINKS), 'risers', len(RISERS))
 
 # walking surfaces for the stairs: the treads are only drawn; a character walks up a smooth invisible ramp
 # (a helicoid for the spirals) that the game imports as collision only (the -colonly suffix)
@@ -1123,6 +1186,8 @@ def plant_region(cell, k, units):
     region = sunion([SPoly(tri_pts(c, t)) for u in units for c, t in room_tiles(u)])
     r_in = rin(cell, k)
     if r_in > 0: region = region.difference(SPoint(CELLS[cell]).buffer(r_in + 0.7))
+    for u in units:          # a standalone plant keeps its staff WC corner
+        if has_wet(u): region = region.difference(SPoly(tri_pts(u[0], wet_tile(u))).buffer(0.3))
     return region.buffer(-0.85)
 def plant_array(cell, k, units, L_, D_, gap=0.85, need=None):
     region = plant_region(cell, k, units)
@@ -1695,7 +1760,7 @@ stats['unit_sizes'] = dict(sorted(Counter(len(room_tiles(n)) for n in ROOMS).ite
 _hs = [tiles_sqft(n) / household(n) for n in ROOMS if FUNC[n] == 'living']; _ds = [tiles_sqft(n) / beds(n) for n in ROOMS if FUNC[n] == 'dorm']
 stats['sqft_per_person'] = dict(homes=[round(min(_hs)), round(sum(_hs) / len(_hs)), round(max(_hs))], dorms=[round(min(_ds)), round(sum(_ds) / len(_ds)), round(max(_ds))])
 stats['smallest_unit_tiles'] = min(len(room_tiles(n)) for n in ROOMS); stats['street_nooks'] = len(NOOK)
-stats['bathrooms'] = len(WET); stats['buildings'] = len(ENTR); stats['buildings_two_entrances'] = sum(1 for v in ENTR.values() if v >= 2); stats['compounds_two_street_doors'] = sum(1 for cp in COMPOUNDS if cp.get('entrance2')); stats['plazas'] = len(PLAZA_LIST); stats['home_zones'] = len(set(HOME_ZONE.values()))
+stats['bathrooms'] = len(WET); stats['bathroom_tiers'] = dict(_C(w['tier'] for w in WET)); stats['hand_basins'] = len(BASINS); stats['utility_sinks'] = len(SINKS); stats['buildings'] = len(ENTR); stats['buildings_two_entrances'] = sum(1 for v in ENTR.values() if v >= 2); stats['compounds_two_street_doors'] = sum(1 for cp in COMPOUNDS if cp.get('entrance2')); stats['plazas'] = len(PLAZA_LIST); stats['home_zones'] = len(set(HOME_ZONE.values()))
 stats['units'] = len(ROOMS); stats['premises'] = len(MERGED_UNITS); stats['merged_units'] = sum(1 for u, c in MERGED_UNITS.items() if c > 1); stats['rooms_in_merged_units'] = sum(c for c in MERGED_UNITS.values() if c > 1)
 stats['compound_types'] = dict(Counter(cp['type'] for cp in COMPOUNDS))
 print('plant floors', [(c, k, w, n) for c, k, w, n, *_ in PLANT_LOG])
@@ -1768,7 +1833,8 @@ mapdata = dict(
     bridges=[dict(k=k, a=list(ma), b=list(mb), well=WELL_IDS[vc]) for vc, d, k, ma, mb in BRIDGES],
     gates=[list(g) for g in GATES], gate_names=[[a, b, n] for a, b, n in GATE_SPANS], platform=list(PLAT), tube_hw=TUBE_HW, tube_len=TY, tube_axis='ns',
     named=[dict(name=nm, k=n[2], x=room_centroid(*n)[0], y=room_centroid(*n)[1]) for n, nm in NAMED.items()],
-    bathrooms=WET,
+    bathrooms=WET, basins=BASINS, sinks=SINKS,
+    bathroom_tiers=dict(BWS='basin + WC + shower', BW='basin + WC', B='hand basin on a wall (not a room)', SINK='utility sink in an open corner (not a bathroom)'),
     dock=dict(x0=DOCK[0], x1=DOCK[1], y0=DOCK[2], y1=DOCK[3], doors=[list(d_) for d_ in DOCK_DOORS],
               warehouses=[dict(x=CELLS[c][0], y=CELLS[c][1]) for c in sorted(WARE_CELLS)], lifts=[dict(x=x_, y=y_, k0=-1, k1=0) for c, x_, y_, u_, l_ in LIFTS]),
     marks=marks, routes=ROUTES, functions=fcount, compounds=compounds, housing=housing, totals=stats, alleys=alleys, ladders=ladders, unreachable=comp_unreach, air=air,

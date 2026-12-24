@@ -74,6 +74,7 @@ def m_draw(p, kind, c, ang):
     elif kind == 'lockers': R_(0, 0, 2.0, 0.5, 'locker')
     elif kind == 'chairs': [R_(-0.9 + 0.6 * i, 0, 0.42, 0.42, 'sofa') for i in range(4)]
     elif kind == 'lift': R_(0, 0, 2.0, 2.0, 'lift')
+    elif kind == 'basin': R_(0, 0, 0.5, 0.4, '#f7f7f7'); q = loc(c, ang, 0, 0); p.text('B', (q[0], q[1]), 8, True, col='#1f4d5c')
 # size (x, y) of the footprint, and the clear space it needs round it
 MOD = dict(bed_d=(1.4, 2.0, 0.3), bed_s=(2.0, 0.9, 0.3), bunk=(2.0, 0.9, 0.3), medbed=(0.9, 1.9, 0.3), counter=(1.8, 0.6, 0.4), shelf=(1.8, 0.5, 0.4),
            cook=(1.8, 0.85, 0.4), bench=(1.8, 0.8, 0.4), cabinet=(1.6, 0.5, 0.4), rack=(1.8, 0.6, 0.4), pipes=(1.8, 0.4, 0.3), barc=(3.0, 1.1, 0.4),
@@ -84,30 +85,31 @@ CAP = dict(bed_d=('beds', 2), bed_s=('beds', 1), bunk=('beds', 2), medbed=('beds
            barc=('seats', 4), desks4=('desks', 4), desks2=('desks', 2), vat=('vats', 1), skid=('skids', 1), rackrow=('racks', 1), machine=('machines', 1),
            cook=('cook line m', 1.8), suite=('rooms', 1), counter3=('seats', 3), gondola=('gondolas', 1))
 # ---------------------------------------------------------------- the building types: wall modules [(module, max, where)], floor modules [(module, max)]
+BATH = {'living': 'BWS for each flat', 'dorm': 'BWS for each dorm', 'food': 'BW + scullery sink, B at the kitchen', 'shop': "BW + cleaner's sink", 'leisure': 'BW + glass-wash sink behind the bar', 'brothel': 'two BWS, B in every room', 'office': 'two BW', 'clinic': 'BWS + sluice sink, B at the beds', 'work': 'BW + wash-up sink', 'farm': 'BW + wash-down sink, B at the door', 'plant': 'none (crew floor above)', 'warehouse': 'one BW'}
 TYPES = [
-    ('living', 'Homes', dict(party=True, fix='wc+shower', per_unit=True, wall=[('bed_d', 1, 'back'), ('bed_s', 2, 'back'), ('counter', 1, 'any'), ('tv', 1, 'any')], floor=[('table4', 1), ('sofa', 1)]),
+    ('living', 'Homes', dict(party=True, fix='BWS', per_unit=True, wall=[('bed_d', 1, 'back'), ('bed_s', 2, 'back'), ('counter', 1, 'any'), ('tv', 1, 'any')], floor=[('table4', 1), ('sofa', 1)]),
      'Flats of 3+ tiles for about 4 people: a double bed and two singles on the quiet walls, a kitchenette, a table, a sofa and a TV.'),
-    ('dorm', 'Staff dorms', dict(party=True, fix='wc+shower', per_unit=True, wall=[('bunk', 2, 'back'), ('counter', 1, 'any'), ('pcdesk', 1, 'any')], floor=[('table4', 1), ('lockers', 1)], beds_per_tile=1.33),
+    ('dorm', 'Staff dorms', dict(party=True, fix='BWS', per_unit=True, wall=[('bunk', 2, 'back'), ('counter', 1, 'any'), ('pcdesk', 1, 'any')], floor=[('table4', 1), ('lockers', 1)], beds_per_tile=1.33),
      'Four beds in two double bunks per 3 tiles, a kitchenette, a table, lockers and a shared computer.'),
-    ('food', 'Restaurants', dict(fix='sink|wc', kitchen=True, wall=[('cook', 3, 'kitchen'), ('bench', 1, 'kitchen')], kfloor=[('prep', 1)], floor=[('table4', 6), ('table2', 4), ('counter3', 2)]),
-     'Kitchen in the tile farthest from the street, round the sink in the wet corner; tables for four and two in the rest.'),
-    ('shop', 'Shops', dict(fix='wc|sink', wall=[('shelf', 8, 'any')], floor=[('till', 1), ('gondola', 6)]),
+    ('food', 'Restaurants', dict(fix='BW|SINK', B=True, kitchen=True, wall=[('cook', 3, 'kitchen'), ('bench', 1, 'kitchen')], kfloor=[('prep', 1)], floor=[('table4', 6), ('table2', 4), ('counter3', 2)]),
+     'Kitchen in the tile farthest from the street, round the scullery sink in the second wet corner, a hand basin by the line; tables for four and two in the rest.'),
+    ('shop', 'Shops', dict(fix='BW|SINK', wall=[('shelf', 8, 'any')], floor=[('till', 1), ('gondola', 6)]),
      'Shelves on every wall, a till by the door, gondolas between.'),
-    ('leisure', 'Bars and card halls', dict(fix='wc|wc', wall=[('barc', 1, 'back'), ('shelf', 2, 'back')], floor=[('card', 6)]),
+    ('leisure', 'Bars and card halls', dict(fix='BW|SINK', wall=[('barc', 1, 'back'), ('shelf', 2, 'back')], floor=[('card', 6)]),
      'Bars, card halls, baths, brothels: the leisure trades. The bar on a back wall with stools, card tables in the rest; a bathhouse puts tubs where the tables are.'),
-    ('brothel', 'Brothels', dict(fix='wc+shower|wc+shower', wall=[('suite', 6, 'any'), ('barc', 1, 'any')], floor=[('till', 1), ('sofa', 2)]),
+    ('brothel', 'Brothels', dict(fix='BWS|BWS', wall=[('suite', 6, 'any'), ('barc', 1, 'any')], floor=[('till', 1), ('sofa', 2)]),
      'Bars, card halls, baths, brothels: the leisure trades. A brothel puts private rooms with a bed and basin on the back walls, a lounge with a bar and sofas by the door.'),
-    ('office', 'Offices', dict(fix='wc|wc', wall=[('cabinet', 4, 'back')], floor=[('till', 1), ('desks4', 3), ('desks2', 2)]),
+    ('office', 'Offices', dict(fix='BW|BW', wall=[('cabinet', 4, 'back')], floor=[('till', 1), ('desks4', 3), ('desks2', 2)]),
      'Records on the back walls, reception by the door, desks in fours and twos.'),
-    ('clinic', 'Clinics', dict(fix='wc+shower|sink', wall=[('medbed', 5, 'back'), ('cabinet', 1, 'any')], floor=[('till', 1), ('chairs', 1)]),
+    ('clinic', 'Clinics', dict(fix='BWS|SINK', B=True, wall=[('medbed', 5, 'back'), ('cabinet', 1, 'any')], floor=[('till', 1), ('chairs', 1)]),
      'Beds with curtains on the back walls, a reception desk and waiting chairs by the door.'),
-    ('work', 'Workshops', dict(fix='wc|sink', wall=[('bench', 5, 'back'), ('rack', 3, 'any')], floor=[('machine', 4)]),
+    ('work', 'Workshops', dict(fix='BW|SINK', wall=[('bench', 5, 'back'), ('rack', 3, 'any')], floor=[('machine', 4)]),
      'Benches on the back walls, racks on the front, machines in the middle.'),
-    ('farm', 'Farms', dict(fix='sink|wc', wall=[('rack', 4, 'any')], floor=[('vat', 8)]),
+    ('farm', 'Farms', dict(fix='BW|SINK', B=True, wall=[('rack', 4, 'any')], floor=[('vat', 8)]),
      'Fish tanks or algae vats on the floor, feed and filter racks on the walls.'),
-    ('plant', 'Utility plants', dict(fix='wc|sink', wall=[('pipes', 6, 'any')], floor=[('skid', 8)]),
-     'Scrubber skids or electrolysers on the floor, pipe runs on the walls.'),
-    ('warehouse', 'Warehouses', dict(fix='wc', wall=[('rack', 6, 'any')], floor=[('lift', 1), ('rackrow', 6)]),
+    ('plant', 'Utility plants', dict(fix='-', wall=[('pipes', 6, 'any')], floor=[('skid', 8)]),
+     'Scrubber skids or electrolysers on the floor, pipe runs on the walls; no WC on a machine floor, the crew use the shift-bunk floor above.'),
+    ('warehouse', 'Warehouses', dict(fix='BW|-', wall=[('rack', 6, 'any')], floor=[('lift', 1), ('rackrow', 6)]),
      'Racks on the walls and in rows, a goods lift to the bulk store below; the stair is for staff.'),
 ]
 # ---------------------------------------------------------------- layout one floor
@@ -161,6 +163,11 @@ def slide_doors(v, U, street, solids):
         if not Point(q[0] + n[0] * 0.3, q[1] + n[1] * 0.3).within(allu): n = (-n[0], -n[1])
         out.append((q, math.atan2(n[1], n[0]), where, wd))
     return out, moved
+def wet_chord(t, v):
+    # the front wall of a wet corner: its two ends and the unit normal pointing out of the corner
+    r1 = 4.6 if v['core'] == 'spiral' else 3.0; a, b = V(t), V(t + 1)
+    A = (a[0] / R * r1, a[1] / R * r1); B_ = (b[0] / R * r1, b[1] / R * r1)
+    m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); mm = math.hypot(*m); return A, B_, (m[0] / mm, m[1] / mm)
 def layout(var, typ, mode='multi'):
     v = dict(var); units = v['units']; spec = typ
     if not spec.get('party') and len(units) > 1: units = [tuple(t for u in units for t in u)]          # one trade: one open floor
@@ -203,12 +210,18 @@ def layout(var, typ, mode='multi'):
         if not Point(q[0] + n[0] * 0.3, q[1] + n[1] * 0.3).within(allu_): n = (-n[0], -n[1])
         fx.append((q, math.atan2(n[1], n[0]), d_[2], d_[3]))
     v['doors'] = fx + rest; v['_core_doors'] = '+'.join(core_doors) if core_doors else ''; v['_moved'] = moved
-    wets = []
-    wets = wets0
+    codes = typ.get('fix', 'BW').split('|')
+    wets = [w for i, w in enumerate(wets0) if codes[min(i, len(codes) - 1)] != '-']
+    wcodes = [c_ for i, c_ in enumerate(codes[min(i, len(codes) - 1)] for i in range(len(wets0))) if c_ != '-']
     door_zones = [Point(d_[0][0] + math.cos(d_[1]) * 0.6, d_[0][1] + math.sin(d_[1]) * 0.6).buffer(1.0) for d_ in v['doors']]
     blocked = unary_union([core_clear] + [w[1].buffer(0.06) for w in wets] + [w[2] for w in wets] + door_zones)
     placed = []           # (kind, centre, ang, polygon)
-    out = dict(units=U, core=core_poly, wets=wets, placed=placed, kitchen=None, v=v)
+    out = dict(units=U, core=core_poly, wets=wets, placed=placed, kitchen=None, v=v, wcodes=wcodes)
+    for (t, wp, _), c_ in zip(wets, wcodes):        # B: a hand basin on the outside of the bathroom wall, once per floor
+        if not spec.get('B') or c_ not in ('BW', 'BWS') or any(m_[0] == 'basin' for m_ in placed): continue
+        A, Bq, outw = wet_chord(t, v)
+        q = (A[0] + (Bq[0] - A[0]) * 0.27 + outw[0] * 0.3, A[1] + (Bq[1] - A[1]) * 0.27 + outw[1] * 0.3)
+        ang = math.atan2(Bq[1] - A[1], Bq[0] - A[0]); placed.append(('basin', q, ang, Polygon(rect(q[0], q[1], 0.5, 0.4, math.degrees(ang)))))
     for ui, u in enumerate(U):
         free = u.buffer(-0.16).difference(blocked)
         kitchen = None
@@ -340,20 +353,24 @@ def draw_floor(p, var, typ, key, mode='multi'):
         if t not in v['street']: p.line((0, 0), V(t), '#cdbfa6', 0.6, [3, 3])
     for mod, c, ang, poly in L_['placed']: m_draw(p, mod, c, ang)
     for q0, q1 in L_.get('hdrs', []): p.line(q0, q1, '#5d6b75', 3.2)
-    fixes = typ.get('fix', 'wc').split('|')
     for i, (t, wp, _) in enumerate(L_['wets']):
-        p.poly(list(wp.exterior.coords), fill='wet')
-        fx = fixes[min(i, len(fixes) - 1)]; a, b = V(t), V(t + 1); m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
-        r_in = 2.9 if v['core'] == 'spiral' else 0.0; mm = math.hypot(*m)
+        fx = L_['wcodes'][i]; a, b = V(t), V(t + 1); m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        p.poly(list(wp.exterior.coords), fill='steelfloor' if fx == 'SINK' else 'wet')
+        r_in = 2.9 if v['core'] == 'spiral' else 0.0; mm = math.hypot(*m); ang_m = math.degrees(math.atan2(m[1], m[0]))
         def at(r): return (m[0] / mm * r, m[1] / mm * r)
-        if 'wc' in fx: q = at(r_in + 0.8); p.poly(rect(q[0], q[1], 0.4, 0.5, math.degrees(math.atan2(m[1], m[0]))), fill='wc', stroke='#333', lw=0.6)
-        if 'shower' in fx: q = at(r_in + 1.7); p.poly(rect(q[0], q[1], 0.75, 0.75, math.degrees(math.atan2(m[1], m[0]))), fill='shower', stroke='#333', lw=0.6)
-        if 'sink' in fx: q = at(r_in + 1.4); p.poly(rect(q[0], q[1], 1.2, 0.6, math.degrees(math.atan2(m[1], m[0])) + 90), fill='steel', stroke='#333', lw=0.6)
-        r1 = 4.6 if v['core'] == 'spiral' else 3.0; da = (a[0] / R * r1, a[1] / R * r1); db = (b[0] / R * r1, b[1] / R * r1)
-        p.wall(da, db, IW, [(0.5, 0.75)], arcs=False)
+        A, Bq, outw = wet_chord(t, v); ang_c = math.degrees(math.atan2(Bq[1] - A[1], Bq[0] - A[0]))
+        def on_ch(f_, off): return (A[0] + (Bq[0] - A[0]) * f_ + outw[0] * off, A[1] + (Bq[1] - A[1]) * f_ + outw[1] * off)
+        if fx in ('BW', 'BWS'):
+            q = at(r_in + 0.8); p.poly(rect(q[0], q[1], 0.4, 0.5, ang_m), fill='wc', stroke='#333', lw=0.6)
+            q = on_ch(0.27, -0.3); p.poly(rect(q[0], q[1], 0.5, 0.4, ang_c), fill='#f7f7f7', stroke='#333', lw=0.6)
+        if fx == 'BWS': q = at(r_in + 1.7); p.poly(rect(q[0], q[1], 0.75, 0.75, ang_m), fill='shower', stroke='#333', lw=0.6)
+        if fx == 'SINK': q = at(r_in + 1.4); p.poly(rect(q[0], q[1], 1.2, 0.6, ang_m + 90), fill='steel', stroke='#333', lw=0.6)
+        p.text(fx, on_ch(0.74, -0.5), 9, True, col='#1f4d5c')
+        if fx == 'SINK': continue          # an open corner: no walls, no door
+        p.wall(A, Bq, IW, [(0.5, 0.75)], arcs=False)
         for s_, nt in ((t, (t - 1) % 6), ((t + 1) % 6, (t + 1) % 6)):     # wet room sides inside the unit
             if any(nt in u for u in v['units']) and not (typ.get('party') and len(v['units']) > 1 and (nt in v['units'][1]) != (t in v['units'][1])):
-                vv = V(s_); p.wall((vv[0] / R * r_in, vv[1] / R * r_in), (vv[0] / R * r1, vv[1] / R * r1), IW, arcs=False)
+                vv = V(s_); r1 = 4.6 if v['core'] == 'spiral' else 3.0; p.wall((vv[0] / R * r_in, vv[1] / R * r_in), (vv[0] / R * r1, vv[1] / R * r1), IW, arcs=False)
     # walls: outer edges of unit tiles, spoke walls against the street (with the doors), party walls
     unit_tiles = {t for u in v['units'] for t in u}
     gaps_outer = {}; gaps_spoke = {}
@@ -406,29 +423,34 @@ def doorm(p, pt, ang):
             (pt[0] - math.cos(ang) * 0.15 + math.sin(ang) * 0.4, pt[1] - math.sin(ang) * 0.15 - math.cos(ang) * 0.4)], fill='#1d6e3a')
 # ---------------------------------------------------------------- the sheets
 def sheet(rows, out, part):
-    S = 27.0; PW, PH = 420, 430; LW = 330; TOP = 270
+    S = 27.0; PW, PH = 420, 430; LW = 330; TOP = 285
     W, H = LW + len(VARIANTS) * PW + 30, TOP + len(rows) * PH + 30
     surf = cairo.ImageSurface(cairo.FORMAT_RGB24, W, H); ctx = cairo.Context(surf); ctx.set_source_rgb(1, 1, 1); ctx.paint()
-    ctx.set_source_rgb(*hexc('#2d2b28')); ctx.rectangle(0, 0, W, 120); ctx.fill()
+    ctx.set_source_rgb(*hexc('#2d2b28')); ctx.rectangle(0, 0, W, 150); ctx.fill()
     ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(46); ctx.set_source_rgb(1, 1, 1); ctx.move_to(40, 62); ctx.show_text(f'Units on several floors: building types × tile variations ({part})')
     ctx.select_font_face('DejaVu Sans', 0, 0); ctx.set_font_size(22); ctx.set_source_rgb(*hexc('#e6e1d6')); ctx.move_to(40, 100)
     ctx.show_text('a unit stacked over several floors gets a private stair (inside if 4+ tiles, on the avenue if 3); every door checked for 0.9 m clear both sides  ·  LunarStrike map 1')
+    ctx.set_font_size(20); ctx.set_source_rgb(*hexc('#9ed3dc')); ctx.move_to(40, 134)
+    ctx.show_text('wet corners:  BWS basin + WC + shower  ·  BW basin + WC  ·  SINK utility sink, open corner, not a bathroom  ·  B hand basin on a wall')
     st = json.load(open('/home/claude/blk/pocket/out3/stats.json'))['unit_sizes']
     counts = dict(whole='most floors', half=f"{st.get('3', 0)} units", arc4=f"{st.get('4', 0)} units", arc5=f"{st.get('5', 0)} units", public='8 stair hexagons')
     for j, (key, name, v) in enumerate(VARIANTS):
         x = LW + j * PW + 20
-        ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(21); ctx.set_source_rgb(*hexc('#111')); ctx.move_to(x, 170); ctx.show_text(name)
-        ctx.select_font_face('DejaVu Sans', 0, 0); ctx.set_font_size(16); ctx.set_source_rgb(*hexc('#555')); ctx.move_to(x, 196); ctx.show_text('in the map: ' + counts[key])
+        ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(21); ctx.set_source_rgb(*hexc('#111')); ctx.move_to(x, 185); ctx.show_text(name)
+        ctx.select_font_face('DejaVu Sans', 0, 0); ctx.set_font_size(16); ctx.set_source_rgb(*hexc('#555')); ctx.move_to(x, 211); ctx.show_text('in the map: ' + counts[key])
         core_txt = ('the public spiral at the centre' if v['core'] == 'spiral' else 'core outside the unit, on the avenue' if v['core'].get('outside')
                     else 'core on the north spoke' if v['core']['rot'] == 0 else 'core turned 60° onto the middle spoke')
-        ctx.move_to(x, 220); ctx.show_text(core_txt)
-        if not v['wet']: ctx.move_to(x, 244); ctx.show_text('no WC: public toilets on the street')
+        ctx.move_to(x, 235); ctx.show_text(core_txt)
+        if not v['wet']: ctx.move_to(x, 259); ctx.show_text('no WC: public toilets on the street')
     for i, (key, tname, spec, cap_txt) in enumerate(rows):
         y0 = TOP + i * PH
         ctx.set_source_rgb(*hexc('#f4f1ea' if i % 2 == 0 else '#ffffff')); ctx.rectangle(0, y0, W, PH); ctx.fill()
         ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(26); ctx.set_source_rgb(*hexc('#111')); ctx.move_to(30, y0 + 60); ctx.show_text(tname)
         ctx.select_font_face('DejaVu Sans', 0, 0); ctx.set_font_size(16); ctx.set_source_rgb(*hexc('#333'))
-        for k, ln in enumerate(textwrap.wrap(cap_txt, 32)): ctx.move_to(30, y0 + 96 + 22 * k); ctx.show_text(ln)
+        cl = textwrap.wrap(cap_txt, 32)
+        for k, ln in enumerate(cl): ctx.move_to(30, y0 + 96 + 22 * k); ctx.show_text(ln)
+        ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_source_rgb(*hexc('#1f4d5c'))
+        for k, ln in enumerate(textwrap.wrap('Bathrooms: ' + BATH.get(key, ''), 32)): ctx.move_to(30, y0 + 110 + 22 * (len(cl) + k)); ctx.show_text(ln)
         for j, (vkey, vname, v) in enumerate(VARIANTS):
             ox = LW + j * PW + PW / 2; oy = y0 + 200
             p = Panel(ctx, ox, oy, S); cap, area = draw_floor(p, v, spec, vkey)

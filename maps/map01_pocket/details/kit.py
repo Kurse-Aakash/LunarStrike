@@ -5,7 +5,7 @@ from common import *
 def hexc(h):
     h = h.lstrip('#'); h = ''.join(ch * 2 for ch in h) if len(h) == 3 else h
     return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
-C = dict(floor='#e9ddc8', street='#c9c6c0', alley='#e3e0da', wet='#9ec9cf', wall='#2d2b28', glass='#9fc7d6', core='#d9d4c7',
+C = dict(steelfloor='#c3ccd1', floor='#e9ddc8', street='#c9c6c0', alley='#e3e0da', wet='#9ec9cf', wall='#2d2b28', glass='#9fc7d6', core='#d9d4c7',
          tread='#e39a3b', tread2='#c77a2a', land='#c77a2a', riser='#4f6d7a', table='#b07a4e', chair='#6f4a30', counter='#8a5a3c',
          bed='#d9d2e6', bunk='#7d6a8a', sofa='#7d8a6a', desk='#c8b28e', shelf='#8d8a86', steel='#aeb7bf', machine='#4f5a66',
          fridge='#c9cfd4', cooler='#c3d3dc', rack='#6f7a86', crate='#a07a4a', locker='#5d6f7f', wc='#f4f4f4', shower='#bfe3ea',
@@ -109,13 +109,25 @@ def _core(p, doors='both', up=True, label=True):
     p.wall((x1, y0), (x1, y1), 0.15, gw if ('both' in ds or 'east' in ds) else [])
     p.wall((x0, y1), (x1, y1), 0.15); p.wall((x0, y0), (x1, y0), 0.15, [(0.5, 0.85)] if 'south' in ds else [])
     if label: p.text('UP', (-0.55, 0.72), 10, True)
-def wet(p, side, fixtures='wc+shower', door=True):
+def wet(p, side, fixtures='BWS', door=True, B=False):
+    """A wet corner, tagged: BWS basin + WC + shower, BW basin + WC, SINK a utility sink in an open corner (no walls, not a
+    bathroom). B=True adds a hand basin on the outside of the wall, where the work is."""
+    fixtures = {'wc+shower': 'BWS', 'wc': 'BW', 'sink': 'SINK'}.get(fixtures, fixtures)
     sx = -1 if side == 'W' else 1
-    tri = [(0.0, 0.0), (sx * 2.598, -1.5), (0.0, -3.0)]; p.poly(tri, fill='wet')
-    if 'shower' in fixtures: p.box(min(0, sx * 0.8), max(0, sx * 0.8), -2.0, -1.15, 'shower')
-    if 'wc' in fixtures: p.box(min(0, sx * 0.42), max(0, sx * 0.42), -1.0, -0.45, 'wc')
-    if 'sink' in fixtures: p.box(min(0, sx * 0.9), max(0, sx * 0.9), -2.1, -1.2, 'steel')
-    p.wall((sx * 2.598, -1.5), (0.0, -3.0), IW, [(0.5, 0.75)] if door else [])
+    A, Bq = (sx * 2.598, -1.5), (0.0, -3.0); outw = (sx * 0.5, -0.866)
+    def on_ch(f_, off): return (A[0] + (Bq[0] - A[0]) * f_ + outw[0] * off, A[1] + (Bq[1] - A[1]) * f_ + outw[1] * off)
+    ang = math.degrees(math.atan2(Bq[1] - A[1], Bq[0] - A[0]))
+    tri = [(0.0, 0.0), A, Bq]; p.poly(tri, fill='steelfloor' if fixtures == 'SINK' else 'wet')
+    if fixtures == 'BWS': p.box(min(0, sx * 0.8), max(0, sx * 0.8), -2.0, -1.15, 'shower')
+    if fixtures in ('BW', 'BWS'):
+        p.box(min(0, sx * 0.42), max(0, sx * 0.42), -1.0, -0.45, 'wc')
+        q = on_ch(0.27, -0.3); p.poly(rect(q[0], q[1], 0.5, 0.4, ang), fill='#f7f7f7', stroke='#333', lw=0.6)
+    if fixtures == 'SINK': p.box(min(0, sx * 0.9), max(0, sx * 0.9), -2.1, -1.2, 'steel')
+    p.text(fixtures, on_ch(0.72, -0.5), 9, True, col='#1f4d5c')
+    if fixtures != 'SINK': p.wall(A, Bq, IW, [(0.5, 0.75)] if door else [])
+    if B:
+        q = on_ch(0.27, 0.3); pts = rect(q[0], q[1], 0.5, 0.4, ang); p.poly(pts, fill='#f7f7f7', stroke='#333', lw=0.6)
+        p.text('B', q, 8, True, col='#1f4d5c'); p.rec.append(('solid', 'basin', [p.R(z) for z in pts]))
 def riser(p, at=(0.0, -0.25)): p.poly([(at[0] + 0.12 * math.cos(i * math.pi / 3), at[1] + 0.12 * math.sin(i * math.pi / 3)) for i in range(6)], fill='riser')
 def party(p, north=True, south=True):
     if south: p.wall((0, -3.0), (0, -6.5), IW)
