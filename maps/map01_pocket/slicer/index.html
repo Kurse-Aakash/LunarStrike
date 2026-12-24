@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pocket city level slicer</title>
+<meta name="claude:search" content="An interactive isometric 3D viewer of a game map: a town of hexagonal buildings stacked on thirteen levels inside an elliptical pocket. The viewer slices the stack level by level with an elevator-style panel, shows each floor as a cutaway with its rooms coloured by use, and reports homes, people, plazas and multi-storey compounds on the cut level. Like an architectural section viewer or a building floor-plan explorer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#1f1e1c;--panel:rgba(30,29,27,.88);--ink:#eeeae2;--dim:#b3ada2;--line:#45423d;--acc:#8fd3ff;--hot:#f0c987}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 "Barlow Semi Condensed",system-ui,sans-serif;overflow:hidden}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#stage{position:fixed;inset:0}
+#stage canvas{display:block;touch-action:none}
+header{position:fixed;left:16px;top:12px;pointer-events:none;max-width:min(560px,60vw)}
+header h1{margin:0;font-size:clamp(24px,3.4vw,38px);line-height:1.05;font-weight:700}
+header p{margin:4px 0 0;color:var(--dim);font-size:15px}
+#lift{position:fixed;right:14px;top:12px;bottom:12px;width:184px;display:flex;flex-direction:column;gap:10px;overflow:auto;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(6px)}
+#lift h2{margin:0;font-size:14px;color:var(--dim);font-weight:600}
+#levels{display:grid;grid-template-columns:1fr;gap:4px}
+#levels button{height:38px;border:1px solid var(--line);background:#2b2a27;border-radius:8px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;padding:0 10px;font-weight:600}
+#levels button small{color:var(--dim);font-weight:400;font-size:13px}
+#levels button[aria-pressed=true]{background:var(--hot);color:#2a2112;border-color:var(--hot)}
+#levels button[aria-pressed=true] small{color:#5a4524}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.seg button,.row button{min-height:40px;border:1px solid var(--line);background:#2b2a27;border-radius:8px;cursor:pointer;font-size:14px}
+.seg button[aria-pressed=true],.row button[aria-pressed=true]{background:#3e5d68;border-color:var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:4px}.row button{flex:1 1 70px}
+select{font:inherit;font-size:14px;min-height:40px;width:100%;background:#2b2a27;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:0 8px}
+#card{position:fixed;left:16px;bottom:16px;width:min(340px,calc(100vw - 232px));padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(6px)}
+#card h3{margin:0 0 2px;font-size:24px;line-height:1.1}
+#card .big{display:flex;gap:18px;margin:6px 0}
+#card .big b{display:block;font-size:26px;line-height:1;color:var(--hot)}
+#card .big span{font-size:13px;color:var(--dim)}
+#card ul{margin:6px 0 0;padding:0;list-style:none;font-size:14px;color:var(--dim);max-height:140px;overflow:auto}
+#card li b{color:var(--ink);font-weight:600}
+#legend{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:13px;color:var(--dim)}
+#legend i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+#tip{position:fixed;pointer-events:none;padding:8px 10px;background:#f4efe4;color:#1d1b18;border-radius:8px;font-size:14px;line-height:1.35;max-width:260px;box-shadow:0 6px 20px rgba(0,0,0,.4);display:none}
+#tip b{font-size:16px}
+.lab{position:fixed;pointer-events:none;transform:translate(-50%,-50%);font-weight:700;font-size:13px;white-space:nowrap;text-shadow:0 0 3px #000,0 0 6px #000}
+.lab.plaza{color:#fff3c8;font-size:15px}.lab.zone{color:var(--hot);font-size:15px}.lab.stair{color:#ffc27a}.lab.comp{color:#7fe0d4}
+#load{position:fixed;inset:0;display:grid;place-items:center;color:var(--dim);font-size:18px}
+@media(max-width:700px){
+ #lift{top:auto;left:8px;right:8px;bottom:8px;width:auto;height:auto;max-height:42vh}
+ #levels{grid-template-columns:repeat(7,minmax(0,1fr))}#levels button{padding:0 4px;justify-content:center}#levels button small{display:none}
+ #card{top:84px;bottom:auto;left:8px;width:min(300px,calc(100vw - 16px));padding:8px 10px}#card ul{display:none}
+ header{max-width:calc(100vw - 32px)}
+}
+</style>
+<div id="stage"></div>
+<div id="load">Loading the pocket…</div>
+<header>
+  <h1>Slice the pocket city, level by level</h1>
+  <p>Drag to orbit, scroll or pinch to zoom, right-drag to pan. Arrow keys move the cut.</p>
+</header>
+
+<aside id="lift" aria-label="Viewer controls">
+  <h2>Cut at level</h2>
+  <div id="levels" role="group" aria-label="Levels"></div>
+  <h2>Show</h2>
+  <div class="seg" role="group" aria-label="Show">
+    <button id="mStack" aria-pressed="true">Stack below</button>
+    <button id="mOne" aria-pressed="false">This floor</button>
+  </div>
+  <div class="seg" role="group" aria-label="Spacing">
+    <button id="sTight" aria-pressed="true">Stacked</button>
+    <button id="sExpl" aria-pressed="false">Exploded</button>
+  </div>
+  <h2>Highlight</h2>
+  <select id="hl" aria-label="Highlight">
+    <option value="none">Nothing</option>
+    <option value="west">Homes West</option>
+    <option value="east">Homes East</option>
+    <option value="homes">All homes and dorms</option>
+    <option value="comps">Compounds</option>
+  </select>
+  <h2>View</h2>
+  <div class="row">
+    <button id="vSW">From SW</button><button id="vSE">From SE</button><button id="vTop">Plan</button>
+  </div>
+  <div class="row"><button id="tLiner" aria-pressed="true">Liner</button><button id="tBath" aria-pressed="true">Wet corners</button></div>
+  <div id="legend"></div>
+</aside>
+
+<section id="card" aria-live="polite"></section>
+<div id="tip"></div>
+<div id="labels"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const USE = {
+  living:['Home','#e2c48f'], dorm:['Staff dorm','#d4a5c9'], food:['Restaurant','#e7a46a'], shop:['Shop','#a7c98c'],
+  work:['Workshop','#9db2c8'], office:['Office','#b8c4d6'], leisure:['Bar, card hall, baths, brothel','#c3aee6'],
+  farm:['Farm','#5fb39b'], plant:['Utility plant','#c7bd5a'], clinic:['Clinic','#eef2f5'], warehouse:['Warehouse','#a9746e'],
+  storage:['Low storage','#8f877b'], server:['Server room','#7d8fa8'], alley:['Alley','#7b6a55'], road:['Street','#5e5b56'], plaza:['Plaza','#d8cd9c']
+};
+const TIER = {BWS:'#3d8fa0', BW:'#9fd6dc', SINK:'#b9c2c8'};
+const st = Object.assign({cut:0, mode:'stack', expl:false, hl:'none', liner:true, bath:true}, window.claude?.hot?.data || {});
+let D, scene, cam, ren, ctl, groups = [], labels = [], pickMeshes = [], unitN = {};
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const GAP = () => st.expl ? D.storey * 3.2 : D.storey;
+const Yk = k => k * GAP();
+const W3 = (x, y, z) => new THREE.Vector3(x, z, -y);       // map (x east, y north, z up) to three (y up)
+
+function vert(ci, t, i) {
+  const c = D.cells[ci]; if (i === 0) return c;
+  const a = (30 + 60 * ((t + i - 1) % 6)) * Math.PI / 180;
+  return [c[0] + D.R * Math.cos(a), c[1] + D.R * Math.sin(a)];
+}
+const col = h => new THREE.Color(h);
+const GREY = new THREE.Color('#3f3d39');
+function tileColor(tl) {
+  const use = D.uses[tl[3]]; const c = col(USE[use][1]);
+  const on = st.hl === 'none' ? true : st.hl === 'west' ? tl[5] === 0 : st.hl === 'east' ? tl[5] === 1 :
+    st.hl === 'homes' ? (use === 'living' || use === 'dorm') : st.hl === 'comps' ? tl[7] >= 0 : true;
+  if (!on && use !== 'road') c.lerp(GREY, 0.8);
+  if (on && st.hl !== 'none') c.offsetHSL(0, 0.25, 0.02);
+  return c;
+}
+// a geometry builder: flat triangles with per-face colours and the tile each face belongs to
+function Builder() { this.p = []; this.c = []; this.f = []; }
+Builder.prototype.tri = function (a, b, c, color, tile) {
+  for (const v of [a, b, c]) { this.p.push(v.x, v.y, v.z); this.c.push(color.r, color.g, color.b); }
+  this.f.push(tile);
+};
+Builder.prototype.quad = function (a, b, c, d, color, tile) { this.tri(a, b, c, color, tile); this.tri(a, c, d, color, tile); };
+Builder.prototype.prism = function (pts, z0, z1, top, side, tile) {        // pts: [[x,y]...] counter-clockwise
+  const T = pts.map(p => W3(p[0], p[1], z1)), B = pts.map(p => W3(p[0], p[1], z0));
+  this.tri(T[0], T[1], T[2], top, tile);
+  for (let i = 0; i < 3; i++) { const j = (i + 1) % 3; this.quad(B[i], B[j], T[j], T[i], side, tile); }
+};
+Builder.prototype.mesh = function (opts) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial(Object.assign({vertexColors:true, side:THREE.DoubleSide}, opts || {})));
+  m.userData.faces = this.f; return m;
+};
+function wallPts(p, q, th) {
+  const dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy), nx = -dy / L * th / 2, ny = dx / L * th / 2;
+  return [[p[0] + nx, p[1] + ny], [q[0] + nx, q[1] + ny], [q[0] - nx, q[1] - ny], [p[0] - nx, p[1] - ny]];
+}
+function box4(b, pts, z0, z1, top, side, tile) {           // a wall segment: 4-point footprint
+  const T = pts.map(p => W3(p[0], p[1], z1)), B = pts.map(p => W3(p[0], p[1], z0));
+  b.quad(T[0], T[1], T[2], T[3], top, tile);
+  for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; b.quad(B[i], B[j], T[j], T[i], side, tile); }
+}
+
+function build() {
+  for (const g of groups) scene.remove(g);
+  groups = []; pickMeshes = []; labels = [];
+  const byK = {};
+  D.tiles.forEach((tl, i) => (byK[tl[0]] ||= []).push(i));
+  const WALL = col('#d9d2c4'), WALLS = col('#a39b8d'), EXT = col('#cfc9bd');
+  for (let k = -6; k <= 6; k++) {
+    const g = new THREE.Group(); g.userData.k = k; scene.add(g); groups[k + 6] = g;
+    const z = Yk(k), ids = byK[k] || [];
+    // massing: rooms as solid storeys, streets and plazas as slabs
+    const mb = new Builder();
+    for (const i of ids) {
+      const tl = D.tiles[i], use = D.uses[tl[3]], c = tileColor(tl), s = c.clone().multiplyScalar(0.72);
+      const pts = [0, 1, 2].map(j => vert(tl[1], tl[2], j));
+      const solid = !(use === 'road' || use === 'plaza' || use === 'alley');
+      mb.prism(pts, z - 0.3, z + (solid ? 3.15 : 0.02), c, s, i);
+    }
+    const mass = mb.mesh(); mass.userData.kind = 'mass'; g.add(mass);
+    // the cut: floor slab, walls between units cut at 1.6 m, the outside wall at 2.4 m
+    const cb = new Builder(), wb = new Builder(), edges = new Map();
+    for (const i of ids) {
+      const tl = D.tiles[i], c = tileColor(tl);
+      const pts = [0, 1, 2].map(j => vert(tl[1], tl[2], j));
+      cb.prism(pts, z - 0.3, z, c, c.clone().multiplyScalar(0.6), i);
+      for (let a = 0; a < 3; a++) {
+        const p = pts[a], q = pts[(a + 1) % 3];
+        const key = [p, q].map(v => v[0].toFixed(1) + ',' + v[1].toFixed(1)).sort().join('|');
+        (edges.get(key) || edges.set(key, {p, q, t: []}).get(key)).t.push(i);
+      }
+    }
+    for (const e of edges.values()) {
+      const [a, b] = e.t.map(i => D.tiles[i]);
+      const room = t => t && t[4] >= 0 && D.uses[t[3]] !== 'alley';
+      let h = 0;
+      if (!b) h = room(a) ? 2.4 : 0;
+      else if ((room(a) || room(b)) && a[4] !== b[4]) h = 1.6;
+      if (h) box4(wb, wallPts(e.p, e.q, 0.22), z, z + h, h > 2 ? EXT : WALL, WALLS, e.t[0]);
+    }
+    const cut = cb.mesh(); cut.userData.kind = 'cut'; g.add(cut);
+    const walls = wb.mesh(); walls.userData.kind = 'cut'; walls.userData.walls = true; g.add(walls);
+    // wet corners
+    const bb = new Builder();
+    for (const w of D.baths) if (w[0] === k) {
+      const r = 0.55, pts = [[w[1] - r, w[2] - r], [w[1] + r, w[2] - r], [w[1] + r, w[2] + r], [w[1] - r, w[2] + r]];
+      box4(bb, pts, z, z + 0.9, col(TIER[w[3]]), col(TIER[w[3]]).multiplyScalar(0.7), -1);
+    }
+    const bm = bb.mesh(); bm.userData.kind = 'cut'; bm.userData.bath = true; g.add(bm);
+    // compounds on this level: a teal hexagon ring
+    for (const cp of D.comps) if (cp.k0 <= k && k <= cp.k1) {
+      const ring = []; for (let i = 0; i <= 6; i++) { const a = (30 + 60 * i) * Math.PI / 180; ring.push(W3(cp.x + 6.3 * Math.cos(a), cp.y + 6.3 * Math.sin(a), z + 2.6)); }
+      const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(ring), new THREE.LineBasicMaterial({color:'#2fb7a6'}));
+      ln.userData.kind = 'cut'; g.add(ln);
+    }
+    // the liner at this floor
+    const C = 28, f = 1 - (k * D.storey / C) ** 2;
+    if (f > 0) {
+      const ring = []; for (let i = 0; i <= 96; i++) { const a = i / 96 * 2 * Math.PI; ring.push(W3(D.A * Math.sqrt(f) * Math.cos(a), D.B * Math.sqrt(f) * Math.sin(a), z + 0.05)); }
+      const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(ring), new THREE.LineBasicMaterial({color:'#8fd3ff', transparent:true, opacity:0.8}));
+      ln.userData.liner = true; g.add(ln);
+    }
+  }
+  // public stairs: shafts through every level they serve
+  const sg = new THREE.Group(); scene.add(sg); groups.push(sg); sg.userData.stairs = true;
+  for (const s of D.stairs) {
+    const top = Math.min(s.k1, st.cut), h = Yk(top) + (st.mode === 'stack' ? 1.6 : 1.6) - Yk(st.mode === 'stack' ? s.k0 : Math.max(s.k0, st.cut));
+    if (s.k0 > st.cut || h <= 0) continue;
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, h, 20), new THREE.MeshLambertMaterial({color:'#e39a3b'}));
+    const base = Yk(st.mode === 'stack' ? s.k0 : Math.max(s.k0, st.cut));
+    m.position.copy(W3(s.x, s.y, base + h / 2)); sg.add(m);
+  }
+  // labels for the cut level
+  const k = st.cut, z = Yk(k) + 3;
+  for (const p of D.plazas) if (p.k0 <= k && k <= p.k1) labels.push({t:p.name, cls:'plaza', v:W3(p.x, p.y, z)});
+  for (const zn of D.zones) if (zn[0] === k) labels.push({t:zn[1] ? 'Homes East' : 'Homes West', cls:'zone', v:W3(zn[2], zn[3], z + 1)});
+  for (const s of D.stairs) if (s.k0 <= k && k <= s.k1) labels.push({t:'S' + s.id, cls:'stair', v:W3(s.x, s.y, z + 1)});
+  for (const cp of D.comps) if (cp.k0 <= k && k <= cp.k1) labels.push({t:'C' + cp.id, cls:'comp', v:W3(cp.x, cp.y + 3.2, z)});
+  $('labels').innerHTML = labels.map((l, i) => `<div class="lab ${l.cls}" id="lb${i}">${esc(l.t)}</div>`).join('');
+  show();
+}
+function show() {
+  for (const g of groups) {
+    if (g.userData.stairs) continue;
+    const k = g.userData.k; const vis = st.mode === 'stack' ? k <= st.cut : k === st.cut; g.visible = vis;
+    for (const m of g.children) {
+      if (m.userData.liner) { m.visible = st.liner && k === st.cut; continue; }
+      if (m.userData.bath) { m.visible = st.bath && k === st.cut; continue; }
+      m.visible = m.userData.kind === 'mass' ? (k < st.cut && !st.expl) : (k === st.cut || (st.expl && k < st.cut));
+    }
+  }
+  pickMeshes = groups.filter(g => g.visible && !g.userData.stairs).flatMap(g => g.children.filter(m => m.visible && m.isMesh && m.userData.faces && !m.userData.walls && !m.userData.bath));
+  ui(); render();
+}
+function moveTarget() {
+  const y = Yk(st.cut); const d = y - ctl.target.y; ctl.target.y = y; cam.position.y += d; ctl.update();
+}
+function setView(az, el) {
+  const r = 400, t = ctl.target;
+  cam.position.set(t.x + r * Math.cos(el) * Math.sin(az), t.y + r * Math.sin(el), t.z + r * Math.cos(el) * Math.cos(az));
+  cam.up.set(0, 1, 0); ctl.update(); render();
+}
+let frame = 0;
+function render() { if (!frame) frame = requestAnimationFrame(() => { frame = 0; ren.render(scene, cam); place(); }); }
+function place() {
+  const w = ren.domElement.clientWidth, h = ren.domElement.clientHeight;
+  labels.forEach((l, i) => {
+    const e = $('lb' + i); if (!e) return; const p = l.v.clone().project(cam);
+    e.style.left = ((p.x + 1) / 2 * w) + 'px'; e.style.top = ((1 - p.y) / 2 * h) + 'px';
+    e.style.display = Math.abs(p.x) < 1.05 && Math.abs(p.y) < 1.05 ? '' : 'none';
+  });
+}
+function ui() {
+  for (const b of document.querySelectorAll('#levels button')) b.setAttribute('aria-pressed', +b.dataset.k === st.cut);
+  $('mStack').setAttribute('aria-pressed', st.mode === 'stack'); $('mOne').setAttribute('aria-pressed', st.mode === 'one');
+  $('sTight').setAttribute('aria-pressed', !st.expl); $('sExpl').setAttribute('aria-pressed', st.expl);
+  $('tLiner').setAttribute('aria-pressed', st.liner); $('tBath').setAttribute('aria-pressed', st.bath); $('hl').value = st.hl;
+  const k = st.cut, ts = D.tiles.filter(t => t[0] === k);
+  const homes = new Map(), dorms = new Set();
+  for (const t of ts) { const u = D.uses[t[3]]; if (u === 'living') homes.set(t[4], t[6]); if (u === 'dorm') dorms.add(t[4]); }
+  const people = [...homes.values()].reduce((a, b) => a + b, 0);
+  const plz = D.plazas.filter(p => p.k0 <= k && k <= p.k1).map(p => p.name);
+  const cps = D.comps.filter(c => c.k0 <= k && k <= c.k1);
+  const wet = D.baths.filter(b => b[0] === k);
+  $('card').innerHTML = `<h3>${k ? 'Level ' + (k > 0 ? '+' : '') + k : 'Level 0, the metro'}</h3>
+    <div class="big"><div><b>${homes.size}</b><span>homes</span></div><div><b>${people}</b><span>people in them</span></div><div><b>${dorms.size}</b><span>staff dorms</span></div><div><b>${cps.length}</b><span>compounds</span></div></div>
+    <div style="font-size:14px;color:var(--dim)">Plazas: ${esc(plz.join(' and ') || 'none')} · wet corners ${wet.filter(b => b[3] === 'BWS').length} BWS, ${wet.filter(b => b[3] === 'BW').length} BW, ${wet.filter(b => b[3] === 'SINK').length} sinks</div>
+    <ul>${cps.map(c => `<li><b>C${c.id}</b> ${esc(c.type)} · ${esc(c.floors[k] || '')}</li>`).join('')}</ul>`;
+}
+function tipFor(i) {
+  const t = D.tiles[i], use = D.uses[t[3]], k = t[0];
+  let h = `<b>${esc(USE[use][0])}</b><br>Level ${k > 0 ? '+' : ''}${k}`;
+  if (t[4] >= 0) h += ` · ${unitN[t[4]]} tiles, ${Math.round(unitN[t[4]] * 197).toLocaleString()} sq ft`;
+  if (use === 'living') h += `<br>${t[6]} people${t[5] >= 0 ? ' · Homes ' + (t[5] ? 'East' : 'West') : ''}`;
+  if (t[7] >= 0) { const c = D.comps[t[7]]; h += `<br>Compound C${c.id}: ${esc(c.type)}<br>this floor: ${esc(c.floors[k] || '')} (levels ${c.k0} to ${c.k1})`; }
+  return h;
+}
+function start(saved) {
+  Object.assign(st, saved || {});
+  fetch('data.json').then(r => r.json()).then(d => {
+    D = d; $('load').remove();
+    D.tiles.forEach(t => { if (t[4] >= 0) unitN[t[4]] = (unitN[t[4]] || 0) + 1; });
+    $('levels').innerHTML = Array.from({length:13}, (_, i) => 6 - i).map(k =>
+      `<button data-k="${k}" aria-pressed="false">${k > 0 ? '+' : ''}${k}<small>${k === 0 ? 'metro' : (k * D.storey).toFixed(1) + ' m'}</small></button>`).join('');
+    $('legend').innerHTML = Object.entries(USE).map(([k, v]) => `<span><i style="background:${v[1]}"></i>${esc(v[0])}</span>`).join('') +
+      Object.entries(TIER).map(([k, v]) => `<span><i style="background:${v}"></i>${k}</span>`).join('');
+    const box = $('stage');
+    scene = new THREE.Scene(); scene.background = new THREE.Color('#1f1e1c');
+    scene.add(new THREE.HemisphereLight('#ffffff', '#4a443c', 0.75));
+    const sun = new THREE.DirectionalLight('#ffffff', 0.55); sun.position.set(-60, 120, 80); scene.add(sun);
+    ren = new THREE.WebGLRenderer({antialias:true}); ren.setPixelRatio(Math.min(devicePixelRatio, 2)); box.appendChild(ren.domElement);
+    cam = new THREE.OrthographicCamera(-1, 1, 1, -1, -2000, 2000);
+    ctl = new THREE.OrbitControls(cam, ren.domElement); ctl.enableDamping = false; ctl.addEventListener('change', render);
+    ctl.target.set(0, Yk(st.cut), 0);
+    const size = () => {
+      const w = box.clientWidth, h = box.clientHeight, s = Math.max(130 / Math.min(w, h * 1.25), 0.12) ;
+      const half = (w < 700 ? 85 : 62);
+      cam.left = -half * w / h; cam.right = half * w / h; cam.top = half; cam.bottom = -half;
+      if (w / h < 1) { cam.left = -half; cam.right = half; cam.top = half * h / w; cam.bottom = -half * h / w; }
+      cam.updateProjectionMatrix(); ren.setSize(w, h); render();
+    };
+    new ResizeObserver(size).observe(box);
+    build(); setView(-Math.PI / 4, Math.atan(1 / Math.SQRT2)); size();
+    const go = k => { st.cut = Math.max(-6, Math.min(6, k)); build(); moveTarget(); };
+    $('levels').addEventListener('click', e => { const b = e.target.closest('button'); if (b) go(+b.dataset.k); });
+    addEventListener('keydown', e => {
+      if (e.target.tagName === 'SELECT') return;
+      if (e.key === 'ArrowUp' || e.key === 'PageUp') { go(st.cut + 1); e.preventDefault(); }
+      if (e.key === 'ArrowDown' || e.key === 'PageDown') { go(st.cut - 1); e.preventDefault(); }
+    });
+    $('mStack').onclick = () => { st.mode = 'stack'; build(); };
+    $('mOne').onclick = () => { st.mode = 'one'; build(); };
+    $('sTight').onclick = () => { st.expl = false; build(); moveTarget(); };
+    $('sExpl').onclick = () => { st.expl = true; build(); moveTarget(); };
+    $('hl').onchange = e => { st.hl = e.target.value; build(); };
+    $('tLiner').onclick = () => { st.liner = !st.liner; show(); };
+    $('tBath').onclick = () => { st.bath = !st.bath; show(); };
+    $('vSW').onclick = () => setView(-Math.PI / 4, Math.atan(1 / Math.SQRT2));
+    $('vSE').onclick = () => setView(Math.PI / 4, Math.atan(1 / Math.SQRT2));
+    $('vTop').onclick = () => setView(0, Math.PI / 2 - 0.0001);
+    const ray = new THREE.Raycaster(), mp = new THREE.Vector2(), tip = $('tip'); let pend = null;
+    ren.domElement.addEventListener('pointermove', e => {
+      pend = e; requestAnimationFrame(() => {
+        if (!pend) return; const ev = pend; pend = null;
+        const r = ren.domElement.getBoundingClientRect(); mp.set((ev.clientX - r.left) / r.width * 2 - 1, -(ev.clientY - r.top) / r.height * 2 + 1);
+        ray.setFromCamera(mp, cam); const hit = ray.intersectObjects(pickMeshes, false)[0];
+        if (!hit) { tip.style.display = 'none'; return; }
+        tip.innerHTML = tipFor(hit.object.userData.faces[hit.faceIndex]); tip.style.display = 'block';
+        tip.style.left = Math.min(ev.clientX + 14, innerWidth - 270) + 'px'; tip.style.top = (ev.clientY + 14) + 'px';
+      });
+    });
+    ren.domElement.addEventListener('pointerleave', () => { tip.style.display = 'none'; });
+    window.claude?.hot?.snapshot?.(() => ({cut:st.cut, mode:st.mode, expl:st.expl, hl:st.hl, liner:st.liner, bath:st.bath}));
+  }).catch(err => { $('load').textContent = 'Could not load the map data: ' + err.message; });
+}
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>
