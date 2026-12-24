@@ -5,6 +5,11 @@ insulating concrete liner, with the metro crossing it at level 0. Thirteen level
 hexagonal modules: covered avenues and alleys, three plazas, eight public spiral stairs, 51 multi-storey
 compounds with private stairs, light wells with bridges, and three sized air plants.
 
+**Level 0, the arrivals floor:** the platform opens through three gates (west, main, freight) onto Station Road,
+a covered street along the tube's north wall; Tube Lane runs along its south wall. West of the station plaza are
+lodgings, a money changer and the two hiring halls; round the plaza food and shops; east, customs, freight
+forwarders and crate stores; south of the tube, workshops and homes. Named rooms are labelled on the atlas.
+
 **Explore it:** open `pocket_explore.tscn` (the project's main scene) and press F5. You start on the station
 platform beside the rails, looking east. The corner readout gives your level and grid square; match it against
 `map01_pocket_atlas.pdf` (a page per level, a compound directory and the air budget). R reloads. The FPS

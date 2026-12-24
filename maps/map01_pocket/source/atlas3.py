@@ -14,7 +14,7 @@ S = MW / 118.0                      # pixels per metre (ortho scale 118 m across
 def P(x, y): return (MX + MW / 2 + x * S, MY + MH / 2 - y * S)
 def lvname(k): return 'Level 0' if k == 0 else f'Level {k:+d}'
 def lvtag(k): return 'L0' if k == 0 else f'L{k:+d}'
-ROAD = {'ns-5': 'West Avenue', 'ns0': 'Central Avenue', 'ns5': 'East Avenue', 'd30': 'Lantern Street', 'd150': 'Pump Street'}
+ROAD = {'ns-5': 'West Avenue', 'ns0': 'Central Avenue', 'ns5': 'East Avenue', 'd30': 'Lantern Street', 'd150': 'Pump Street', 'stn': 'Station Road', 'lane': 'Tube Lane'}
 FN = [('food', 'restaurants', '#e7a46a'), ('shop', 'shops', '#a7c98c'), ('work', 'workshops', '#9db2c8'), ('office', 'offices', '#9db2c8'),
       ('leisure', 'bars, baths, halls', '#c3aee6'), ('farm', 'farm rooms', '#5fb39b'), ('plant', 'utility plant', '#c7bd5a'),
       ('clinic', 'clinic rooms', '#e9eef2'), ('living', 'homes (studios)', '#e2d3b8'), ('dorm', 'staff dorms (8 bunks)', '#d4a5c9'), ('alley', 'alley passages', '#7b6a55')]
@@ -158,8 +158,8 @@ def level_page(k):
     if k == 0:
         cx, cy = P(-2, 1.2); halo_text(d, (cx, cy), 'STATION PLATFORM', f(40, True), anchor='mm', w=6); boxes.add((cx - 230, cy - 26, cx + 230, cy + 26))
         cx, cy = P(30, -3.6); halo_text(d, (cx, cy), 'track (metro line)', f(28), anchor='mm', fill='#eee', halo='#333')
-        for i, (a, b) in enumerate(D['gates']):
-            cx, cy = P((a + b) / 2, 7.6); halo_text(d, (cx, cy), 'GATE', f(28, True), anchor='mm', fill='#1d4f2f', w=5)
+        for a, b, gn in D.get('gate_names', [[a, b, 'Gate'] for a, b in D['gates']]):
+            cx, cy = P((a + b) / 2, 4.9); halo_text(d, (cx, cy), gn.upper(), f(26, True), anchor='mm', fill='#1d4f2f', w=5); boxes.add((cx - 110, cy - 18, cx + 110, cy + 18))
     if k in (-1, 0, 1):
         for sx, nm in ((-1, 'W'), (1, 'E')):
             cx, cy = P(sx * (D['tube_x'] - 3), 9.5 if k else -8.5); halo_text(d, (cx, cy), f'bulkhead {nm} (line continues)', f(24, True), anchor='mm', fill='#6a5410', w=4)
@@ -179,6 +179,15 @@ def level_page(k):
             halo_text(d, (cx + 62, cy - 18), lab, f(34, True), anchor='lm', fill='#7a4a08', w=5)
             halo_text(d, (cx + 62, cy + 16), sub, f(22, True), anchor='lm', fill='#7a4a08', w=4)
             boxes.add((cx - 55, cy - 55, cx + 66 + max(d.textlength(lab, font=f(34, True)), d.textlength(sub, font=f(22, True))), cy + 34))
+    # named rooms
+    for nr in D.get('named', []):
+        if nr['k'] != k: continue
+        cx, cy = P(nr['x'], nr['y']); w_ = d.textlength(nr['name'], font=f(21, True)) / 2 + 6
+        for oy in (0, -26, 26):
+            bb = (cx - w_, cy + oy - 14, cx + w_, cy + oy + 14)
+            if boxes.free(bb, 1) or oy == 26: break
+        d.rounded_rectangle(bb, 6, fill='#fffdf5', outline='#5a4b1c', width=2)
+        d.text(((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2), nr['name'], font=f(21, True), fill='#3a2f12', anchor='mm'); boxes.add(bb)
     # compounds: outline, id, floor number, street door and back door
     here = [c for c in COMPS if c['k0'] <= k <= c['k1']]
     ov = Image.new('RGBA', (PW, PH), (0, 0, 0, 0)); od = ImageDraw.Draw(ov)
@@ -227,9 +236,12 @@ def level_page(k):
         if len(pts) < 3: continue
         mx_ = sorted(p[0] for p in pts)[len(pts) // 2]; my_ = sorted(p[1] for p in pts)[len(pts) // 2]
         cand = sorted(pts, key=lambda p: (p[0] - mx_) ** 2 + (p[1] - my_) ** 2)
-        ang = 90 if rid.startswith('ns') else (30 if rid == 'd30' else -30)
+        ang = 90 if rid.startswith('ns') else 0 if rid in ('stn', 'lane') else (30 if rid == 'd30' else -30)
+        if rid in ('stn', 'lane'):       # the station streets run along the tube walls: label them along their decks
+            yy = 8.6 if rid == 'stn' else -9.4
+            cand = sorted([(x_, yy) for x_ in range(-44, 45, 4)], key=lambda p: abs(p[0] + 12))
         for p in cand:
-            if abs(p[1]) < 9 and k in (-1, 0, 1): continue
+            if abs(p[1]) < 8 and k in (-1, 0, 1): continue
             cx, cy = P(*p); bb = label_box(cx, cy, ROAD[rid].upper(), ang)
             if all(math.dist(p, q) > 12 for q in placed) and boxes.free(bb, 2):
                 rotated_label(img, cx, cy, ROAD[rid].upper(), f(30, True), ang)
@@ -257,7 +269,7 @@ def level_page(k):
             callout(d, boxes, m['x'], m['y'], 'PLAYER START', 'arrive by metro  ·  ' + grid(m['x'], m['y']), '#2e9e5b')
     gnames = {'Guard_Police_Desk1': ('POLICE DESK', 'two officers, 4 min check-ins'), 'Guard_CrewA_Lookout': ('LOOKOUT', 'crew A, roof terrace'),
               'Guard_CrewA_Mainframe1': ('MAINFRAME GUARDS', 'crew A pair'), 'Guard_CrewA_Door1': ('DOOR GUARDS', "crew A, the bidder's doors"),
-              'Guard_Police_Gate1': ('POLICE AT THE GATES', 'one each side')}
+              'Guard_Police_Gate1': ('GATE POLICE', 'west gate'), 'Guard_Police_Gate2': ('GATE POLICE', 'main gate')}
     for m in marks:
         if m['name'] in gnames:
             t, sub = gnames[m['name']]; callout(d, boxes, m['x'], m['y'], t, sub + '  ·  ' + grid(m['x'], m['y']), '#b23a2e')

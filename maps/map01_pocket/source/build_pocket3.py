@@ -172,7 +172,14 @@ def tri_centroid(cell, t):
     p = tri_pts(cell, t); return ((p[0][0] + p[1][0] + p[2][0]) / 3, (p[0][1] + p[1][1] + p[2][1]) / 3)
 U0 = 0.8660254 * Y0
 ROADS_NS = (-5, 0, 5)
+# Level 0 is the arrivals floor. Station Road runs along the tube's north wall (the lower triangles of the first row
+# of hexagons, plus a deck over the gap to the wall); Tube Lane runs along its south wall the same way.
+STN_N = {(c, t) for c, (cx_, cy_) in CELLS.items() if c[1] == 1 and abs(cx_) < 50 for t in (3, 4)}
+STN_S = {(c, t) for c, (cx_, cy_) in CELLS.items() if c[1] == -2 and abs(cx_) < 50 for t in (0, 1)}
+GATE_SPANS = [(-31.5, -27.0, 'West gate'), (-6.0, 5.0, 'Main gate'), (21.2, 26.8, 'Freight gate')]
 def road_id(cell, t, k):
+    if k == 0 and (cell, t % 6) in STN_N: return 'stn'
+    if k == 0 and (cell, t % 6) in STN_S: return 'lane'
     x, y = tri_centroid(cell, t)
     for m in ROADS_NS:
         if m * AP < x < (m + 1) * AP: return 'ns%d' % m
@@ -383,12 +390,33 @@ COMP_LAND = [pick_landing(cp['cell'], range(cp['k0'] + 1, cp['k1'] + 1), LAND_PR
 print('air plants', [(COMPOUNDS[ci]['air'], COMPOUNDS[ci]['k0'], COMPOUNDS[ci]['k1'], tuple(round(v) for v in CELLS[COMPOUNDS[ci]['cell']])) for ci in AIR])
 
 def station_dist(n): x, y, z = node_pos(n); return math.dist((x, y), (0, 3))
+# named rooms of the arrivals floor, each the free room nearest its spot (and on a street where it serves the public)
+NAMED = {}
+for name_, f_, x_, y_, pub_ in (('Ticket office', 'office', -9, 11, True), ('Left luggage', 'shop', 3, 11, True), ('Transit police post', 'office', 8, 11, True),
+                                ('Money changer', 'shop', -25, 11, True), ('Customs and weighing', 'office', 20, 11, True),
+                                ('Freight forwarder', 'work', 30, 12, True), ('Freight forwarder', 'work', 36, 21, False), ('Crate store', 'work', 27, 21, False),
+                                ('Crate store', 'work', 41, 14, False), ('Hiring hall: SubstrataSys', 'office', -16, 20, True), ('Hiring hall: Katabatic', 'office', -11, 28, True)):
+    pool_ = [n for n in ROOMS if n[2] == 0 and n not in COMP_ROOM and n not in SPECIAL and n not in NAMED and (PUBLIC_ADJ[n] or not pub_)]
+    if not pool_: continue
+    n = min(pool_, key=lambda n: math.dist(node_pos(n)[:2], (x_, y_)))
+    NAMED[n] = name_; SPECIAL[n] = f_
+ZONE0 = {   # level 0, by quarter: (rooms on a street, rooms inside the block), each [(function, weight)]
+    'west':   ([('dorm', 3), ('food', 2.5), ('shop', 2), ('office', 1.5), ('living', 1)], [('dorm', 6), ('living', 4)]),
+    'centre': ([('food', 5), ('shop', 3), ('leisure', 1), ('office', 1)], [('living', 5), ('office', 3), ('dorm', 2)]),
+    'east':   ([('work', 4.5), ('shop', 1.5), ('office', 1.5), ('food', 1.5), ('dorm', 1)], [('work', 6), ('dorm', 4)]),
+    'south':  ([('work', 3.5), ('food', 2), ('shop', 2), ('living', 2.5)], [('living', 5.5), ('work', 4.5)])}
+RNG0 = random.Random(1801)
+def zone0(x, y): return 'south' if y < 0 else 'west' if x < -10 else 'east' if x > 10 else 'centre'
 FUNC = {}
 for n in ROOMS:
     if n in SPECIAL: FUNC[n] = SPECIAL[n]; continue
     if n in COMP_ROOM:
         cp = COMPOUNDS[COMP_ROOM[n]]; FUNC[n] = cp['floors'][n[2] - cp['k0']][0]; continue
-    k = n[2]; r = random.random()
+    k = n[2]
+    if k == 0:
+        x_, y_, _ = node_pos(n); opts = ZONE0[zone0(x_, y_)][0 if PUBLIC_ADJ[n] else 1]
+        FUNC[n] = RNG0.choices([o[0] for o in opts], [o[1] for o in opts])[0]; continue
+    r = random.random()
     if PUBLIC_ADJ[n]:
         if abs(k) <= 2 and station_dist(n) < 30: FUNC[n] = 'food' if r < 0.55 else 'shop' if r < 0.85 else 'work'
         else: FUNC[n] = 'food' if r < 0.35 else 'shop' if r < 0.65 else 'work' if r < 0.8 else 'living'
@@ -456,13 +484,21 @@ for cell in EXITS:
         if here: EDGES.append(('PLATFORM', here[0], 'exit', (cell, kk), True))
 # station entrances: streets and the station plaza that reach the tube on level 0
 STATION_GATES = []
-for n in STREETS:
-    if n[3] != 0: continue
-    x, y = tri_centroid(n[1], n[2])
-    if min(p[1] for p in tri_pts(n[1], n[2])) < 7.0 and PLAT[0] + 2 < x < PLAT[1] - 2:
+for ga, gb, gname in GATE_SPANS:
+    for n in STREETS:
+        if n[3] != 0 or (n[1], n[2]) not in STN_N: continue
         xs = [p[0] for p in tri_pts(n[1], n[2])]
-        STATION_GATES.append((min(xs), max(xs), n))
-        EDGES.append(('PLATFORM', n, 'gate', (x, y), True))
+        if min(xs) < gb and max(xs) > ga:
+            x, y = tri_centroid(n[1], n[2]); STATION_GATES.append((ga, gb, n))
+            EDGES.append(('PLATFORM', n, 'gate', ((max(ga, min(xs)) + min(gb, max(xs))) / 2, y), True))
+# the decks join Station Road and Tube Lane from hexagon to hexagon (their triangles only touch at a corner)
+for road_set, ta_, tb_, yd in ((STN_N, 4, 3, 8.0), (STN_S, 0, 1, -8.0)):
+    for (c, t) in road_set:
+        if t != ta_: continue
+        c2 = (c[0] + 1, c[1])
+        if (c2, tb_) in road_set:
+            a_, b_ = node_of(c, ta_, 0), node_of(c2, tb_, 0)
+            if a_ and b_ and a_[0] == 'S' and b_[0] == 'S': EDGES.append((a_, b_, 'deck', (CELLS[c][0] + AP, yd), True))
 
 # bridges across the light wells
 BRIDGES = []
@@ -665,7 +701,7 @@ for cell in CELLS:
                 if other in ('road', 'plaza'): continue
                 side = A_ if ta in ('road', 'plaza') else B_
                 mx_, my_ = (p[0] + q[0]) / 2, (p[1] + q[1]) / 2
-                if k == 0 and other is None and my_ < 9.5 and PLAT[0] < mx_ < PLAT[1]: continue     # open onto the station concourse
+                if k == 0 and other is None and (6.0 < my_ < 10.5 or -13.5 < my_ < -6.0) and abs(mx_) < 53.5: continue     # open onto the decks of Station Road and Tube Lane
                 gap = [(Lw / 2, 1.4, 0.0, 9.0)] if (side[0], side[1], k) in BRIDGE_ENDS else []
                 owall(L(k), 'railing', 'Railing', p, q, z, 1.1, gap, 0.12)
     # piers down to the bowl under the lowest floor
@@ -912,8 +948,15 @@ wN = TUBE_Y + 0.2
 ops = [((a + b) / 2 + TX, b - a, TUBE_Z0 + 2.0 + 0.0 - TUBE_Z0, 2.0 + 2.8) for a, b in GATES]   # openings from the platform (z 0) to 2.8 m
 owall('Metro', 'tube', 'Tube', (-TX, wN), (TX, wN), TUBE_Z0, TUBE_Z1 - TUBE_Z0, [(c, w, 2.0, 4.8) for c, w, _, _ in ops], 0.4)
 box('Metro', 'tube', 'Tube', -TX, TX, -wN - 0.2, -wN + 0.2, TUBE_Z0, TUBE_Z1)
-for a, b in GATES:
-    box('Metro', 'platform', 'Street', a, b, wN - 0.2, 10.0, -SLAB - 0.02, -0.02)                       # landing to the street
+# the decks: Station Road and Tube Lane carried over the gap between the hexagons and the tube walls
+for road_set, sgn in ((STN_N, 1), (STN_S, -1)):
+    for (c, t) in road_set:
+        if ttype(c, t, 0) != 'road': continue
+        a, b = hv(CELLS[c], t), hv(CELLS[c], t + 1)      # the triangle's outer edge, the one that faces the tube
+        wall_y = sgn * (wN + 0.2)
+        pts = [(a[0], wall_y), (b[0], wall_y), b, a]
+        if sum(pts[i][0] * pts[(i + 1) % 4][1] - pts[(i + 1) % 4][0] * pts[i][1] for i in range(4)) < 0: pts.reverse()
+        prism(L(0), 'floor', 'Street', pts, -SLAB, 0.0)
 for x0, x1, y0, y1 in rect_minus(*PLAT, HOLES):
     box('Metro', 'platform', 'Platform', x0, x1, y0, y1, TUBE_Z0, 0.0)
 hole_fill('platform', 'Platform', TUBE_Z0, 0.0, PLAT[3])
@@ -1012,6 +1055,7 @@ def edge_point(e, frm):
     if kind == 'cstair': cx, cy = CELLS[data[0]]; return [(cx + 0.6, cy, node_pos(frm)[2])]
     if kind == 'ladder': x_, y_ = tri_centroid(data[0], data[1]); return [(x_, y_, node_pos(frm)[2])]
     if kind == 'gate': return [(data[0], TUBE_Y + 0.2, 0.0)]
+    if kind == 'deck': return [(data[0], data[1], 0.0)]
     if kind == 'exit': cell = data[0]; cx, cy = CELLS[cell]; return [(cx, cy, 0.0 if frm == 'PLATFORM' else ZF(data[1]))]
     return []
 def route(a, b, allow=lambda n: True):
@@ -1060,8 +1104,8 @@ cyl('PlayerStart', -28.0, 3.0, 0.0, 0.5, 0.2, 'PlayerStart', 'Metro', 'player_st
 empty('PlayerStart_Spawn', -28.0, 3.0, 0.0, 'Metro', 'player_start')
 # police: a pair at the street gates, a beat pair on the platform, a desk pair in an office above the east exit
 gx = [((a + b) / 2) for a, b in GATES] or [0.0]
-guard('Guard_Police_Gate1', gx[0] - 1.2, TUBE_Y - 0.8, 0.0, 'Metro', 'post', 'Police')
-guard('Guard_Police_Gate2', gx[-1] + 1.2, TUBE_Y - 0.8, 0.0, 'Metro', 'post', 'Police')
+guard('Guard_Police_Gate1', (GATE_SPANS[0][0] + GATE_SPANS[0][1]) / 2 + 1.6, TUBE_Y - 0.8, 0.0, 'Metro', 'post', 'Police')   # the west gate
+guard('Guard_Police_Gate2', GATE_SPANS[1][0] - 0.8, TUBE_Y - 0.8, 0.0, 'Metro', 'post', 'Police')                             # the main gate
 east_exit = max(EXITS, key=lambda c: CELLS[c][0])
 kd = min(k for k in LEVELS_OF[east_exit] if k >= 2)
 desk = room_near(CELLS[east_exit][0], CELLS[east_exit][1] + 6, kd); USED.add(desk); FUNC_NOTE = {desk: 'police desk'}
@@ -1216,6 +1260,8 @@ for n in ROOMS:
         STAFF.append((p[0], p[1], z, n, label_, shift, yaw, f))
 for i, (x, y, z, n, role, shift, yaw, f) in enumerate(STAFF):
     o = cyl(f'Staff_{i + 1:03d}', x, y, z, 0.3, 1.7, 'Staff', L(n[2]), 'staff'); o['role'] = role; o['shift'] = shift; o['yaw'] = yaw; o['room'] = f
+o = cyl('Staff_FreightChecker', (GATE_SPANS[2][0] + GATE_SPANS[2][1]) / 2, TUBE_Y - 1.0, 0.0, 0.3, 1.7, 'Staff', 'Metro', 'staff')
+o['role'] = 'freight checker (freight gate)'; o['shift'] = 'always'; o['yaw'] = math.pi / 2; o['room'] = 'gate'
 print('staff posts', len(STAFF), dict(Counter(s[5] for s in STAFF)))
 
 assert all(v['scrub'] <= 0 and v['stack'] <= 0 for v in LEFT.values()), ('not enough plant floor space', LEFT)
@@ -1316,7 +1362,8 @@ mapdata = dict(
     stairs=[dict(id=STAIR_IDS[c], x=CELLS[c][0], y=CELLS[c][1], k0=STAIR_SPANS[c][0], k1=STAIR_SPANS[c][1], exit=c in EXITS, landing_deg=round(math.degrees(LAND_A[c])), landing_span=90) for c in STAIR_SPANS],
     wells=[dict(id=WELL_IDS[c], x=CELLS[c][0], y=CELLS[c][1]) for c in VOIDS],
     bridges=[dict(k=k, a=list(ma), b=list(mb), well=WELL_IDS[vc]) for vc, d, k, ma, mb in BRIDGES],
-    gates=[list(g) for g in GATES], platform=list(PLAT), tube_y=TUBE_Y, tube_x=TX,
+    gates=[list(g) for g in GATES], gate_names=[[a, b, n] for a, b, n in GATE_SPANS], platform=list(PLAT), tube_y=TUBE_Y, tube_x=TX,
+    named=[dict(name=nm, k=n[2], x=room_centroid(*n)[0], y=room_centroid(*n)[1]) for n, nm in NAMED.items()],
     marks=marks, routes=ROUTES, functions=fcount, compounds=compounds, housing=housing, totals=stats, alleys=alleys, ladders=ladders, unreachable=comp_unreach, air=air,
     rooms={str(k): sum(1 for n in ROOMS if n[2] == k) for k in range(KMIN, KMAX + 1)},
     pois=dict(bidder=list(node_pos(BIDDER)), hq=list(node_pos(hq_room)), mainframe=list(node_pos(MAINFRAME)), clinic=list(node_pos(CLINIC)),
