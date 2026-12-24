@@ -647,6 +647,20 @@ def tri_poly(cell, t, k_for_well):
         return [ia, a, b, ib]
     return [c, a, b]
 
+# same-use rooms that share a hexagon and floor are one unit: no partition between them (homes and dorms stay separate studios)
+MERGE_F = {'food', 'shop', 'work', 'office', 'leisure', 'storage', 'farm', 'plant'}
+def merged(a, b):
+    return (a[0] == b[0] and a[2] == b[2] and FUNC[a] == FUNC[b] and FUNC[a] in MERGE_F and a not in SPECIAL and b not in SPECIAL
+            and COMP_ROOM.get(a) == COMP_ROOM.get(b))
+UNIT = {n: n for n in ROOMS}
+def unit_of(n):
+    while UNIT[n] != n: n = UNIT[n]
+    return n
+for a in ROOMS:
+    for b in ROOMS:
+        if a < b and a[0] == b[0] and a[2] == b[2] and merged(a, b): UNIT[unit_of(b)] = unit_of(a)
+MERGED_UNITS = Counter(unit_of(n) for n in ROOMS)
+print('units', len(MERGED_UNITS), 'of', len(ROOMS), 'rooms;', sum(1 for u, c in MERGED_UNITS.items() if c > 1), 'merged units')
 TERRACE_DOORS = []
 for cell in CELLS:
     for k in sorted(LEVELS_OF[cell]):
@@ -670,7 +684,7 @@ for cell in CELLS:
             if Lw < 0.3: continue
             op = OPEN.get((key, k))
             if ta == 'room' and tb == 'room':
-                if na == nb or (na in ALLEYS and nb in ALLEYS): continue
+                if na == nb or (na in ALLEYS and nb in ALLEYS) or merged(na, nb): continue
                 owall(L(k), 'wall', 'Wall', p, q, z, SH - SLAB, [DOOR(Lw)] if op else [], IW)
             elif 'room' in (ta, tb):
                 other = tb if ta == 'room' else ta
@@ -1256,6 +1270,7 @@ stats = dict(rooms=len(ROOMS), street_tiles=len(STREETS), reachable=comp[find('P
              lookout_level=L(lk), police_desk_level=L(kd), alleys=len(ALLEYS), back_stairs=len(LADDERS), staff_always=sum(1 for s_ in STAFF if s_[5] == 'always'), staff_day=sum(1 for s_ in STAFF if s_[5] == 'day'), unreachable=len(comp_unreach), compounds=len(COMPOUNDS), compound_rooms=len(COMP_ROOM))
 stats['homes'] = sum(1 for n in ROOMS if FUNC[n] == 'living'); stats['dorm_rooms'] = sum(1 for n in ROOMS if FUNC[n] == 'dorm')
 stats['dorm_beds'] = sum(beds(n) for n in ROOMS)
+stats['units'] = len(MERGED_UNITS); stats['merged_units'] = sum(1 for u, c in MERGED_UNITS.items() if c > 1); stats['rooms_in_merged_units'] = sum(c for c in MERGED_UNITS.values() if c > 1)
 stats['compound_types'] = dict(Counter(cp['type'] for cp in COMPOUNDS))
 json.dump(stats, open(os.path.join(OUT, 'stats.json'), 'w'), indent=1)
 print(json.dumps(stats))

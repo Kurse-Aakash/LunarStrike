@@ -395,10 +395,12 @@ def cover():
     y = 240 + max(out.height, lng.height) + 70
     notes = ['A drained elliptical pocket under the ice, about 112 x 88 m and 56 m tall, sealed by an insulating concrete liner.',
              'The metro crosses it north to south at level 0 in a concrete tube, the only way in or out; thermal bulkheads close both ends.',
-             'Every level is a solid plate of one base tile (a 6.5 m equilateral triangle) out to the liner, 6 levels below the metro and 6 above, 3.5 m storeys; tiles under the dome with less than 2.4 m headroom are low storage.',
+             'Every level is a solid plate of one base tile (a 6.5 m equilateral triangle) out to the liner: 6 levels below the metro, 6 above.',
+             'Storeys are 3.5 m; tiles under the dome with less than 2.4 m of headroom are low storage.',
              'Covered streets: West, Central and East Avenue on every level; Lantern Street (diagonal SW to NE) on even levels, Pump Street (SE to NW) on odd.',
              f"Plazas: station plaza (0), market court (-2), sky plaza (+3). Public spiral stairs S1 to S{len(D['stairs'])}; two of them are the station exits on Station Road.",
              f"{len(COMPS)} compounds (C1 to C{len(COMPS)}): a business stacked 2 to 4 floors in one hexagon with its staff quarters on top, joined by a private spiral stair.",
+             f"Rooms of the same use that share a hexagon and floor are one unit with no partition ({D['totals']['units']:,} units from {D['totals']['rooms']:,} rooms); homes and dorms stay separate studios.",
              'A compound has only two doors: a street door on its lowest floor and a back door on its top floor, so its stair is a quiet way between levels.',
              f"Alleys: {D['totals']['alleys']} rooms are covered passages cut into the blocks: every room can be reached, and all but a handful are within 3 doors of a street or alley.",
              f"Air: three air plants (A1 to A3), sized so any two carry the peak load for about {D['air']['demand']['people']:,} people; page 3 has the sums.",
@@ -422,7 +424,7 @@ def cover():
     T = D['totals']
     d.text((MX, y + 6), f"Total: {sum(D['rooms'].values())} rooms, {T['homes']} studios and {T['dorm_rooms']} staff dorms with {T['dorm_beds']} bunks: roughly {T['homes'] + T['dorm_beds']} to {2 * T['homes'] + T['dorm_beds']} residents.",
            font=f(28, True), fill='#111')
-    legend(d, MX + 2560, 240 + max(out.height, lng.height) + 50, rowh=37, fs=24)
+    legend(d, MX + 2560, 240 + max(out.height, lng.height) + 50, rowh=31, fs=22)
     return img
 
 def directory():
