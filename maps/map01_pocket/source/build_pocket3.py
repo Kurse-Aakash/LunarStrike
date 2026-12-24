@@ -782,15 +782,15 @@ for ci, cp in enumerate(COMPOUNDS):     # private stairs: tighter, only inside t
             owall(L(k), 'stairwell', 'Wall', (cx + (a[0] - cx) * f_, cy + (a[1] - cy) * f_), (cx + (b[0] - cx) * f_, cy + (b[1] - cy) * f_), ZF(k), SH, (), 0.15)
     prism(L(cp['k0']), 'stairs', 'PrivStairs', [(cx + 0.24 * math.cos(math.radians(60 * t)), cy + 0.24 * math.sin(math.radians(60 * t))) for t in range(6)], ZF(cp['k0']), ZF(cp['k1']) + 1.1)
 for cell, (k0, k1) in STAIR_SPANS.items():
-    cx, cy = CELLS[cell]; A = LAND_A[cell]
-    flights(cx, cy, k0, k1, A, LAND_PUB, 0.35, RH - 0.15, 20, 'Stairs', RH, cell, walkable)
+    cx, cy = CELLS[cell]; A_s = LAND_A[cell]
+    flights(cx, cy, k0, k1, A_s, LAND_PUB, 0.35, RH - 0.15, 20, 'Stairs', RH, cell, walkable)
     prism(L(k0), 'stairs', 'Stairs', [(cx + 0.33 * math.cos(math.radians(60 * t)), cy + 0.33 * math.sin(math.radians(60 * t))) for t in range(6)], ZF(k0), ZF(k1) + 1.2)
     for k in range(k0, k1 + 1):
         if any(walkable(ttype(cell, t, k)) for t in range(6)): continue
         for t in range(6):
             p, q = hv((cx, cy), t), hv((cx, cy), t + 1)
             p = (cx + (p[0] - cx) * (RH + 0.2) / R, cy + (p[1] - cy) * (RH + 0.2) / R); q = (cx + (q[0] - cx) * (RH + 0.2) / R, cy + (q[1] - cy) * (RH + 0.2) / R)
-            ops = [DOOR(math.dist(p, q), 1.4)] if (k == 0 and tri_in_sector(t, A + math.radians(15), LAND_PUB - math.radians(30))) else []   # the shaft's door is at the landing
+            ops = [DOOR(math.dist(p, q), 1.4)] if (k == 0 and tri_in_sector(t, A_s + math.radians(15), LAND_PUB - math.radians(30))) else []   # the shaft's door is at the landing
             owall(L(k), 'stairwell', 'Wall', p, q, ZF(k), SH, ops, 0.2)
 
 # ------------------------------------------------------------------ furniture by room function (also the cover)

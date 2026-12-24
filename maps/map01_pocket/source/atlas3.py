@@ -20,6 +20,9 @@ FN = [('food', 'restaurants', '#e7a46a'), ('shop', 'shops', '#a7c98c'), ('work',
       ('clinic', 'clinic rooms', '#e9eef2'), ('living', 'homes (studios)', '#e2d3b8'), ('dorm', 'staff dorms (8 bunks)', '#d4a5c9'), ('alley', 'alley passages', '#7b6a55')]
 CT = '#0b6e6e'     # compound colour
 COMPS = D['compounds']
+try: LINER = json.load(open(f'{OUTD}/liner_sections.json'))      # the liner's outline at each level (liner_sections.py)
+except FileNotFoundError: LINER = {}
+LC = '#e8eaec'      # concrete
 def ctitle(c): return c['type'][0].upper() + c['type'][1:]
 def grid(x, y):
     c = min(11, max(0, int((x + 60) // 10))); r = min(8, max(0, int((45 - y) // 10)))
@@ -68,7 +71,7 @@ def legend(d, x, y, cols=1, colw=760, rowh=40, fs=25):
             ('box', '#5fb39b', 'Farm (vats, racks)'), ('box', '#c7bd5a', 'Utility plant (air, water, heat)'), ('box', '#e9eef2', 'Clinic'),
             ('box', '#e2d3b8', 'Home (studio)'), ('box', '#d4a5c9', 'Staff dorm (bunks)'),
             ('box', '#6d6a66', 'Street (covered)'), ('box', '#7b6a55', 'Alley (covered passage)'), ('box', '#d8cd9c', 'Plaza (open 2 storeys)'),
-            ('box', '#9c978d', 'Roof of a lower stack'), ('box', '#4c4a46', 'Open below / the liner'),
+            ('box', '#9c978d', 'Roof of a lower stack'), ('box', '#4c4a46', 'Open below / the liner'), ('lin', LC, 'Liner: inner face at waist height'), ('lind', '#f4c430', 'Liner at the floor (dashed yellow)'), ('lind', '#8fd3ff', 'Liner at the ceiling (dashed blue)'),
             ('disc', '#e39a3b', 'Public spiral stair (S#)'), ('box', '#c77a2a', 'Stair landing (flush with the floor)'), ('hex', CT, 'Compound C#: one business, 2-4 floors'), ('pdisc', '#a8571c', 'Private stair inside a compound'),
             ('cin', CT, 'Compound street door (lowest floor)'), ('cout', CT, 'Compound back door (top floor)'),
             ('box', '#c4a07c', 'Bridge across a light well (W#)'), ('bstair', '#e39a3b', 'Back stair (straight flight)'),
@@ -92,6 +95,9 @@ def legend(d, x, y, cols=1, colw=760, rowh=40, fs=25):
         elif kind == 'bstair':
             for j in range(4): d.rectangle((cx - 16 + j * 8, cy - 8, cx - 10 + j * 8, cy + 8), fill=c)
         elif kind in ('stA', 'stD'): d.rectangle((cx - 12, cy - 12, cx + 12, cy + 12), fill='#111'); d.rectangle((cx - 7, cy - 7, cx + 7, cy + 7), fill=c)
+        elif kind == 'lin': d.line((cx - 20, cy, cx + 20, cy), fill='#1b1d20', width=11); d.line((cx - 20, cy, cx + 20, cy), fill=c, width=5)
+        elif kind == 'lind':
+            for xx in (-20, -2, 16): d.line((cx + xx, cy, cx + xx + 10, cy), fill=c, width=4)
         elif kind == 'pdisc': d.ellipse((cx - 11, cy - 11, cx + 11, cy + 11), fill=c)
         elif kind == 'cin': d.ellipse((cx - 12, cy - 12, cx + 12, cy + 12), fill=c, outline='white', width=3)
         elif kind == 'cout': d.ellipse((cx - 12, cy - 12, cx + 12, cy + 12), fill='white', outline=c, width=5)
@@ -147,6 +153,27 @@ def level_page(k):
         _, py = P(0, 40 - j * 10)
         if MY < py < MY + MH: d.text((MX - 12, py), str(j + 1), font=f(30, True), fill='#555', anchor='rm')
     d.rectangle((MX, MY, MX + MW, MY + MH), outline='#2d2b28', width=4)
+    # the concrete liner: where its inner face cuts this level, at waist height (thick), at the floor and at the ceiling (thin, dashed)
+    sec = LINER.get(str(k), {})
+    def dashed(pts, col, w, on=14, off=10):
+        acc = 0.0
+        for a, b in zip(pts, pts[1:]):
+            L_ = math.dist(a, b); t0 = 0.0
+            while t0 < L_:
+                ph = (acc + t0) % (on + off); seg = min(L_ - t0, (on - ph) if ph < on else (on + off - ph))
+                if ph < on: d.line((a[0] + (b[0] - a[0]) * t0 / L_, a[1] + (b[1] - a[1]) * t0 / L_, a[0] + (b[0] - a[0]) * (t0 + seg) / L_, a[1] + (b[1] - a[1]) * (t0 + seg) / L_), fill=col, width=w)
+                t0 += max(seg, 0.5)
+            acc += L_
+    for nm_, w_ in (('floor', 3), ('ceiling', 3)):
+        for loop in sec.get(nm_, []):
+            dashed([P(*q) for q in loop + loop[:1]], '#f4c430' if nm_ == 'floor' else '#8fd3ff', w_)
+    for loop in sec.get('waist', []):
+        pts = [P(*q) for q in loop + loop[:1]]
+        d.line(pts, fill='#1b1d20', width=13, joint='curve'); d.line(pts, fill=LC, width=7, joint='curve')
+        top = min(loop, key=lambda q: -q[1])                    # name it once, at its northern edge
+        cx, cy = P(top[0] - 14, top[1] - 1.5); halo_text(d, (cx, cy), 'insulated concrete liner', f(24, True), anchor='mm', fill='#1b1d20', halo='#e8eaec', w=4)
+        boxes.add((cx - 160, cy - 18, cx + 160, cy + 18))
+    TK = (MX + 14, MY + 14, MX + 14 + 530, MY + 14 + 330); boxes.add(TK)     # tile key goes here, drawn last
     # plazas
     for pl in D['plazas']:
         if pl['k0'] == k:
@@ -288,6 +315,32 @@ def level_page(k):
     for i in range(2):
         d.rectangle((sx0 + i * 10 * S, sy0, sx0 + (i + 1) * 10 * S, sy0 + 14), fill='#111' if i == 0 else '#ffffff', outline='#111', width=2)
     for v in (0, 10, 20): d.text((sx0 + v * S, sy0 - 8), f'{v} m', font=f(24, True), fill='#111', anchor='mb')
+    # tile key: every tile is the same equilateral triangle
+    x0, y0, x1, y1 = TK
+    d.rounded_rectangle(TK, 10, fill='#ffffff', outline='#2d2b28', width=3)
+    d.text((x0 + 16, y0 + 10), 'Tile sizes', font=f(28, True), fill='#111')
+    hx, hy, hr = x0 + 112, y0 + 190, 82
+    V = [(hx + hr * math.cos(math.radians(30 + 60 * i)), hy - hr * math.sin(math.radians(30 + 60 * i))) for i in range(6)]
+    d.polygon(V, fill='#f1efea', outline='#555')
+    for i in range(6): d.line((hx, hy, *V[i]), fill='#999', width=1)
+    d.polygon([(hx, hy), V[4], V[5]], fill='#e7a46a', outline='#333')                       # one tile
+    d.polygon([(hx, hy), V[1], V[2], V[3]], fill='#e2d3b8', outline='#333')                 # a room: two tiles
+    d.line((hx, hy, V[0][0], V[0][1]), fill='#333', width=1)
+    # dimension: across corners (vertical) and across flats (horizontal)
+    d.line((hx + hr + 14, hy - hr, hx + hr + 14, hy + hr), fill='#111', width=2)
+    for yy in (hy - hr, hy + hr): d.line((hx + hr + 8, yy, hx + hr + 20, yy), fill='#111', width=2)
+    d.text((hx + hr + 22, hy), '13.0 m', font=f(18, True), fill='#111', anchor='lm')
+    ap = hr * math.sqrt(3) / 2
+    d.line((hx - ap, hy + hr + 16, hx + ap, hy + hr + 16), fill='#111', width=2)
+    for xx in (hx - ap, hx + ap): d.line((xx, hy + hr + 10, xx, hy + hr + 22), fill='#111', width=2)
+    d.text((hx, hy + hr + 20), '11.26 m', font=f(18, True), fill='#111', anchor='mt')
+    tx = x0 + 290; ty = y0 + 54
+    for col, head, lines in (('#e7a46a', 'Tile', ['equilateral, 6.5 m sides', '5.63 m high', '18.3 m² (197 sq ft)']),
+                             ('#e2d3b8', 'Room: 2 tiles', ['36.6 m² (394 sq ft)', 'a half room: 1 tile']),
+                             ('#f1efea', 'Hexagon: 6 tiles', ['109.8 m²', 'storey 3.5 m']),):
+        d.rectangle((tx, ty + 5, tx + 18, ty + 23), fill=col, outline='#333'); d.text((tx + 26, ty), head, font=f(20, True), fill='#111'); ty += 27
+        for ln in lines: d.text((tx + 26, ty), ln, font=f(17), fill='#333'); ty += 22
+        ty += 6
     # right panel
     x = MX + MW + 60; y = MY
     d.text((x, y), 'On this level', font=f(38, True), fill='#111'); y += 56
