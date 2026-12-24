@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pocket city level slicer</title>
-<meta name="claude:search" content="An interactive isometric 3D viewer of a game map: a town of hexagonal buildings stacked on thirteen levels inside an elliptical pocket. The viewer slices the stack level by level with an elevator-style panel, shows each floor as a cutaway with its rooms coloured by use, and reports homes, people, plazas and multi-storey compounds on the cut level. Clicking a building isolates that one hexagon column on every level. Like an architectural section viewer or a building floor-plan explorer.">
+<meta name="claude:search" content="An interactive isometric 3D viewer of a game map: a town of hexagonal buildings stacked on thirteen levels inside an elliptical pocket. The viewer slices the stack level by level with an elevator-style panel, shows each floor as a cutaway with its rooms coloured by use, and reports homes, people, plazas and multi-storey compounds on the cut level, with the residents' halls and hallways that join each neighbourhood of homes to its own stair. Clicking a building isolates that one hexagon column on every level. Like an architectural section viewer or a building floor-plan explorer.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -47,7 +47,7 @@ select{font:inherit;font-size:14px;min-height:40px;width:100%;background:#2b2a27
 #tip{position:fixed;pointer-events:none;padding:8px 10px;background:#f4efe4;color:#1d1b18;border-radius:8px;font-size:14px;line-height:1.35;max-width:260px;box-shadow:0 6px 20px rgba(0,0,0,.4);display:none}
 #tip b{font-size:16px}
 .lab{position:fixed;pointer-events:none;transform:translate(-50%,-50%);font-weight:700;font-size:13px;white-space:nowrap;text-shadow:0 0 3px #000,0 0 6px #000}
-.lab.plaza{color:#fff3c8;font-size:15px}.lab.zone{color:var(--hot);font-size:15px}.lab.stair{color:#ffc27a}.lab.comp{color:#7fe0d4}
+.lab.plaza{color:#fff3c8;font-size:15px}.lab.hstair{color:#cdbdff}.lab.zone{color:var(--hot);font-size:15px}.lab.stair{color:#ffc27a}.lab.comp{color:#7fe0d4}
 #load{position:fixed;inset:0;display:grid;place-items:center;color:var(--dim);font-size:18px}
 @media(max-width:700px){
  #lift{top:auto;left:8px;right:8px;bottom:8px;width:auto;height:auto;max-height:42vh}
@@ -109,7 +109,7 @@ const USE = {
   living:['Home','#e2c48f'], dorm:['Staff dorm','#d4a5c9'], food:['Restaurant','#e7a46a'], shop:['Shop','#a7c98c'],
   work:['Workshop','#9db2c8'], office:['Office','#b8c4d6'], leisure:['Bar, card hall, baths, brothel','#c3aee6'],
   farm:['Farm','#5fb39b'], plant:['Utility plant','#c7bd5a'], clinic:['Clinic','#eef2f5'], warehouse:['Warehouse','#a9746e'],
-  storage:['Low storage','#8f877b'], server:['Server room','#7d8fa8'], alley:['Alley','#7b6a55'], road:['Street','#5e5b56'], plaza:['Plaza','#d8cd9c']
+  storage:['Low storage','#8f877b'], server:['Server room','#7d8fa8'], alley:['Alley','#7b6a55'], road:['Street','#5e5b56'], plaza:['Plaza','#d8cd9c'], hall:['Residents\' hall and hallway','#c9b48f']
 };
 const TIER = {BWS:'#3d8fa0', BW:'#9fd6dc', SINK:'#b9c2c8'};
 const st = Object.assign({cut:0, mode:'stack', expl:false, hl:'none', liner:true, bath:true, sel:null, selKind:'hex'}, window.claude?.hot?.data || {});
@@ -130,7 +130,7 @@ const GREY = new THREE.Color('#3f3d39');
 function hlOn(tl) {
   const use = D.uses[tl[3]];
   return st.hl === 'none' ? true : st.hl === 'west' ? tl[5] === 0 : st.hl === 'east' ? tl[5] === 1 :
-    st.hl === 'homes' ? (use === 'living' || use === 'dorm') : st.hl === 'comps' ? (tl[7] >= 0 && tl[4] >= 0) : true;
+    st.hl === 'homes' ? (use === 'living' || use === 'dorm' || use === 'hall') : st.hl === 'comps' ? (tl[7] >= 0 && tl[4] >= 0) : true;
 }
 function tileColor(tl) {
   const use = D.uses[tl[3]]; const c = col(USE[use][1]);
@@ -222,7 +222,27 @@ function build() {
         (edges.get(key) || edges.set(key, {p, q, t: []}).get(key)).t.push(i);
       }
     }
+    const seamKey = new Set(), segs = [];
+    for (const h of D.halls) if (h[0] === k && (st.sel == null || st.selKind === 'hex') && (st.hl === 'none' || (st.hl === 'west' && h[1] === 0) || (st.hl === 'east' && h[1] === 1) || st.hl === 'homes'))
+      for (const sg of h[2]) { seamKey.add(sg.map(v => v[0].toFixed(1) + ',' + v[1].toFixed(1)).sort().join('|')); segs.push(sg); }
+    const HALLC = col(USE.hall[1]);
+    for (const sg of segs) {
+      if (st.sel != null && !(near(sg[0][0], sg[0][1]) || near(sg[1][0], sg[1][1]))) continue;
+      const [p, q] = sg, L = Math.hypot(q[0] - p[0], q[1] - p[1]), ux = (q[0] - p[0]) / L, uy = (q[1] - p[1]) / L;
+      box4(wb, wallPts(p, q, 1.4), z, z + 0.06, HALLC, HALLC.clone().multiplyScalar(0.7), -1);
+      for (const sd of [0.72, -0.72]) {           // a wall down each side, stopping short of the ends so junctions stay open
+        const a = [p[0] - uy * sd + ux * 0.75, p[1] + ux * sd + uy * 0.75], b = [q[0] - uy * sd - ux * 0.75, q[1] + ux * sd - uy * 0.75];
+        box4(wb, wallPts(a, b, 0.16), z, z + 1.6, WALL, WALLS, -1);
+      }
+    }
+    for (const l of D.lobbies) if (l[0] === k && segs.length) {
+      if (st.sel != null ? !near(l[1], l[2]) : !inHl(l[1], l[2])) continue;
+      const pts = Array.from({length:6}, (_, i) => { const a = (30 + 60 * i) * Math.PI / 180; return [l[1] + l[3] * Math.cos(a), l[2] + l[3] * Math.sin(a)]; });
+      for (let i = 0; i < 6; i++) wb.tri(W3(l[1], l[2], z + 0.06), W3(pts[i][0], pts[i][1], z + 0.06), W3(pts[(i + 1) % 6][0], pts[(i + 1) % 6][1], z + 0.06), HALLC, -1);
+    }
     for (const e of edges.values()) {
+      const ek = [e.p, e.q].map(v => v[0].toFixed(1) + ',' + v[1].toFixed(1)).sort().join('|');
+      if (seamKey.has(ek)) continue;
       const [a, b] = e.t.map(i => D.tiles[i]);
       const room = t => t && t[4] >= 0 && D.uses[t[3]] !== 'alley';
       let h = 0;
@@ -264,9 +284,18 @@ function build() {
     const base = Yk(st.mode === 'stack' ? s.k0 : Math.max(s.k0, st.cut));
     m.position.copy(W3(s.x, s.y, base + h / 2)); sg.add(m);
   }
+  for (const h of D.hstairs) {
+    if (st.sel != null ? !(st.selKind === 'hex' && near(h.x, h.y)) : !inHl(h.x, h.y)) continue;
+    if (h.k0 > st.cut) continue;
+    const base = Yk(st.mode === 'stack' ? h.k0 : st.cut), top = Yk(Math.min(h.k1, st.cut)) + 1.6;
+    if (top <= base) continue;
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, top - base, 18), new THREE.MeshLambertMaterial({color:'#7b63c4'}));
+    m.position.copy(W3(h.x, h.y, (base + top) / 2)); sg.add(m);
+  }
   // labels for the cut level
   const k = st.cut, z = Yk(k) + 3;
   if (st.sel == null && !hlCells) for (const p of D.plazas) if (p.k0 <= k && k <= p.k1) labels.push({t:p.name, cls:'plaza', v:W3(p.x, p.y, z)});
+  for (const h of D.hstairs) if (h.k0 <= k && k <= h.k1 && (st.sel == null ? inHl(h.x, h.y) : (st.selKind === 'hex' && near(h.x, h.y)))) labels.push({t:h.zone ? 'HE residents' : 'HW residents', cls:'hstair', v:W3(h.x, h.y, z + 1)});
   if (st.sel == null) for (const zn of D.zones) if (zn[0] === k && (st.hl === 'none' || (st.hl === 'west' && zn[1] === 0) || (st.hl === 'east' && zn[1] === 1) || st.hl === 'homes')) labels.push({t:zn[1] ? 'Homes East' : 'Homes West', cls:'zone', v:W3(zn[2], zn[3], z + 1)});
   for (const s of D.stairs) if (s.k0 <= k && k <= s.k1 && (st.sel == null ? inHl(s.x, s.y) : (st.selKind === 'hex' && near(s.x, s.y)))) labels.push({t:'S' + s.id, cls:'stair', v:W3(s.x, s.y, z + 1)});
   D.comps.forEach((cp, ci) => { if (cp.k0 <= k && k <= cp.k1 && ringOK(ci, cp)) labels.push({t:'C' + cp.id, cls:'comp', v:W3(cp.x, cp.y + 3.2, z)}); });
@@ -344,7 +373,7 @@ function ui() {
   const hn = {west:'Homes West', east:'Homes East', homes:'homes and dorms', comps:'compounds'}[st.hl];
   $('card').innerHTML = `<h3>${k ? 'Level ' + (k > 0 ? '+' : '') + k : 'Level 0, the metro'}</h3>${hn ? `<div style="font-size:14px;color:var(--hot)">Only the hexagons that hold ${hn} on any floor</div>` : ''}
     <div class="big"><div><b>${homes.size}</b><span>homes</span></div><div><b>${people}</b><span>people in them</span></div><div><b>${dorms.size}</b><span>staff dorms</span></div><div><b>${cps.length}</b><span>compounds</span></div></div>
-    <div style="font-size:14px;color:var(--dim)">Plazas: ${esc(plz.join(' and ') || 'none')} · bathrooms: ${wet.filter(b => b[3] === 'BWS').length} with showers, ${wet.filter(b => b[3] === 'BW').length} toilets, ${wet.filter(b => b[3] === 'SINK').length} utility sinks</div>
+    <div style="font-size:14px;color:var(--dim)">${D.hall_homes.filter(h => h[0] === k && inHl(h[1], h[2])).length} homes open onto a residents' hallway · Plazas: ${esc(plz.join(' and ') || 'none')} · bathrooms: ${wet.filter(b => b[3] === 'BWS').length} with showers, ${wet.filter(b => b[3] === 'BW').length} toilets, ${wet.filter(b => b[3] === 'SINK').length} utility sinks</div>
     <ul>${cps.map(c => `<li><b>C${c.id}</b> ${esc(c.type)} · ${esc(c.floors[k] || '')}</li>`).join('')}</ul>`;
 }
 function tipFor(i) {
@@ -352,6 +381,7 @@ function tipFor(i) {
   let h = `<b>${esc(USE[use][0])}</b><br>Level ${k > 0 ? '+' : ''}${k}`;
   if (t[4] >= 0) h += ` · ${unitN[t[4]]} tiles, ${Math.round(unitN[t[4]] * 197).toLocaleString()} sq ft`;
   if (use === 'living') h += `<br>${t[6]} people${t[5] >= 0 ? ' · Homes ' + (t[5] ? 'East' : 'West') : ''}`;
+  if (use === 'hall') h += `<br>Stair hall of Homes ${t[5] ? 'East' : 'West'}: the residents' stair lands here and the hallway runs on to the homes`;
   if (t[7] >= 0) { const c = D.comps[t[7]]; h += `<br>Compound C${c.id}: ${esc(c.type)}<br>this floor: ${esc(c.floors[k] || '')} (levels ${c.k0} to ${c.k1})`; }
   return h;
 }

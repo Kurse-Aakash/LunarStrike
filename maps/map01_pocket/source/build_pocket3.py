@@ -16,6 +16,9 @@ Run with Blender's Python (bpy). Writes map01_pocket.blend and map01_pocket.glb 
 import bpy, bmesh, math, os, random, json
 from collections import Counter
 from collections import defaultdict, deque
+from shapely.geometry import Polygon as SPoly, Point as SPoint, LineString as SLine, MultiLineString as SMulti, box as sbox_
+from shapely.ops import unary_union as sunion
+import heapq
 from mathutils import Vector
 
 OUT = os.environ.get('OUT', '/home/claude/blk/pocket/out')
@@ -64,7 +67,7 @@ for nm, hx in (('Wall', '#cfc9bd'), ('Floor', '#8e8a83'), ('Roof', '#b9b3a7'), (
                ('Pipes', '#86a3b4'), ('Light', '#f1ecd2'),
                ('FloorLiving', '#e2d3b8'), ('FloorFood', '#e7a46a'), ('FloorShop', '#a7c98c'), ('FloorWork', '#9db2c8'), ('FloorClinic', '#e9eef2'),
                ('FloorDorm', '#d4a5c9'), ('FloorFarm', '#5fb39b'), ('FloorPlant', '#c7bd5a'), ('FloorLeisure', '#c3aee6'), ('FloorStore', '#a89f91'), ('FloorWare', '#a9746e'), ('FloorWet', '#9ec9cf'), ('FloorWC', '#cfe6e2'), ('FloorSink', '#97a2a8'), ('Basin', '#f4f4f4'), ('Steel', '#b9c2c8'), ('Screen', '#1f2a33'), ('Crate', '#8c6a3f'), ('LiftCage', '#3f4a52'),
-               ('PrivStairs', '#a8571c'), ('Landing', '#c77a2a'), ('PrivLanding', '#8a4313'), ('Alley', '#7b6a55'), ('Vat', '#7fc9a8'), ('Bunk', '#7d6a8a'),
+               ('PrivStairs', '#a8571c'), ('HallStairs', '#6f5aa8'), ('FloorHall', '#c9b48f'), ('Landing', '#c77a2a'), ('PrivLanding', '#8a4313'), ('Alley', '#7b6a55'), ('Vat', '#7fc9a8'), ('Bunk', '#7d6a8a'),
                ('Street', '#6d6a66'), ('Public', '#d8cd9c'), ('Railing', '#56534e'), ('Counter', '#8a5a3c'), ('Table', '#b07a4e'),
                ('Machine', '#4f5a66'), ('Planter', '#5f7d4f'),
                ('Guard', '#d14b3c'), ('PatrolLine', '#d14b3c'), ('HQ', '#7b4fc9'), ('Objective', '#2f6fd1'), ('Contact', '#222222'),
@@ -83,8 +86,10 @@ def ccw(poly):
     a = sum(poly[i][0] * poly[(i + 1) % len(poly)][1] - poly[(i + 1) % len(poly)][0] * poly[i][1] for i in range(len(poly)))
     return poly if a > 0 else poly[::-1]
 
+CORR = {}             # level tag -> polygon of that floor's residents' hallways (filled once the homes are placed)
 def prism(level, kind, m, poly, z0, z1, col=True):
     if z1 - z0 < 0.01: return
+    if kind == 'prop' and level in CORR and CORR[level].intersects(SPoly(poly).buffer(0)): return      # furniture stays out of the hallway
     poly = ccw(poly); V, F = _acc(level, kind, m, col); n = len(poly); b = len(V)
     V += [(x, y, z0) for x, y in poly] + [(x, y, z1) for x, y in poly]
     F.append(tuple(range(b + n - 1, b - 1, -1))); F.append(tuple(range(b + n, b + 2 * n)))
@@ -95,6 +100,15 @@ def box(level, kind, m, x0, x1, y0, y1, z0, z1, col=True):
     if x1 - x0 > 0.01 and y1 - y0 > 0.01: prism(level, kind, m, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], z0, z1, col)
 
 def obox(level, kind, m, p0, p1, th, z0, z1, col=True):
+    if kind in ('wall', 'front', 'stairwell') and level in CORR and math.dist(p0, p1) > 0.02:
+        ln = SLine([p0, p1])
+        if ln.intersects(CORR[level]):        # a wall stops at the hallway's edge
+            rest = ln.difference(CORR[level])
+            for g_ in (getattr(rest, 'geoms', None) or [rest]):
+                if g_.is_empty or g_.length < 0.05: continue
+                cs = list(g_.coords); obox(level, kind + '_', m, cs[0], cs[-1], th, z0, z1, col)
+            return
+    kind = kind.rstrip('_')
     (ax, ay), (bx, by) = p0, p1
     L = math.hypot(bx - ax, by - ay)
     if L < 0.02: return
@@ -347,9 +361,68 @@ for c, t in DOCK_TILES:
         if u and u[0] not in STAIRS and u[0] not in EXITS: WARE_CELLS.add(u[0])
 WAREHOUSE = {u for u in UNITS if u[0] in WARE_CELLS and u[2] in (0, -1)}
 print('warehouse hexagons', len(WARE_CELLS), 'units', len(WAREHOUSE))
-# homes: two neighbourhoods on every level, west and east of the middle, each a compact block of about a fifth of the
-# floor's units; everything else on the floor is trade and work, round and between them
-HOME_FRAC = 0.15
+# residents' stairs: each neighbourhood of homes is built round its own stair, a tight spiral at the centre of one solid
+# hexagon that climbs through every floor the neighbourhood holds. On each of those floors the half of that hexagon with
+# the most street frontage is the stair hall; the residents' hallway runs on from it (below, once the homes are placed).
+HALL_F = math.radians(60)
+def solid_floor(c, k, half=None):
+    ts = range(6) if half is None else half
+    return complete(c, k) and (c, k) not in PLAZA_AT and all(ttype(c, t, k) == 'room' for t in ts) and not any((c, t, k) in LOW for t in range(6))
+def solid_run(c, half=None):
+    if half is None:          # the best half: the one that stays all rooms on the longest run of floors
+        return max((solid_run(c, [(s_ + i) % 6 for i in range(3)]) for s_ in range(6)), key=len)
+    runs, cur = [], []
+    for k in range(KMIN, KMAX + 1):
+        if solid_floor(c, k, half): cur.append(k)
+        else:
+            if cur: runs.append(cur)
+            cur = []
+    if cur: runs.append(cur)
+    return max(runs, key=len) if runs else []
+HS = []          # one per neighbourhood: dict(cell, k0, k1, half, A, zone)
+HS_AT = {}       # (cell, level) -> index in HS
+_hcand = [c for c in CELLS if c not in STAIRS and c not in EXITS and c not in VOIDS and c not in WARE_CELLS
+          and c not in STAIRS]
+for zi, aim in enumerate([(-32.0, 2.0), (32.0, -8.0)]):
+    if not _hcand: break
+    print('hs cands', sorted([(len(solid_run(c)), round(math.dist(CELLS[c], aim)), tuple(round(v) for v in CELLS[c])) for c in _hcand], key=lambda r: -r[0] * 6 + r[1])[:8], 'all complete runs', sorted([(len(complete_run(c)), tuple(round(v) for v in CELLS[c])) for c in CELLS if math.dist(CELLS[c], aim) < 20], reverse=True)[:6])
+    best = max(_hcand, key=lambda c: (len(solid_run(c)) * 6 - math.dist(CELLS[c], aim), -abs(CELLS[c][1])))
+    ks = solid_run(best)
+    if len(ks) < 3: continue
+    def front(s_): return sum(1 for k in ks for i in range(3) if _pub_out(best, (s_ + i) % 6, k))
+    def seamy(s_):          # outer walls of the half that a hallway can run along (another hexagon's room behind them)
+        n_ = 0
+        for k in ks:
+            for i in range(3):
+                t = (s0_ := (s_ + i) % 6); c2 = neighbour(best, t)
+                if c2 in CELLS and c2 not in STAIRS and P(c2, t + 3, k) and ttype(c2, t + 3, k) == 'room': n_ += 1
+        return n_
+    s0 = max(range(6), key=lambda s_: (len(solid_run(best, [(s_ + i) % 6 for i in range(3)])), min(front(s_), len(ks)) > 0, seamy(s_) + front(s_) * 0.3, -s_))
+    half = [(s0 + i) % 6 for i in range(3)]; ks = solid_run(best, half)
+    for k in ks:          # re-split the hexagon floor so the stair hall is the same half on every floor
+        strays = []
+        for u in [u for u in list(UNITS) if u[0] == best and u[2] == k]:
+            for c_, t in UNITS[u]:
+                UNIT_OF.pop((c_, t, k), None)
+                if c_ != best: strays.append((c_, t))
+            del UNITS[u]
+        rest = [t for t in ((s0 + 3 + i) % 6 for i in range(3)) if ttype(best, t, k) == 'room']
+        parts = (half + rest, []) if len(rest) < 3 else (half, rest)      # a scrap of the other half too small for a home joins the hall
+        for ui, ts in enumerate(parts):
+            if not ts: continue
+            UNITS[(best, ui, k)] = [(best, t) for t in ts]
+            for t in ts: UNIT_OF[(best, t, k)] = (best, ui, k)
+        for c_, t in strays:          # a neighbour's pocket that had joined this hexagon goes back to the half beside it
+            ui = 0 if ((t + 3) % 6 in half or (best, 1, k) not in UNITS) else 1
+            UNITS[(best, ui, k)].append((c_, t)); UNIT_OF[(c_, t, k)] = (best, ui, k)
+        HS_AT[(best, k)] = len(HS)
+    HS.append(dict(cell=best, k0=ks[0], k1=ks[-1], half=half, A=math.radians(30 + 60 * half[1]), zone=zi))
+    _hcand = [c for c in _hcand if math.dist(CELLS[c], CELLS[best]) > 4 * AP]
+HS_OF_ZONE = {h['zone']: h for h in HS}
+print('residents stairs', [(h['zone'], tuple(round(v) for v in CELLS[h['cell']]), h['k0'], h['k1']) for h in HS])
+# homes: two neighbourhoods on every level, west and east of the middle, each a compact block round its residents' stair;
+# everything else on the floor is trade and work, round and between them
+HOME_FRAC = float(os.environ.get('HOME_FRAC', '0.17'))
 HOME_AIM = {0: [(-34.0, 0.0), (30.0, -24.0)]}       # level 0: behind the tube, and south of the station
 HOME = set(); HOME_ZONE = {}
 for k in range(KMIN, KMAX + 1):
@@ -357,17 +430,54 @@ for k in range(KMIN, KMAX + 1):
     if not el: continue
     def upos(u): return (sum(tri_centroid(c, t)[0] for c, t in UNITS[u]) / len(UNITS[u]), sum(tri_centroid(c, t)[1] for c, t in UNITS[u]) / len(UNITS[u]))
     xm = max(abs(upos(u)[0]) for u in el)
-    seeds = HOME_AIM.get(k, [(-0.55 * xm, 0.0), (0.55 * xm, 0.0)])
+    seeds = list(HOME_AIM.get(k, [(-0.55 * xm, 0.0), (0.55 * xm, 0.0)]))
+    for zi_ in range(2):
+        if zi_ in HS_OF_ZONE: seeds[zi_] = CELLS[HS_OF_ZONE[zi_]['cell']]
     side = {u: min(range(2), key=lambda i: math.dist(upos(u), seeds[i])) for u in el}
+    elset = set(el)
+    def uadj(u):           # units sharing a wall with u (inside a hexagon, or across its outer wall): no street between
+        out = set()
+        for c, t in UNITS[u]:
+            for c2, t2 in ((c, (t + 1) % 6), (c, (t - 1) % 6), (neighbour(c, t), (t + 3) % 6)):
+                v = UNIT_OF.get((c2, t2, k))
+                if v and v != u and v in elset: out.add(v)
+        return out
+    def sadj(u):           # units across a seam (a shared outer wall between two hexagons) from u
+        out = set()
+        for c, t in UNITS[u]:
+            c2, t2 = neighbour(c, t), (t + 3) % 6
+            if c in STAIRS or c2 in STAIRS or c2 not in CELLS or not (P(c, t, k) and P(c2, t2, k)): continue
+            if ttype(c, t, k) != 'room' or ttype(c2, t2, k) != 'room': continue
+            v = UNIT_OF.get((c2, t2, k))
+            if v and v != u and v in elset: out.add(v)
+        return out
     for i in range(2):
-        mine = sorted([u for u in el if side[u] == i], key=lambda u: math.dist(upos(u), seeds[i]))
-        for u in mine[:max(2, round(HOME_FRAC * len(el)))]: HOME.add(u); HOME_ZONE[u] = (k, i)
+        quota = max(2, round(HOME_FRAC * len(el)))
+        h_ = HS_OF_ZONE.get(i)
+        if h_ and h_['k0'] <= k <= h_['k1']:
+            # the block grows outward from its stair hexagon, wall to wall, so the hallway can reach every home of it
+            start = [u for u in el if u[0] == h_['cell']]; got = []; seen = set(start)
+            pq = [(math.dist(upos(u), seeds[i]), u) for u in start]; heapq.heapify(pq)
+            while pq and len(got) < quota:
+                d_, u = heapq.heappop(pq)
+                if u in HOME: continue
+                got.append(u)
+                for v in uadj(u):
+                    if v not in seen: seen.add(v); heapq.heappush(pq, (math.dist(upos(v), seeds[i]), v))
+            if len(got) < quota:          # boxed in by streets: the rest of the block are the nearest units, on the street
+                got += sorted([u for u in el if side[u] == i and u not in HOME and u not in got], key=lambda u: math.dist(upos(u), seeds[i]))[:quota - len(got)]
+            mine = got
+        else:
+            mine = sorted([u for u in el if side[u] == i and u not in HOME], key=lambda u: math.dist(upos(u), seeds[i]))[:quota]
+        for u in mine: HOME.add(u); HOME_ZONE[u] = (k, i)
 print('homes', len(HOME))
 RC = 1.6                      # private stair radius at the centre of a compound hexagon
 COMP_AT = {}                  # (cell, level) -> compound index
 def rin(cell, k=None):
     if cell in STAIRS: return RH
-    return RC if (cell, k) in COMP_AT else 0.0
+    if (cell, k) in HS_AT: return RC
+    if (cell, k) in COMP_AT: return RC
+    return LOBBY.get((cell, k), 0.0) if 'LOBBY' in globals() else 0.0
 
 # ------------------------------------------------------------------ rooms, functions, and the door graph
 ROOMS = sorted({n for cell in CELLS for k in LEVELS_OF[cell] for t in range(6) for n in [node_of(cell, t, k)] if n and n[0] != 'S'})
@@ -379,7 +489,10 @@ def room_tiles(n):            # every (cell, t) of a unit, or of a bay
 def room_tris(n): return [t for c, t in room_tiles(n) if c == n[0]]      # the tiles in its home hexagon
 WET_F = {'living', 'dorm', 'food', 'shop', 'work', 'office', 'leisure', 'clinic', 'farm', 'warehouse', 'plant'}
 FUNC = {}
+WET_OVR = {}          # unit -> wet tile moved off a hallway (filled with the hallways)
+WET_R0 = set()        # (cell, level) floors where a hallway passes the hexagon's centre: bathrooms start 0.9 m out
 def wet_tile(n):
+    if n in WET_OVR: return WET_OVR[n]
     # the tile that holds the unit's bathroom: an end of its arc, in the corner at the hexagon's centre, back to back with
     # the bathroom of the other unit of the hexagon floor so the two share one riser
     ts = room_tris(n); s_ = set(ts)
@@ -446,7 +559,7 @@ def bays(n):
     return out
 def is_wet_bay(b, n): return has_wet(n) and len(room_tris(b)) == 1 and room_tris(b)[0] == wet_tile(n)
 SQFT_TILE = 0.4330127 * R * R * 10.7639
-def tiles_sqft(n): return len(room_tiles(n)) * SQFT_TILE
+def tiles_sqft(n): return len(room_tiles(n)) * SQFT_TILE - CORR_LOSS.get(n, 0.0)
 def room_centroid(cell, r, k):
     pts = [tri_centroid(c, t) for c, t in room_tiles((cell, r, k))]
     return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts), ZF(k))
@@ -645,6 +758,138 @@ for n in ROOMS:
 COMMERCIAL = ('food', 'shop', 'clinic', 'leisure')
 WIDE = COMMERCIAL + ('warehouse',)
 
+# residents' halls: on every floor its stair serves, a neighbourhood gets its stair hall (the half of the stair hexagon)
+# and an interstitial hallway: a corridor 1.4 m wide that runs in the seams between hexagon buildings (on the shared outer
+# walls, half from each side), from the stair hall to every home of the block. Homes open onto the hallway (or the
+# street), never through another home or a business. The hallway is part of the hall: one node of the door graph.
+HALLS = set(); HALL_ZONE = {}
+HALLWAY = {}          # (level, zone) -> list of seam segments (pa, pb)
+HW_HOMES = {}         # home -> (stair-hall unit, the seam segment it opens from)
+HW_W = 1.4
+HW_DBG = []
+def _vk(p): return (round(p[0], 1), round(p[1], 1))
+def _unit_adj(k):
+    g = defaultdict(set)
+    for cell in CELLS:
+        if k not in LEVELS_OF[cell]: continue
+        for key, A_, B_, p, q in edges_at(cell, k):
+            na = node_of(A_[0], A_[1], k) if A_ else None; nb = node_of(B_[0], B_[1], k) if B_ else None
+            if na and nb and na != nb: g[na].add(nb); g[nb].add(na)
+    return g
+SPLITS = {}           # (cell, level) -> d: a whole hexagon of two homes split along the diameter through vertices d, d+3
+LOBBY = {}            # (cell, level) -> radius of a hallway lobby at the hexagon's centre
+RL = 1.8
+def _seams(k):
+    out = []          # (key a, key b, pa, pb, unit a, unit b, kind)
+    for cell in CELLS:
+        if k not in LEVELS_OF[cell] or cell in STAIRS: continue
+        c = CELLS[cell]
+        for t in range(6):         # seams: the shared outer wall of two hexagons
+            n2 = neighbour(cell, t)
+            if n2 not in CELLS or n2 in STAIRS or not (P(cell, t, k) and P(n2, t + 3, k)) or n2 < cell: continue
+            if ttype(cell, t, k) != 'room' or ttype(n2, t + 3, k) != 'room': continue
+            a, b = UNIT_OF.get((cell, t, k)), UNIT_OF.get((n2, (t + 3) % 6, k))
+            if not a or not b or a == b or any(u in COMP_ROOM or u in SPECIAL or u in WAREHOUSE for u in (a, b)): continue
+            out.append((_vk(hv(c, t)), _vk(hv(c, t + 1)), hv(c, t), hv(c, t + 1), a, b, 'seam'))
+        if (cell, k) in HS_AT or (cell, k) in COMP_AT: continue
+        us = sorted({UNIT_OF.get((cell, t, k)) for t in range(6)} - {None}, key=str)
+        whole = (all(ttype(cell, t, k) == 'room' for t in range(6)) and len(us) == 2 and all(u[0] == cell and len(UNITS[u]) == 3 for u in us)
+                 and all(FUNC.get(u) == 'living' for u in us))
+        for t in range(6):         # spokes: centre to vertex t, between tiles t-1 and t
+            if whole:              # a hexagon of two homes can be split along any diameter: the hallway picks one
+                out.append((('c', cell, t % 3), _vk(hv(c, t)), c, hv(c, t), us[0], us[1], ('dspoke', cell, t)))
+                continue
+            if ttype(cell, t - 1, k) != 'room' or ttype(cell, t, k) != 'room': continue
+            a, b = UNIT_OF.get((cell, (t - 1) % 6, k)), UNIT_OF.get((cell, t, k))
+            if not a or not b or a == b or any(u in COMP_ROOM or u in SPECIAL or u in WAREHOUSE for u in (a, b)): continue
+            out.append((('c', cell), _vk(hv(c, t)), c, hv(c, t), a, b, ('spoke', cell, t)))
+    return out
+for k in range(KMIN, KMAX + 1):
+    seams = None; banned = set()
+    for h in HS:
+        if not (h['k0'] <= k <= h['k1']): continue
+        hall_u = (h['cell'], 0, k)
+        if hall_u not in HOME: continue
+        HALLS.add(hall_u); HALL_ZONE[hall_u] = (k, h['zone']); FUNC[hall_u] = 'hall'; HOME.discard(hall_u)
+        seams = seams if seams is not None else _seams(k)
+        block = {u for u in HOME if HOME_ZONE.get(u) == (k, h['zone'])}
+        inc = defaultdict(list)
+        for i, sm in enumerate(seams): inc[sm[0]].append(i); inc[sm[1]].append(i)
+        chosen = set(); served = {}
+        def ok_seg(i):
+            sm = seams[i]; kd = sm[6]
+            if i in banned: return False
+            if kd != 'seam' and kd[0] == 'dspoke' and not (sm[4] in block and sm[5] in block): return False
+            return True
+        def take(i):
+            chosen.add(i); sm = seams[i]
+            for u in (sm[4], sm[5]):
+                if u in block and u not in served: served[u] = i
+            if sm[6] != 'seam' and sm[6][0] == 'dspoke':          # the hexagon's diameter is now fixed
+                _, cell, t = sm[6]
+                for j, sm2 in enumerate(seams):
+                    if sm2[6] != 'seam' and sm2[6][0] == 'dspoke' and sm2[6][1] == cell and sm2[6][2] % 3 != t % 3: banned.add(j)
+        c0 = CELLS[h['cell']]; src = {_vk(hv(c0, h['half'][0] + i)) for i in range(4)}     # the corners of the stair hall
+        while True:
+            todo = {u for u in block if u not in served}
+            if not todo: break
+            dist = {}; prev = {}; pq = []
+            for v in src | {sm[0] for i in chosen for sm in [seams[i]]} | {sm[1] for i in chosen for sm in [seams[i]]}:
+                dist[v] = 0.0; heapq.heappush(pq, (0.0, str(v), v))
+            hit = None
+            while pq:
+                d_, _, v = heapq.heappop(pq)
+                if d_ > dist.get(v, 1e9): continue
+                cand = [i for i in inc[v] if i not in chosen and ok_seg(i) and (seams[i][4] in todo or seams[i][5] in todo)]
+                if cand: hit = (v, cand[0]); break
+                for i in inc[v]:
+                    if i in chosen or not ok_seg(i): continue
+                    sm = seams[i]; w_ = (1.0 if (sm[4] in block or sm[5] in block) else 1.8) * (1.0 if sm[6] == 'seam' else 0.6)
+                    u_ = sm[1] if sm[0] == v else sm[0]
+                    if d_ + w_ < dist.get(u_, 1e9): dist[u_] = d_ + w_; prev[u_] = (v, i); heapq.heappush(pq, (d_ + w_, str(u_), u_))
+            if not hit: break
+            v, i = hit; take(i)
+            while v in prev: v, j = prev[v]; take(j)
+        HALLWAY[(k, h['zone'])] = [(seams[i][2], seams[i][3]) for i in sorted(chosen)]
+        for i in chosen:
+            kd = seams[i][6]
+            if kd == 'seam': continue
+            LOBBY[(kd[1], k)] = RL
+            if kd[0] == 'dspoke': SPLITS.setdefault((kd[1], k), kd[2] % 3)
+        _un = [u for u in block if u not in served]
+        HW_DBG.append((k, h['zone'], len(block), len(served), len(_un)))
+        for u, i in served.items(): HW_HOMES[u] = (hall_u, seams[i])
+# a hexagon the hallway crosses is split along its diameter, its two homes either side; bathrooms in every lobby
+# hexagon move to the middle tile of their home, away from the hallway
+for (cell, k), d in SPLITS.items():
+    halves = ([(d + i) % 6 for i in range(3)], [(d + 3 + i) % 6 for i in range(3)])
+    for ui, ts in enumerate(halves):
+        u = (cell, ui, k); UNITS[u] = [(cell, t) for t in ts]
+        for t in ts: UNIT_OF[(cell, t, k)] = u
+for (cell, k) in LOBBY:
+    lob_sp = {tt for (k_, z_), l in HALLWAY.items() if k_ == k for a, b in l for tt in range(6) if math.dist(a, CELLS[cell]) < 0.1 and math.dist(b, hv(CELLS[cell], tt)) < 0.1}
+    for u in {UNIT_OF.get((cell, t, k)) for t in range(6)} - {None}:
+        ts = [t for c3, t in UNITS[u] if c3 == cell]
+        free = [t for t in ts if t not in lob_sp and (t + 1) % 6 not in lob_sp]
+        if free: WET_OVR[u] = free[len(free) // 2]
+# the hallway as floor: the seams buffered 0.7 m each side, kept inside the room tiles of the floor
+CORR_LOSS = defaultdict(float)
+for k in range(KMIN, KMAX + 1):
+    segs = [sg for (k_, z_), l in HALLWAY.items() if k_ == k for sg in l]
+    if not segs: continue
+    rooms_k = sunion([SPoly(tri_pts(c, t)) for c in CELLS if k in LEVELS_OF[c] for t in range(6) if ttype(c, t, k) == 'room'])
+    lobs = [SPoly([(CELLS[c][0] + (hv(CELLS[c], t)[0] - CELLS[c][0]) * r_ / R, CELLS[c][1] + (hv(CELLS[c], t)[1] - CELLS[c][1]) * r_ / R) for t in range(6)])
+            for (c, k_), r_ in LOBBY.items() if k_ == k]
+    poly = sunion([sunion([SLine(sg) for sg in segs]).buffer(HW_W / 2, cap_style=2, join_style=2)] + lobs).intersection(rooms_k).buffer(0)
+    CORR[lvtag(k)] = poly
+    for c in CELLS:
+        if k not in LEVELS_OF[c]: continue
+        for t in range(6):
+            u = UNIT_OF.get((c, t, k))
+            if u: CORR_LOSS[u] += SPoly(tri_pts(c, t)).intersection(poly).area * 10.7639
+print('hw dbg', HW_DBG); print('residents halls', len(HALLS), 'stair halls;', sum(len(v) for v in HALLWAY.values()), 'seams of hallway; homes on it', len(HW_HOMES), 'of', len(HOME))
+
+
 NODES = ROOMS + STREETS + ['PLATFORM']
 EDGES = []    # (a, b, kind, data, forced)
 DROPPED = []  # compound walls left without a door
@@ -688,6 +933,32 @@ for cell in CELLS:
             if k < COMPOUNDS[ci]['k1'] and here:
                 there = sorted({n for t in range(6) for n in [node_of(cell, t, k + 1)] if n in COMP_ROOM and tri_in_sector(t, A_, LAND_PRIV)}, key=str)
                 if there: EDGES.append((here[0], there[0], 'cstair', (cell, k, k + 1), True))
+for u, (hu, sg) in HW_HOMES.items():
+    EDGES.append((u, hu, 'hallway', (sg, u[2]), True))
+_own = set(HW_HOMES)
+for e in EDGES:
+    for a, b in ((e[0], e[1]), (e[1], e[0])):
+        if a in HOME and (b[0] == 'S' or b in HALLS) and e[2] in ('front', 'door'): _own.add(a)
+_pair = set(); _kept = []
+for e in EDGES:
+    a, b, kind = e[0], e[1], e[2]
+    if kind == 'door' and (a in HALLS or b in HALLS):
+        h_, o_ = (a, b) if a in HALLS else (b, a)
+        if o_ in HALLS or (o_ in HOME and HOME_ZONE[o_][1] == HALL_ZONE[h_][1]):
+            if frozenset((a, b)) not in _pair: _pair.add(frozenset((a, b))); e = e[:4] + (True,)
+            else: continue
+    elif kind == 'front' and (a in HALLS or b in HALLS):
+        h_ = a if a in HALLS else b
+        if ('front', h_) not in _pair: _pair.add(('front', h_)); e = e[:4] + (True,)
+    elif kind == 'door' and ((a in HOME and a in _own) or (b in HOME and b in _own)):
+        continue          # a home with its own way in has no door into its neighbours
+    _kept.append(e)
+EDGES[:] = _kept
+for h in HS:
+    for k in range(h['k0'], h['k1']):
+        a_, b_ = (h['cell'], 0, k), (h['cell'], 0, k + 1)
+        if a_ in HALLS and b_ in HALLS: EDGES.append((a_, b_, 'hstair', (h['cell'], k, k + 1), True))
+print('homes with their own door (street or hall)', len(_own), 'of', len(HOME))
 LIFTS = []
 for c in sorted(WARE_CELLS):
     b0 = None
@@ -770,9 +1041,9 @@ MAXH = int(os.environ.get('MAXH', '3'))
 ALLEYS = set(); LADDERS = []; EXEMPT = set()
 POT = defaultdict(list)
 for e in EDGES:
-    if e[2] in ('open', 'door', 'front'): POT[e[0]].append((e[1], e)); POT[e[1]].append((e[0], e))
-def is_public(n): return n == 'PLATFORM' or n[0] == 'S' or n in ALLEYS
-def carvable(n): return n != 'PLATFORM' and n[0] != 'S' and n not in COMP_ROOM and n not in SPECIAL and n not in ALLEYS and n not in WAREHOUSE
+    if e[2] in ('open', 'door', 'front', 'hallway'): POT[e[0]].append((e[1], e)); POT[e[1]].append((e[0], e))
+def is_public(n): return n == 'PLATFORM' or n[0] == 'S' or n in ALLEYS or n in HALLS
+def carvable(n): return n != 'PLATFORM' and n[0] != 'S' and n not in COMP_ROOM and n not in SPECIAL and n not in ALLEYS and n not in WAREHOUSE and n not in HALLS
 def add_edge(e):
     CHOSEN.append(e); ra, rb = find(e[0]), find(e[1])
     if ra != rb: parent[ra] = rb
@@ -869,6 +1140,7 @@ for h, us in sorted(hex_floors().items()):
             for v, e in POT[u]:
                 if v in us and pub_edges(v): add_edge(e); break
     ENTR[h] = len(keys)
+print('one-entrance buildings', [(h, [FUNC.get(u) for u in hex_floors()[h]]) for h, v in ENTR.items() if v < 2])
 print('buildings', len(ENTR), 'with two entrances', sum(1 for v in ENTR.values() if v >= 2), 'double doors', len(DOUBLE), 'alleys now', len(ALLEYS))
 print('warehouse units not warehouse:', [(u, FUNC[u]) for u in WAREHOUSE if FUNC[u] != 'warehouse']); print('alleys', len(ALLEYS), 'back stairs', len(LADDERS), 'exempt', len(EXEMPT), 'still cut off', len([n for n in unreachable()]))
 comp = defaultdict(int)
@@ -886,12 +1158,13 @@ for e in CHOSEN:
 # ------------------------------------------------------------------ build the modules
 def well_r(cell, k):
     if cell in STAIR_SPANS and STAIR_SPANS[cell][0] < k <= STAIR_SPANS[cell][1]: return RH
+    if (cell, k) in HS_AT: return RC if k > HS[HS_AT[(cell, k)]]['k0'] else 0.0
     ci = COMP_AT.get((cell, k))
     return RC if ci is not None and k > COMPOUNDS[ci]['k0'] else 0.0
 def in_well(cell, k): return well_r(cell, k) > 0
 def L(k): return lvtag(k)
 FLOORMAT = {'living': 'FloorLiving', 'food': 'FloorFood', 'shop': 'FloorShop', 'work': 'FloorWork', 'office': 'FloorWork',
-            'server': 'FloorWork', 'clinic': 'FloorClinic', 'dorm': 'FloorDorm', 'farm': 'FloorFarm', 'plant': 'FloorPlant', 'leisure': 'FloorLeisure', 'alley': 'Alley', 'storage': 'FloorStore', 'warehouse': 'FloorWare'}
+            'server': 'FloorWork', 'clinic': 'FloorClinic', 'dorm': 'FloorDorm', 'farm': 'FloorFarm', 'plant': 'FloorPlant', 'leisure': 'FloorLeisure', 'alley': 'Alley', 'hall': 'FloorHall', 'storage': 'FloorStore', 'warehouse': 'FloorWare'}
 LADDER_TOP = {}
 SL = 1.3 / AP      # back stairs run along the outer edge of a triangle, in a strip 1.3 m deep
 def strip_pts(cell, t):
@@ -947,7 +1220,7 @@ for cell in CELLS:
             if Lw < 0.3: continue
             op = OPEN.get((key, k))
             if ta == 'room' and tb == 'room':
-                if na == nb or (na in ALLEYS and nb in ALLEYS) or merged(na, nb): continue
+                if na == nb or (na in ALLEYS and nb in ALLEYS) or (na in HALLS and nb in HALLS) or merged(na, nb): continue
                 ops = ([(Lw / 3, 1.0, 0.0, 99.0), (2 * Lw / 3, 1.0, 0.0, 99.0)] if (key, k) in DOUBLE else [DOOR(Lw)]) if op else []
                 owall(L(k), 'wall', 'Wall', p, q, z, SH - SLAB, ops, IW)
             elif 'room' in (ta, tb):
@@ -1112,6 +1385,52 @@ for ci, cp in enumerate(COMPOUNDS):     # private stairs: tighter, only inside t
             a, b = hv((cx, cy), t), hv((cx, cy), t + 1); f_ = (RC + 0.12) / R
             owall(L(k), 'stairwell', 'Wall', (cx + (a[0] - cx) * f_, cy + (a[1] - cy) * f_), (cx + (b[0] - cx) * f_, cy + (b[1] - cy) * f_), ZF(k), SH, (), 0.15)
     prism(L(cp['k0']), 'stairs', 'PrivStairs', [(cx + 0.24 * math.cos(math.radians(60 * t)), cy + 0.24 * math.sin(math.radians(60 * t))) for t in range(6)], ZF(cp['k0']), ZF(cp['k1']) + 1.1)
+# the hallways: a floor finish, a wall down each side, a door to each home on it, an opening into the stair hall
+HW_DOORS = []
+for k in range(KMIN, KMAX + 1):
+    poly = CORR.get(lvtag(k))
+    if poly is None or poly.is_empty: continue
+    z = ZF(k)
+    tiles_k = [(SPoly(tri_pts(c, t)), UNIT_OF.get((c, t, k)) if ttype(c, t, k) == 'room' else None) for c in CELLS if k in LEVELS_OF[c] for t in range(6) if P(c, t, k)]
+    def unit_at(q):
+        pt = SPoint(q)
+        for pg, u in tiles_k:
+            if pg.contains(pt): return u
+        return None
+    pieces = []
+    for pg in (getattr(poly, 'geoms', None) or [poly]):
+        if pg.geom_type != 'Polygon': continue
+        prism(L(k), 'floor', 'FloorHall', list(pg.exterior.coords)[:-1], z + 0.005, z + 0.03, col=False)
+        for ring in [pg.exterior] + list(pg.interiors):
+            cs = list(ring.coords)
+            for a, b in zip(cs, cs[1:]):
+                Lw = math.dist(a, b)
+                if Lw < 0.25: continue
+                m_ = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); nx, ny = -(b[1] - a[1]) / Lw * 0.3, (b[0] - a[0]) / Lw * 0.3
+                q1, q2 = (m_[0] + nx, m_[1] + ny), (m_[0] - nx, m_[1] - ny)
+                out = q2 if poly.contains(SPoint(q1)) else q1
+                pieces.append((a, b, Lw, unit_at(out)))
+    door_at = {}
+    for i, (a, b, Lw, u) in enumerate(pieces):
+        if u is None: continue
+        if (u in HALLS or u in HW_HOMES) and Lw > 1.3 and (u not in door_at or Lw > pieces[door_at[u]][2]): door_at[u] = i
+    for i, (a, b, Lw, u) in enumerate(pieces):
+        if u is None: continue          # the street side: the outer wall is already there
+        ops = []
+        if door_at.get(u) == i:
+            ops = [(Lw / 2, min(2.0, Lw - 0.4), 0.0, 99.0)] if u in HALLS else [DOOR(Lw, 0.9)]
+            HW_DOORS.append(dict(k=k, x=round((a[0] + b[0]) / 2, 2), y=round((a[1] + b[1]) / 2, 2), to='hall' if u in HALLS else 'home'))
+        owall(L(k), 'hallwall', 'Wall', a, b, z, SH - SLAB, ops, IW)
+print('hallway doors', len(HW_DOORS), 'homes on the hallway', len(HW_HOMES))
+for h in HS:     # residents' stairs: a tight spiral landing in the stair hall, walled off from the homes on the other side
+    cx, cy = CELLS[h['cell']]
+    flights(cx, cy, h['k0'], h['k1'], h['A'], HALL_F, 0.25, RC - 0.12, 18, 'HallStairs', RC, h['cell'], lambda ty: ty == 'room', 0.18)
+    prism(L(h['k0']), 'stairs', 'HallStairs', [(cx + 0.24 * math.cos(math.radians(60 * t)), cy + 0.24 * math.sin(math.radians(60 * t))) for t in range(6)], ZF(h['k0']), ZF(h['k1']) + 1.1)
+    for k in range(h['k0'], h['k1'] + 1):
+        for t in range(6):
+            if t in h['half']: continue
+            a, b = hv((cx, cy), t), hv((cx, cy), t + 1); f_ = (RC + 0.12) / R
+            owall(L(k), 'stairwell', 'Wall', (cx + (a[0] - cx) * f_, cy + (a[1] - cy) * f_), (cx + (b[0] - cx) * f_, cy + (b[1] - cy) * f_), ZF(k), SH, (), 0.15)
 for cell, (k0, k1) in STAIR_SPANS.items():
     cx, cy = CELLS[cell]; A_s = LAND_A[cell]
     flights(cx, cy, k0, k1, A_s, LAND_PUB, 0.35, RH - 0.15, 20, 'Stairs', RH, cell, walkable)
@@ -1249,6 +1568,7 @@ def plant_floor(n0, what, ci):
         need = LEFT[ci]['scrub'] if what == 'CO2 scrubbers' else LEFT[ci]['stack'] if what == 'electrolysers, O2 tanks' else 0
     spare = []
     arr = plant_array(cell, k, units, L_, D_, need=need)
+    if need and len(arr) < need: arr = plant_array(cell, k, units, L_, D_, gap=0.6, need=need)        # a tight plant room: narrower aisles
     if kit is not None:
         arr = arr[:need]
         if what == 'electrolysers, O2 tanks' and not kit['tanks'] and arr:       # the LOX tank closes the end of the row
@@ -1294,7 +1614,7 @@ def plant_floor(n0, what, ci):
         prism(L(k), 'prop', 'Pipes', [(q0[0] + nx, q0[1] + ny), (q1[0] + nx, q1[1] + ny), (q1[0] - nx, q1[1] - ny), (q0[0] - nx, q0[1] - ny)], z + 2.75, z + 2.95, col=False)
 for n0 in ROOMS:
     f = FUNC[n0]
-    if f == 'alley': continue
+    if f in ('alley', 'hall'): continue
     ci = COMP_ROOM.get(n0); what = floor_what(n0); bunked = bunk_plan(n0)[0] if f == 'dorm' else []
     if f == 'plant':
         if (n0[0], n0[2]) not in PLANT_DONE: PLANT_DONE.add((n0[0], n0[2])); plant_floor(n0, what, ci)
@@ -1495,7 +1815,7 @@ def empty(name, x, y, z, level, kind, **props):
 USED = set(SPECIAL)
 PLAT_ROOT = find('PLATFORM')
 def room_near(x, y, k, func=None, public=None, comp=False):
-    pool = [n for n in ROOMS if n[2] == k and n not in USED and n[0] not in STAIRS and find(n) == PLAT_ROOT and (comp or n not in COMP_ROOM) and FUNC[n] != 'alley'
+    pool = [n for n in ROOMS if n[2] == k and n not in USED and n[0] not in STAIRS and find(n) == PLAT_ROOT and (comp or n not in COMP_ROOM) and FUNC[n] not in ('alley', 'hall')
             and (func is None or FUNC[n] in func) and (public is None or bool(PUBLIC_ADJ[n]) == public)]
     return min(pool, key=lambda n: (node_pos(n)[0] - x) ** 2 + (node_pos(n)[1] - y) ** 2)
 def street_near(x, y, k, plaza=None):
@@ -1760,6 +2080,10 @@ stats['unit_sizes'] = dict(sorted(Counter(len(room_tiles(n)) for n in ROOMS).ite
 _hs = [tiles_sqft(n) / household(n) for n in ROOMS if FUNC[n] == 'living']; _ds = [tiles_sqft(n) / beds(n) for n in ROOMS if FUNC[n] == 'dorm']
 stats['sqft_per_person'] = dict(homes=[round(min(_hs)), round(sum(_hs) / len(_hs)), round(max(_hs))], dorms=[round(min(_ds)), round(sum(_ds) / len(_ds)), round(max(_ds))])
 stats['smallest_unit_tiles'] = min(len(room_tiles(n)) for n in ROOMS); stats['street_nooks'] = len(NOOK)
+_hn = {n for e in CHOSEN for a_, b_ in ((e[0], e[1]), (e[1], e[0])) if a_ in ROOMS and FUNC.get(a_) == 'living' and b_ in HALLS}
+_on = {n for e in CHOSEN for a_, b_ in ((e[0], e[1]), (e[1], e[0])) if a_ in ROOMS and FUNC.get(a_) == 'living' and (b_ in HALLS or b_[0] == 'S' or b_ in ALLEYS) for n in [a_]}
+_hn = {n for e in CHOSEN for a_, b_ in ((e[0], e[1]), (e[1], e[0])) if a_ in ROOMS and FUNC.get(a_) == 'living' and b_ in HALLS for n in [a_]}
+stats['halls'] = len(HALLS); stats['hallway_seams'] = sum(len(v) for v in HALLWAY.values()); stats['homes_on_hallway'] = len(HW_HOMES); stats['homes_on_hall'] = len(_hn); stats['homes_own_door'] = len(_on); stats['residents_stairs'] = [(h['k0'], h['k1']) for h in HS]
 stats['bathrooms'] = len(WET); stats['bathroom_tiers'] = dict(_C(w['tier'] for w in WET)); stats['hand_basins'] = len(BASINS); stats['utility_sinks'] = len(SINKS); stats['buildings'] = len(ENTR); stats['buildings_two_entrances'] = sum(1 for v in ENTR.values() if v >= 2); stats['compounds_two_street_doors'] = sum(1 for cp in COMPOUNDS if cp.get('entrance2')); stats['plazas'] = len(PLAZA_LIST); stats['home_zones'] = len(set(HOME_ZONE.values()))
 stats['units'] = len(ROOMS); stats['premises'] = len(MERGED_UNITS); stats['merged_units'] = sum(1 for u, c in MERGED_UNITS.items() if c > 1); stats['rooms_in_merged_units'] = sum(c for c in MERGED_UNITS.values() if c > 1)
 stats['compound_types'] = dict(Counter(cp['type'] for cp in COMPOUNDS))
@@ -1834,6 +2158,12 @@ mapdata = dict(
     gates=[list(g) for g in GATES], gate_names=[[a, b, n] for a, b, n in GATE_SPANS], platform=list(PLAT), tube_hw=TUBE_HW, tube_len=TY, tube_axis='ns',
     named=[dict(name=nm, k=n[2], x=room_centroid(*n)[0], y=room_centroid(*n)[1]) for n, nm in NAMED.items()],
     bathrooms=WET, basins=BASINS, sinks=SINKS,
+    hallways=[dict(k=k_, zone=z_, seams=[[[round(v, 2) for v in a], [round(v, 2) for v in b]] for a, b in l]) for (k_, z_), l in sorted(HALLWAY.items())],
+    hallway_doors=HW_DOORS,
+    hall_lobbies=[dict(k=k_, x=round(CELLS[c][0], 2), y=round(CELLS[c][1], 2), r=r_) for (c, k_), r_ in sorted(LOBBY.items())],
+    hall_homes=[dict(k=u[2], zone=HOME_ZONE[u][1], x=round(room_centroid(*u)[0], 2), y=round(room_centroid(*u)[1], 2)) for u in sorted(HW_HOMES, key=str) if FUNC.get(u) == 'living'],
+    halls=[dict(k=n[2], zone=HALL_ZONE[n][1], x=round(room_centroid(*n)[0], 2), y=round(room_centroid(*n)[1], 2), tiles=len(room_tiles(n))) for n in sorted(HALLS, key=str)],
+    home_stairs=[dict(zone=h['zone'], x=round(CELLS[h['cell']][0], 2), y=round(CELLS[h['cell']][1], 2), k0=h['k0'], k1=h['k1'], landing_deg=round(math.degrees(h['A']))) for h in HS],
     bathroom_tiers=dict(BWS='basin + WC + shower', BW='basin + WC', B='hand basin on a wall (not a room)', SINK='utility sink in an open corner (not a bathroom)'),
     dock=dict(x0=DOCK[0], x1=DOCK[1], y0=DOCK[2], y1=DOCK[3], doors=[list(d_) for d_ in DOCK_DOORS],
               warehouses=[dict(x=CELLS[c][0], y=CELLS[c][1]) for c in sorted(WARE_CELLS)], lifts=[dict(x=x_, y=y_, k0=-1, k1=0) for c, x_, y_, u_, l_ in LIFTS]),
@@ -1860,7 +2190,7 @@ for cell in CELLS:
             if ty is None: continue
             n = UNIT_OF.get((cell, t, k)); n = n if n in _uid else None
             _tl.append(dict(k=k, cell=list(cell), t=t, kind=ty, unit=_uid.get(n), use=FUNC.get(n) if n else ty,
-                            zone=HOME_ZONE[n][1] if n in HOME_ZONE else None, people=household(n) if n and FUNC.get(n) == 'living' else 0,
+                            zone=HOME_ZONE[n][1] if n in HOME_ZONE else HALL_ZONE[n][1] if n in HALL_ZONE else None, people=household(n) if n and FUNC.get(n) == 'living' else 0,
                             pts=[[round(a, 3), round(b, 3)] for a, b in tri_pts(cell, t)]))
 json.dump(dict(tiles=_tl, R=R), open(os.path.join(OUT, 'tiles.json'), 'w'))
 print('tiles.json', len(_tl))

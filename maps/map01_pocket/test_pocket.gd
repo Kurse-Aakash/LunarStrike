@@ -1,5 +1,5 @@
 ## Self-test for the pocket city: the level imports with its colliders, the player starts on the platform
-## beside the rails and stays on it, and can walk up a spiral stair and a compound's private stair.
+## beside the rails and stays on it, and can walk up a spiral stair, a compound's private stair and a residents' stair.
 ## Run:  godot --headless --path <project> -s res://maps/map01_pocket/test_pocket.gd
 extends SceneTree
 
@@ -110,5 +110,15 @@ func run() -> void:
 	await physics(20)
 	var gain2 := await climb(p, cc, 1.0, 5.0)
 	check(gain2 > 2.5, "climbs compound C%d's private stair (%.2f m in 5 s)" % [comp["id"], gain2])
+	# the residents' stair of Homes West, from its stair hall at level 0
+	var hs: Dictionary = data["home_stairs"][0]
+	var hc := Vector3(hs["x"], 0.0, -hs["y"])
+	var lh := deg_to_rad(float(hs["landing_deg"]) + 30.0)
+	p.global_position = hc + Vector3(1.0 * cos(lh), 0.05, -1.0 * sin(lh))
+	p.velocity = Vector3.ZERO
+	await physics(20)
+	var gain3 := await climb(p, hc, 1.0, 5.0)
+	check(gain3 > 2.5, "climbs the Homes West residents' stair (%.2f m in 5 s)" % gain3)
+	check(data["hall_homes"].size() > 80, "%d homes open onto a residents' hallway" % data["hall_homes"].size())
 	printerr("%d failures" % fails)
 	quit(1 if fails else 0)

@@ -69,7 +69,7 @@ def legend(d, x, y, cols=1, colw=760, rowh=40, fs=25):
     d.text((x, y), 'Legend', font=f(34, True), fill='#111'); y += 52
     rows = [('box', '#e7a46a', 'Restaurant'), ('box', '#a7c98c', 'Shop'), ('box', '#9db2c8', 'Workshop / office'), ('box', '#c3aee6', 'Bar, bathhouse, card hall, brothel'),
             ('box', '#5fb39b', 'Farm (vats, racks)'), ('box', '#c7bd5a', 'Utility plant (air, water, heat)'), ('box', '#e9eef2', 'Clinic'),
-            ('box', '#a9746e', 'Warehouse / bulk store'), ('box', '#9ec9cf', 'BWS bathroom: basin, WC, shower'), ('box', '#cfe6e2', 'BW toilet: basin, WC (B: hand basin outside)'), ('box', '#97a2a8', 'Utility sink, open corner (not a bathroom)'), ('box', '#e2d3b8', 'Home (3+ tiles)'), ('box', '#d4a5c9', 'Staff dorm (bunks)'), ('box', '#a89f91', 'Low storage (under 2.4 m headroom)'),
+            ('box', '#a9746e', 'Warehouse / bulk store'), ('box', '#9ec9cf', 'BWS bathroom: basin, WC, shower'), ('box', '#cfe6e2', 'BW toilet: basin, WC (B: hand basin outside)'), ('box', '#97a2a8', 'Utility sink, open corner (not a bathroom)'), ('box', '#e2d3b8', 'Home (3+ tiles)'), ('box', '#c9b48f', "Residents' hall and hallway (homes only)"), ('box', '#6f5aa8', "Residents' stair (HW, HE)"), ('box', '#d4a5c9', 'Staff dorm (bunks)'), ('box', '#a89f91', 'Low storage (under 2.4 m headroom)'),
             ('box', '#6d6a66', 'Street (covered)'), ('box', '#7b6a55', 'Alley (covered passage)'), ('box', '#d8cd9c', 'Plaza'),
             ('box', '#9c978d', 'Roof of a lower stack'), ('box', '#4c4a46', 'Open below / the liner'), ('lin', LC, 'Liner: inner face at waist height'), ('lind', '#f4c430', 'Liner at the floor (dashed yellow)'), ('lind', '#8fd3ff', 'Liner at the ceiling (dashed blue)'),
             ('disc', '#e39a3b', 'Public spiral stair (S#)'), ('box', '#c77a2a', 'Stair landing (flush with the floor)'), ('hex', CT, 'Compound C#: one business, 2-4 floors'), ('pdisc', '#a8571c', 'Private stair inside a compound'),
@@ -241,6 +241,12 @@ def level_page(k):
             halo_text(d, (cx + 62, cy - 18), lab, f(34, True), anchor='lm', fill='#7a4a08', w=5)
             halo_text(d, (cx + 62, cy + 16), sub, f(22, True), anchor='lm', fill='#7a4a08', w=4)
             boxes.add((cx - 55, cy - 55, cx + 66 + max(d.textlength(lab, font=f(34, True)), d.textlength(sub, font=f(22, True))), cy + 34))
+    for hs in D.get('home_stairs', []):        # the residents' stairs of the two neighbourhoods
+        if hs['k0'] <= k <= hs['k1']:
+            cx, cy = P(hs['x'], hs['y']); lab = 'HW' if hs['zone'] == 0 else 'HE'
+            halo_text(d, (cx + 34, cy - 14), lab, f(30, True), anchor='lm', fill='#4b3a86', w=5)
+            halo_text(d, (cx + 34, cy + 16), "residents", f(20, True), anchor='lm', fill='#4b3a86', w=4)
+            boxes.add((cx - 30, cy - 34, cx + 140, cy + 30))
     # named rooms
     for nr in D.get('named', []):
         if nr['k'] != k: continue
@@ -388,6 +394,8 @@ def level_page(k):
     if pz: d.text((x, y + 4), 'Plazas: ' + ' and '.join(pz), font=f(26, True), fill='#222'); y += 38
     st = [m for m in D['marks'] if m['kind'] == 'staff' and lvl_of_mark(m) == k]
     wt = [w for w in D.get('bathrooms', []) if w['k'] == k]; nb_ = sum(1 for w in D.get('basins', []) if w['k'] == k); ns_ = sum(1 for w in D.get('sinks', []) if w['k'] == k)
+    hh = [u for u in D.get('halls', []) if u['k'] == k]
+    d.text((x, y + 4), f"Residents' halls: {len(hh)}, homes on the hallway: {sum(1 for u in D.get('hall_homes', []) if u['k'] == k)}", font=f(26, True), fill='#222'); y += 38
     d.text((x, y + 4), f"Wet corners: {sum(1 for w in wt if w.get('tier') == 'BWS')} BWS, {sum(1 for w in wt if w.get('tier') == 'BW')} BW, {ns_} sinks, {nb_} hand basins", font=f(26, True), fill='#222'); y += 38
     d.text((x, y + 4), f"Staff posts: {sum(1 for m in st if m['shift'] == 'always')} always, {sum(1 for m in st if m['shift'] == 'day')} business hours", font=f(26, True), fill='#222'); y += 44
     sp = [s for s in D['stairs'] if s['k0'] <= k <= s['k1']]
@@ -434,14 +442,16 @@ def cover():
              'Every level is a solid plate of one base tile (a 6.5 m triangle) out to the liner, 6 below the metro and 6 above, 3.5 m storeys; under the dome, low storage.',
              'Covered streets: West, Central and East Avenue on every level; Lantern Street (diagonal SW to NE) on even levels, Pump Street (SE to NW) on odd.',
              f"Two plazas and two neighbourhoods of homes on every level, trade round them. Public stairs S1 to S{len(D['stairs'])}, never at the open edge.",
+             f"Each neighbourhood stacks round its residents' stair (HW, HE, every level); a residents' hallway runs from its stair hall in the seams between hexagons to {len(D.get('hall_homes', []))} homes.",
              f"{len(COMPS)} compounds (C1 to C{len(COMPS)}): a business stacked 2 to 4 floors in one hexagon with its staff quarters on top, joined by a private spiral stair.",
              f"No unit is smaller than 3 adjacent tiles (591 sq ft): {D['totals']['units']:,} units, most a half hexagon. Neighbouring units of the same trade in one hexagon share one open floor.",
-             f"Homes and dorms are sized to about 150 sq ft a person: {D['totals']['homes']} homes for {D['totals']['home_people']} people, {D['totals']['dorm_beds']} dorm bunks. Bathrooms: {sum(1 for w in D['bathrooms'] if w.get('tier') == 'BWS')} BWS where people sleep or wash, {sum(1 for w in D['bathrooms'] if w.get('tier') == 'BW')} BW in trades, {len(D.get('basins', []))} hand basins, {len(D.get('sinks', []))} utility sinks.",
+             f"Homes and dorms are sized to about 150 sq ft a person: {D['totals']['homes']} homes for {D['totals']['home_people']} people, {D['totals']['dorm_beds']} dorm bunks.",
+             f"Bathrooms: {sum(1 for w in D['bathrooms'] if w.get('tier') == 'BWS')} BWS where people sleep or wash, {sum(1 for w in D['bathrooms'] if w.get('tier') == 'BW')} BW in trades, {len(D.get('basins', []))} hand basins, {len(D.get('sinks', []))} utility sinks.",
              'Freight: the west side of the track is the freight dock, with three cargo doors, warehouses behind it, goods lifts to bulk stores on -1, and a customs line at each end.',
              f"Every building has two entrances from a street, plaza or alley on every floor; {D['totals']['alleys']} units are covered passages (alleys) into the inner blocks.",
              f"Air: three air plants (A1 to A3), sized so any two carry the peak load for about {D['air']['demand']['people']:,} people; page 3 has the sums.",
              'Grid squares are 10 m; letters run west to east, numbers north to south. North is up on every page. Page 2 lists every compound.']
-    for n in notes: d.text((MX, y), '·  ' + n, font=f(30), fill='#222'); y += 44
+    for n in notes: d.text((MX, y), '·  ' + n, font=f(27), fill='#222'); y += 39
     y += 20
     d.text((MX, y), 'Level index', font=f(38, True), fill='#111'); y += 56
     cols = [(MX, 'Level'), (MX + 190, 'Units'), (MX + 320, 'Homes'), (MX + 470, 'Bunks'), (MX + 600, 'Compounds'), (MX + 830, 'What is there')]
@@ -456,11 +466,11 @@ def cover():
         hs = D['housing'][str(k)]; nc = sum(1 for c in COMPS if c['k0'] <= k <= c['k1'])
         d.text((MX, y), lvname(k), font=f(28, True), fill='#111')
         for cx, v in ((MX + 190, D['rooms'][str(k)]), (MX + 320, hs['homes']), (MX + 470, hs['beds']), (MX + 600, nc)): d.text((cx, y), str(v), font=f(28), fill='#222')
-        d.text((MX + 830, y), '  ·  '.join(b for b in bits if b), font=f(26), fill='#222'); y += 40
+        d.text((MX + 830, y), '  ·  '.join(b for b in bits if b), font=f(26), fill='#222'); y += 37
     T = D['totals']
     d.text((MX, y + 6), f"Total: {sum(D['rooms'].values())} units, {T['homes']} homes ({T['home_people']} people) and {T['dorm_rooms']} staff dorms with {T['dorm_beds']} bunks: {T['residents']:,} residents.",
            font=f(28, True), fill='#111')
-    legend(d, MX + 2560, 240 + max(out.height, lng.height) + 50, rowh=31, fs=22)
+    legend(d, MX + 2560, 240 + lng.height + 70, rowh=28, fs=21)
     return img
 
 def directory():
