@@ -16,13 +16,13 @@ def rot_pts(pts, deg, shift=0.0):
 def edge_pt(t, f): a, b = edge(t); return (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
 def spoke_pt(t, r): v = V(t); return (v[0] * r / R, v[1] * r / R)
 VARIANTS = [
-    ('whole', 'Whole hexagon', dict(units=[(1, 2, 3), (4, 5, 0)], street=(), core=(0, 0.0, 'both'), wet=[3, 4],
+    ('whole', 'Whole hexagon', dict(units=[(1, 2, 3), (4, 5, 0)], street=(), core=dict(rot=0, shift=0.0), wet=[3, 4],
                                     doors=[(edge_pt(2, 0.3), 0.0, 2), (edge_pt(5, 0.7), math.pi, 5)])),
-    ('half', 'Half hexagon on an avenue', dict(units=[(1, 2, 3)], street=(4, 5, 0), core=(0, -2.0, 'south+west', 1.25), wet=[],
-                                    doors=[(spoke_pt(1, 4.0), math.pi, 's1'), (spoke_pt(4, 4.6), math.pi, 's4'), ((0.0, -1.33), math.pi, 's4')])),
-    ('arc4', 'Four tiles, diagonal street', dict(units=[(0, 1, 2, 3)], street=(4, 5), core=(60, 0.6, 'south+west+east'), wet=[3],
+    ('half', 'Half hexagon on an avenue', dict(units=[(1, 2, 3)], street=(4, 5, 0), core=dict(rot=0, shift=-2.0, dx=1.25, outside=True), wet=[],
+                                    doors=[(spoke_pt(1, 4.0), math.pi, 's1'), (spoke_pt(4, 4.6), math.pi, 's4')])),
+    ('arc4', 'Four tiles, diagonal street', dict(units=[(0, 1, 2, 3)], street=(4, 5), core=dict(rot=60, shift=0.6), wet=[3],
                                     doors=[(spoke_pt(4, 4.2), math.radians(180), 's4'), (spoke_pt(0, 4.2), math.radians(-150), 's0')])),
-    ('arc5', 'Five tiles, one tile of street', dict(units=[(0, 1, 2, 3, 4)], street=(5,), core=(0, 0.0, 'both'), wet=[3, 4],
+    ('arc5', 'Five tiles, one tile of street', dict(units=[(0, 1, 2, 3, 4)], street=(5,), core=dict(rot=0, shift=0.0), wet=[3, 4],
                                     doors=[(spoke_pt(5, 4.2), math.radians(150), 's5'), (spoke_pt(0, 4.2), math.radians(-150), 's0')])),
     ('public', 'Round a public spiral (S#)', dict(units=[(1, 2, 3)], street=(4, 5, 0), core='spiral', wet=[],
                                     doors=[(spoke_pt(1, 4.7), math.pi, 's1'), (spoke_pt(4, 4.9), math.pi, 's4')])),
@@ -102,27 +102,104 @@ TYPES = [
      'Racks on the walls and in rows, a goods lift to the bulk store below; the stair is for staff.'),
 ]
 # ---------------------------------------------------------------- layout one floor
-def layout(var, typ):
-    v = var; units = v['units']; spec = typ
+HEXP = Polygon(HEX)
+OUTSIDE = sbox(-30, -30, 30, 30).difference(HEXP)
+def core_geom(cs):
+    def T(pts): return affinity.translate(Polygon(rot_pts(pts, cs['rot'], cs['shift'])), cs.get('dx', 0.0), 0)
+    x0, x1, y0 = -1.1, 1.1, 0.2
+    sides = dict(west=T([(x0 - 0.98, y0 + 0.04), (x0 - 0.08, y0 + 0.04), (x0 - 0.08, y0 + 0.89), (x0 - 0.98, y0 + 0.89)]),
+                 east=T([(x1 + 0.08, y0 + 0.04), (x1 + 0.98, y0 + 0.04), (x1 + 0.98, y0 + 0.89), (x1 + 0.08, y0 + 0.89)]),
+                 south=T([(-0.37, y0 - 0.98), (0.37, y0 - 0.98), (0.37, y0 - 0.08), (-0.37, y0 - 0.08)]))
+    return T([(-1.1, 0.2), (1.1, 0.2), (1.1, 4.85), (-1.1, 4.85)]), sides
+def choose_core_doors(cs, U, street, wets):
+    """A side gets a door only if the 0.9 m in front of it is clear floor: inside the unit for an inside core; for a core
+    outside the unit, one side into the unit (through a door in the unit's wall) and one onto the street."""
+    poly, sides = core_geom(cs); allu = unary_union(U); wetu = unary_union([w[1] for w in wets]) if wets else None
+    def clear_in(z, reg): return reg.buffer(-0.03).contains(z) and (wetu is None or not z.intersects(wetu))
+    if not cs.get('outside'):
+        ok = [k for k, z in sides.items() if clear_in(z, allu)]
+        return ok, []
+    into = [k for k, z in sides.items() if z.intersects(allu) and allu.buffer(0.3).contains(z) and not z.intersects(wetu or Polygon())]
+    out_ = [k for k, z in sides.items() if street.buffer(-0.03).contains(z) and not z.intersects(allu)]
+    return (into[:1] + out_[:1]), [sides[k] for k in into[:1]]
+def slide_doors(v, U, street, solids):
+    """Each outer door needs 0.9 m clear on both sides; a door that fails slides along its wall until it is clear."""
+    allu = unary_union(U); out = []; moved = 0
+    outside = unary_union([street, OUTSIDE])
+    for d_ in v['doors']:
+        pt, an, where = d_[:3]; wd = d_[3] if len(d_) > 3 else 1.1
+        if isinstance(where, int): a, b = edge(where)
+        else: a, b = (0.0, 0.0), V(int(where[1:]))
+        L = math.dist(a, b); u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L); s0 = math.dist(a, pt)
+        def zones(s):
+            c = (a[0] + u[0] * s, a[1] + u[1] * s); n = (-u[1], u[0]); res = []
+            for sg in (1, -1):
+                res.append(Polygon([(c[0] + u[0] * da + n[0] * sg * dd, c[1] + u[1] * da + n[1] * sg * dd) for da, dd in ((-0.49, 0.16), (0.49, 0.16), (0.49, 1.05), (-0.49, 1.05))]))
+            return c, res
+        best = None
+        for k_ in range(0, 17):
+            for s in ((s0 + 0.25 * k_), (s0 - 0.25 * k_)):
+                if s < 0.7 or s > L - 0.7: continue
+                c, zs = zones(s)
+                inside = [z for z in zs if z.centroid.within(allu)]; outz = [z for z in zs if not z.centroid.within(allu)]
+                if len(inside) != 1 or len(outz) != 1: continue
+                if not allu.buffer(-0.03).contains(inside[0]) or any(inside[0].intersects(g) for g in solids): continue
+                if not outside.buffer(-0.03).contains(outz[0]) or any(outz[0].intersects(g) for g in solids): continue
+                best = c; break
+            if best: break
+        if best and math.dist(best, pt) > 0.01: moved += 1
+        q = best or pt; n = (-u[1], u[0])
+        if not Point(q[0] + n[0] * 0.3, q[1] + n[1] * 0.3).within(allu): n = (-n[0], -n[1])
+        out.append((q, math.atan2(n[1], n[0]), where, wd))
+    return out, moved
+def layout(var, typ, mode='multi'):
+    v = dict(var); units = v['units']; spec = typ
     if not spec.get('party') and len(units) > 1: units = [tuple(t for u in units for t in u)]          # one trade: one open floor
     U = [unary_union([tri(t) for t in u]) for u in units]
-    if v['core'] == 'spiral':
-        core_poly = Point(0, 0).buffer(2.75, 32); core_clear = Point(0, 0).buffer(2.9, 32)
-    else:
-        rot, sh, _ = v['core'][:3]; dx = v['core'][3] if len(v['core']) > 3 else 0.0
-        core_poly = affinity.translate(Polygon(rot_pts([(-1.1, 0.2), (1.1, 0.2), (1.1, 4.85), (-1.1, 4.85)], rot, sh)), dx, 0)
-        core_clear = unary_union([core_poly.buffer(0.1), affinity.translate(Polygon(rot_pts([(-2.1, 0.2), (2.1, 0.2), (2.1, 1.3), (-2.1, 1.3)], rot, sh)), dx, 0)])
-    wets = []
-    for t in v['wet'][:len(v['wet'])]:
-        a, b = V(t), V(t + 1); da = (a[0] / R, a[1] / R); db = (b[0] / R, b[1] / R)
-        r0, r1 = (2.9, 4.6) if v['core'] == 'spiral' else (0.0, 3.0)
+    street = unary_union([tri(t) for t in v['street']] + [OUTSIDE]) if v['street'] else OUTSIDE
+    wets0 = []
+    for t in v['wet']:
+        a, b = V(t), V(t + 1); r0, r1 = (2.9, 4.6) if v['core'] == 'spiral' else (0.0, 3.0)
+        da = (a[0] / R, a[1] / R); db = (b[0] / R, b[1] / R)
         pts = [(da[0] * r0, da[1] * r0), (da[0] * r1, da[1] * r1), (db[0] * r1, db[1] * r1), (db[0] * r0, db[1] * r0)] if r0 else [(0, 0), (da[0] * r1, da[1] * r1), (db[0] * r1, db[1] * r1)]
         m = ((da[0] + db[0]) / 2 * (r1 + 0.6), (da[1] + db[1]) / 2 * (r1 + 0.6))
-        wets.append((t, Polygon(pts), Point(m).buffer(0.75)))
-    door_zones = [Point(pt[0] + math.cos(an) * 0.6, pt[1] + math.sin(an) * 0.6).buffer(1.0) for pt, an, _ in v['doors']]
+        wets0.append((t, Polygon(pts), Point(m).buffer(0.75)))
+    core_doors, core_unit_zones = [], []
+    if v['core'] == 'spiral':
+        core_poly = Point(0, 0).buffer(2.75, 32); core_clear = Point(0, 0).buffer(2.9, 32)
+    elif mode == 'single' or v['core'] is None:
+        core_poly = Polygon(); core_clear = Polygon(); v['core'] = None
+    else:
+        cs = v['core']; core_poly, sides = core_geom(cs)
+        core_doors, core_unit_zones = choose_core_doors(cs, U, street, wets0)
+        if cs.get('outside'):        # the unit's wall gets a door where the core's vestibule meets it
+            for k_ in core_doors:
+                z = sides[k_]
+                if z.intersects(unary_union(U)):
+                    cpt = z.centroid; best = None
+                    for s_ in range(6):
+                        if ((s_ - 1) % 6 in v['street']) != (s_ in v['street']):
+                            a, b = (0.0, 0.0), V(s_); L_ = math.dist(a, b); u = ((b[0] - a[0]) / L_, (b[1] - a[1]) / L_)
+                            tt = max(0.6, min(L_ - 0.6, (cpt.x - a[0]) * u[0] + (cpt.y - a[1]) * u[1])); q = (a[0] + u[0] * tt, a[1] + u[1] * tt)
+                            if best is None or math.dist(q, (cpt.x, cpt.y)) < best[0]: best = (math.dist(q, (cpt.x, cpt.y)), q, s_)
+                    v['doors'] = list(v['doors']) + [(best[1], 0.0, 's%d' % best[2], 0.85)]
+        core_clear = unary_union([core_poly.buffer(0.1)] + [sides[k_].buffer(0.1) for k_ in core_doors])
+    solids = [core_poly] if not core_poly.is_empty else []
+    fixed = [d for d in v['doors'] if len(d) > 3 and d[3] == 0.85]
+    rest = [d for d in v['doors'] if d not in fixed]
+    rest, moved = slide_doors(dict(v, doors=rest), U, street, solids + [w[1] for w in wets0])
+    allu_ = unary_union(U); fx = []
+    for d_ in fixed:          # the vestibule door: point it into the unit
+        q = d_[0]; s_ = int(d_[2][1:]); u = (V(s_)[0] / R, V(s_)[1] / R); n = (-u[1], u[0])
+        if not Point(q[0] + n[0] * 0.3, q[1] + n[1] * 0.3).within(allu_): n = (-n[0], -n[1])
+        fx.append((q, math.atan2(n[1], n[0]), d_[2], d_[3]))
+    v['doors'] = fx + rest; v['_core_doors'] = '+'.join(core_doors) if core_doors else ''; v['_moved'] = moved
+    wets = []
+    wets = wets0
+    door_zones = [Point(d_[0][0] + math.cos(d_[1]) * 0.6, d_[0][1] + math.sin(d_[1]) * 0.6).buffer(1.0) for d_ in v['doors']]
     blocked = unary_union([core_clear] + [w[1].buffer(0.12) for w in wets] + [w[2] for w in wets] + door_zones)
     placed = []           # (kind, centre, ang, polygon)
-    out = dict(units=U, core=core_poly, wets=wets, placed=placed, kitchen=None)
+    out = dict(units=U, core=core_poly, wets=wets, placed=placed, kitchen=None, v=v)
     for ui, u in enumerate(U):
         free = u.buffer(-0.16).difference(blocked)
         kitchen = None
@@ -196,8 +273,8 @@ def layout(var, typ):
             floor_mods(mod, nn, dining)
     return out
 # ---------------------------------------------------------------- draw
-def draw_floor(p, var, typ, key):
-    v = var; L_ = layout(v, typ)
+def draw_floor(p, var, typ, key, mode='multi'):
+    L_ = layout(var, typ, mode); v = L_['v']
     for t in v['street']: p.poly([(0, 0), V(t), V(t + 1)], fill='street_unit')
     for u in L_['units']:
         for geom in (getattr(u, 'geoms', None) or [u]): p.poly(list(geom.exterior.coords), fill='floor')
@@ -223,16 +300,17 @@ def draw_floor(p, var, typ, key):
     # walls: outer edges of unit tiles, spoke walls against the street (with the doors), party walls
     unit_tiles = {t for u in v['units'] for t in u}
     gaps_outer = {}; gaps_spoke = {}
-    for pt, an, where in v['doors']:
-        if isinstance(where, int): gaps_outer.setdefault(where, []).append(pt)
-        else: gaps_spoke.setdefault(int(where[1:]), []).append(pt)
+    for d_ in v['doors']:
+        pt, an, where = d_[:3]; wd = d_[3] if len(d_) > 3 else 1.1
+        if isinstance(where, int): gaps_outer.setdefault(where, []).append((pt, wd))
+        else: gaps_spoke.setdefault(int(where[1:]), []).append((pt, wd))
     for t in unit_tiles:
-        a, b = edge(t); g = [(math.dist(a, q) / R, 1.1) for q in gaps_outer.get(t, [])]; p.wall(a, b, WT, g, arcs=False)
+        a, b = edge(t); g = [(math.dist(a, q) / R, wd) for q, wd in gaps_outer.get(t, [])]; p.wall(a, b, WT, g, arcs=False)
     for s_ in range(6):
         l, r = (s_ - 1) % 6, s_
         if (l in unit_tiles) != (r in unit_tiles):
             r0 = 2.9 if v['core'] == 'spiral' else 0.0; a = (V(s_)[0] * r0 / R, V(s_)[1] * r0 / R); b = V(s_)
-            g = [(math.dist(a, q) / math.dist(a, b), 1.1) for q in gaps_spoke.get(s_, [])]; p.wall(a, b, WT, g, arcs=False)
+            g = [(math.dist(a, q) / math.dist(a, b), wd) for q, wd in gaps_spoke.get(s_, [])]; p.wall(a, b, WT, g, arcs=False)
     if typ.get('party') and len(v['units']) > 1:
         cp = L_['core']
         for s_ in (1, 4):
@@ -244,15 +322,19 @@ def draw_floor(p, var, typ, key):
         for i in range(14): a = math.radians(-40 + 20 * i); p.line((0.3 * math.cos(a), 0.3 * math.sin(a)), (rs * math.cos(a), rs * math.sin(a)), '#7a4a10', 0.6)
         for a0 in range(90, 271, 10):
             a = math.radians(a0); b = math.radians(a0 + 10); r_ = rs + 0.1; p.line((r_ * math.cos(a), r_ * math.sin(a)), (r_ * math.cos(b), r_ * math.sin(b)), '#2d2b28', 2.5)
-    else:
-        rot, sh, ds = v['core'][:3]; core(p, doors=ds, rot=rot, shift=sh, dx=v['core'][3] if len(v['core']) > 3 else 0.0, label=False)
+    elif v['core'] is not None:
+        cs = v['core']; core(p, doors=v['_core_doors'] or 'none', rot=cs['rot'], shift=cs['shift'], dx=cs.get('dx', 0.0), label=False)
     if v['wet']: riser(p, (0.0, -0.25) if v['core'] != 'spiral' else (0.0, -2.75))
-    for pt, an, _ in v['doors']: doorm(p, pt, an)
+    for d_ in v['doors']: doorm(p, d_[0], d_[1])
     cap = {}
     for mod, c, ang, poly in L_['placed']:
         if mod in CAP: k_, n_ = CAP[mod]; cap[k_] = cap.get(k_, 0) + n_
     area = sum(u.area for u in L_['units'])
+    n, bad = door_check(p, [q[3] for q in L_['placed']])
+    mark_bad(p, bad)
+    STATS['doors'] += n; STATS['bad'] += len(bad); STATS['moved'] += v['_moved']
     return cap, area
+STATS = dict(doors=0, bad=0, moved=0)
 def doorm(p, pt, ang):
     p.poly([(pt[0] - math.cos(ang) * 0.9, pt[1] - math.sin(ang) * 0.9), (pt[0] - math.cos(ang) * 0.15 - math.sin(ang) * 0.4, pt[1] - math.sin(ang) * 0.15 + math.cos(ang) * 0.4),
             (pt[0] - math.cos(ang) * 0.15 + math.sin(ang) * 0.4, pt[1] - math.sin(ang) * 0.15 - math.cos(ang) * 0.4)], fill='#1d6e3a')
@@ -262,17 +344,17 @@ def sheet(rows, out, part):
     W, H = LW + len(VARIANTS) * PW + 30, TOP + len(rows) * PH + 30
     surf = cairo.ImageSurface(cairo.FORMAT_RGB24, W, H); ctx = cairo.Context(surf); ctx.set_source_rgb(1, 1, 1); ctx.paint()
     ctx.set_source_rgb(*hexc('#2d2b28')); ctx.rectangle(0, 0, W, 120); ctx.fill()
-    ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(46); ctx.set_source_rgb(1, 1, 1); ctx.move_to(40, 62); ctx.show_text(f'Building types × tile variations, with stair cores ({part})')
+    ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(46); ctx.set_source_rgb(1, 1, 1); ctx.move_to(40, 62); ctx.show_text(f'Units on several floors: building types × tile variations ({part})')
     ctx.select_font_face('DejaVu Sans', 0, 0); ctx.set_font_size(22); ctx.set_source_rgb(*hexc('#e6e1d6')); ctx.move_to(40, 100)
-    ctx.show_text('every use the map builds, in each floor shape it occurs in; furniture laid by rule round the core, the wet corners and the doors  ·  LunarStrike map 1')
+    ctx.show_text('a unit stacked over several floors gets a private stair (inside if 4+ tiles, on the avenue if 3); every door checked for 0.9 m clear both sides  ·  LunarStrike map 1')
     st = json.load(open('/home/claude/blk/pocket/out3/stats.json'))['unit_sizes']
     counts = dict(whole='most floors', half=f"{st.get('3', 0)} units", arc4=f"{st.get('4', 0)} units", arc5=f"{st.get('5', 0)} units", public='8 stair hexagons')
     for j, (key, name, v) in enumerate(VARIANTS):
         x = LW + j * PW + 20
         ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(21); ctx.set_source_rgb(*hexc('#111')); ctx.move_to(x, 170); ctx.show_text(name)
         ctx.select_font_face('DejaVu Sans', 0, 0); ctx.set_font_size(16); ctx.set_source_rgb(*hexc('#555')); ctx.move_to(x, 196); ctx.show_text('in the map: ' + counts[key])
-        core_txt = ('core on the north spoke' if v['core'] == (0, 0.0, 'both') else 'the public spiral at the centre' if v['core'] == 'spiral'
-                    else 'core outside the unit, on the avenue' if len(v['core']) > 3 else 'core turned 60°, opening to the street')
+        core_txt = ('the public spiral at the centre' if v['core'] == 'spiral' else 'core outside the unit, on the avenue' if v['core'].get('outside')
+                    else 'core on the north spoke' if v['core']['rot'] == 0 else 'core turned 60° onto the middle spoke')
         ctx.move_to(x, 220); ctx.show_text(core_txt)
         if not v['wet']: ctx.move_to(x, 244); ctx.show_text('no WC: public toilets on the street')
     for i, (key, tname, spec, cap_txt) in enumerate(rows):
@@ -290,5 +372,7 @@ def sheet(rows, out, part):
             xb, yb, ew, eh, _, _ = ctx.text_extents(txt); ctx.move_to(ox - ew / 2, y0 + PH - 22); ctx.show_text(txt)
     surf.write_to_png(out); print(out, W, H)
 ROWS = [(k, n, s, c) for k, n, s, c in TYPES]
-sheet(ROWS[:6], '/home/claude/blk/building types by tile variation 1.png', '1 of 2')
-sheet(ROWS[6:], '/home/claude/blk/building types by tile variation 2.png', '2 of 2')
+if __name__ == '__main__':
+    sheet(ROWS[:6], '/home/claude/blk/building types by tile variation 1.png', '1 of 2')
+    sheet(ROWS[6:], '/home/claude/blk/building types by tile variation 2.png', '2 of 2')
+    print('door check:', STATS)

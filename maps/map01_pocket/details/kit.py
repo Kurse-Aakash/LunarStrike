@@ -14,6 +14,7 @@ C = dict(floor='#e9ddc8', street='#c9c6c0', alley='#e3e0da', wet='#9ec9cf', wall
 class Panel:
     def __init__(self, ctx, ox, oy, S, rot=0.0):
         self.c, self.ox, self.oy, self.S, self.rot, self.mx = ctx, ox, oy, S, math.radians(rot), 1
+        self.rec = []; self.wid = 0          # walls, doors and solids, in plan metres, for the door clearance check
     def R(self, p):
         x, y = p; x *= self.mx; c, s = math.cos(self.rot), math.sin(self.rot); return (x * c - y * s, x * s + y * c)
     def P(self, p):
@@ -38,6 +39,8 @@ class Panel:
         c.set_source_rgb(*hexc(col)); c.move_to(X, Y); c.show_text(s)
     def wall(self, a, b, th, gaps=(), col='#2d2b28', glass=False, arcs=True):
         L = math.dist(a, b); dx, dy = (b[0] - a[0]) / L, (b[1] - a[1]) / L; nx, ny = -dy * th / 2, dx * th / 2
+        self.wid += 1; A_, B_ = self.R(a), self.R(b); Lr = math.dist(A_, B_); ur = ((B_[0] - A_[0]) / Lr, (B_[1] - A_[1]) / Lr)
+        for p_, w_ in gaps: self.rec.append(('door', self.wid, (A_[0] + ur[0] * p_ * L, A_[1] + ur[1] * p_ * L), ur, w_, th))
         cuts = sorted((p * L - w / 2, p * L + w / 2) for p, w in gaps); t = 0.0; segs = []
         for g0, g1 in cuts: segs.append((t, g0)); t = g1
         segs.append((t, L))
@@ -46,6 +49,7 @@ class Panel:
             p0 = (a[0] + dx * s0, a[1] + dy * s0); p1 = (a[0] + dx * s1, a[1] + dy * s1)
             q = [(p0[0] + nx, p0[1] + ny), (p1[0] + nx, p1[1] + ny), (p1[0] - nx, p1[1] - ny), (p0[0] - nx, p0[1] - ny)]
             self.poly(q, fill='glass' if glass else col, stroke='#2d2b28' if glass else None, lw=0.8)
+            self.rec.append(('wall', self.wid, [self.R(z) for z in q]))
         if arcs:
             for p, w in gaps:
                 h = (a[0] + dx * (p * L - w / 2), a[1] + dy * (p * L - w / 2)); e = (a[0] + dx * (p * L + w / 2), a[1] + dy * (p * L + w / 2))
@@ -91,6 +95,7 @@ def _core(p, doors='both', up=True, label=True):
     """The switchback stair core on the north spoke: vestibule at the centre end, a flight up on the west side to the half
     landing, a flight up on the east side to the next floor."""
     x0, x1, y0, y1 = CORE
+    p.rec.append(('solid', 'core', [p.R(z) for z in box(x0 + 0.1, x1 - 0.1, 1.25, y1 - 0.1)]))     # the flights and landing
     p.box(x0, x1, y0, 1.2, 'core', None)
     go = (3.75 - 1.2) / 10
     for i in range(10): p.box(x0 + 0.05, -0.05, 1.2 + go * i, 1.2 + go * (i + 1), 'tread', '#7a4a10')
@@ -102,7 +107,7 @@ def _core(p, doors='both', up=True, label=True):
     gw = [(0.1, 0.85)]; ds = doors.split('+')
     p.wall((x0, y0), (x0, y1), 0.15, gw if ('both' in ds or 'west' in ds) else [])
     p.wall((x1, y0), (x1, y1), 0.15, gw if ('both' in ds or 'east' in ds) else [])
-    p.wall((x0, y1), (x1, y1), 0.15); p.wall((x0, y0), (x1, y0), 0.15, [(0.5, 0.9)] if 'south' in ds else [])
+    p.wall((x0, y1), (x1, y1), 0.15); p.wall((x0, y0), (x1, y0), 0.15, [(0.5, 0.85)] if 'south' in ds else [])
     if label: p.text('UP', (-0.55, 0.72), 10, True)
 def wet(p, side, fixtures='wc+shower', door=True):
     sx = -1 if side == 'W' else 1
@@ -116,3 +121,26 @@ def party(p, north=True, south=True):
     if south: p.wall((0, -3.0), (0, -6.5), IW)
     if north: p.wall((0, CORE[3]), (0, 6.5), IW)
     p.wall((0, 0), (0, -3.0), IW)
+
+def door_check(p, extra_solids=(), depth=0.9):
+    """Every door in the panel needs a clear zone `depth` deep and as wide as the door on both sides, free of walls
+    (other than the wall it is in), stair flights and the given solids (furniture). Returns the failures."""
+    from shapely.geometry import Polygon as _P
+    walls = [(r[1], _P(r[2])) for r in p.rec if r[0] == 'wall']
+    solids = [_P(r[2]) for r in p.rec if r[0] == 'solid'] + list(extra_solids)
+    bad = []; n = 0
+    for r in p.rec:
+        if r[0] != 'door': continue
+        _, wid, c, u, w, th = r; n += 1; nrm = (-u[1], u[0])
+        for sgn in (1, -1):
+            d0, d1 = th / 2 + 0.03, th / 2 + depth; hw = w / 2 - 0.06
+            pts = [(c[0] + u[0] * a + nrm[0] * sgn * d, c[1] + u[1] * a + nrm[1] * sgn * d) for a, d in ((-hw, d0), (hw, d0), (hw, d1), (-hw, d1))]
+            zone = _P(pts)
+            hit = [i for i, g in walls if i != wid and zone.intersects(g.buffer(-0.004))]
+            hs = [g for g in solids if zone.intersects(g.buffer(-0.004))]
+            if hit or hs: bad.append((c, sgn, 'wall' if hit else 'solid'))
+    return n, bad
+def mark_bad(p, bad):
+    for c, sgn, why in bad:
+        X, Y = p.ox + c[0] * p.S, p.oy - c[1] * p.S
+        p.c.new_path(); p.c.arc(X, Y, 9, 0, 2 * math.pi); p.c.set_source_rgb(0.85, 0.1, 0.1); p.c.set_line_width(3); p.c.stroke()

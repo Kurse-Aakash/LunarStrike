@@ -1,6 +1,7 @@
 import sys, math, textwrap, cairocffi as cairo
 sys.path.insert(0, '/home/claude/blk/dorm')
 from kit import *
+CHK = []
 import dorm_layout as DL
 S = 40.0; PW, PH = 700, 740; COLS = 3; TOP = 130
 W, H = COLS * PW + 60, TOP + 3 * PH + 20
@@ -17,7 +18,7 @@ def homes(p):
     def flat(p):
         p.wall((-AP, 2.6), (-1.1, 2.6), IW, [(0.8, 0.8)])                                  # bedroom
         p.box(-2.6, -1.2, 2.85, 4.8, 'bed'); p.box(-5.0, -3.4, 2.68, 3.2, 'locker')
-        a = (-AP, -0.59); b = (0.0, -3.85); p.wall(a, b, IW, [(0.45, 0.8)])                 # children's room
+        a = (-AP, -0.94); b = (0.0, -4.19); p.wall(a, b, IW, [(0.3, 0.8)])                  # children's room
         p.on_wall(3, 0.4, 2.3, 0.9, 'bed'); p.on_wall(3, 2.6, 4.5, 0.9, 'bed')
         p.box(-5.5, -4.7, -0.45, 0.6, 'sofa'); p.table4(-3.1, 1.2); p.box(-1.75, -1.15, 1.3, 2.5, 'counter')
     both(p, flat); party(p)
@@ -110,9 +111,9 @@ DESIGNS = [('Homes', homes, WD, 'Two flats of 591 sq ft for four. The core is th
            ('Restaurant', restaurant, WD + [(5, 0.17, 1.2)], 'Kitchen at the back around the riser (sink and staff WC in the wet corners); the customer WC moves beside the core. Dining both sides of the core: 24 seats.'),
            ('Bar and card hall', bar, WD, 'Card tables both sides of the core, the bar on the east, a private card room behind a door on the west. Upstairs: more tables or the owner\'s flat.'),
            ('Office', office, WD, "The boss's office and a meeting room behind glass either side of the core; open plan in front, records and the safe on the back wall."),
-           ('Clinic', clinic, [(2, 0.30, 1.1), (5, 0.17, 1.4)], 'Two treatment rooms either side of the core, a 3-bed ward with curtains, a dispensary and a sterilising room; a wide door for stretchers.'),
+           ('Clinic', clinic, [(2, 0.30, 1.1), (5, 0.1, 1.2)], 'Two treatment rooms either side of the core, a 3-bed ward with curtains, a dispensary and a sterilising room; a wide door for stretchers.'),
            ('Workshop', workshop, [(2, 0.30, 1.1), (5, 0.70, 1.8)], 'Benches on the back walls, racks on the front, machines in the middle; a wide door for suits and parts. Farms and plants use the same plan with vats or machines.'),
-           ('Warehouse', warehouse, [(2, 0.30, 1.1), (5, 0.17, 2.4)], 'Racks either side, a loading door on the dock side and a goods lift beside the core; the stair is for staff, the lift for pallets.')]
+           ('Warehouse', warehouse, [(2, 0.30, 1.1), (5, 0.25, 2.4)], 'Racks either side, a loading door on the dock side and a goods lift beside the core; the stair is for staff, the lift for pallets.')]
 F = lambda s: s
 ctx.set_source_rgb(*hexc('#2d2b28')); ctx.rectangle(0, 0, W, 120); ctx.fill()
 ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(48); ctx.set_source_rgb(1, 1, 1); ctx.move_to(40, 62); ctx.show_text('Stair cores in every building type')
@@ -122,7 +123,9 @@ for i, (name, fn, doors, cap) in enumerate(DESIGNS):
     col, row = i % COLS, i // COLS; ox = 30 + col * PW + PW / 2; oy = TOP + row * PH + 290
     p = Panel(ctx, ox, oy, S); street_ctx(p); hex_floor(p); grid(p)
     fn(p); outer_walls(p, doors); riser(p); door_marks(p, doors)
+    n_, bad_ = door_check(p); mark_bad(p, bad_); CHK.append((name, n_, bad_))
     ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(26); ctx.set_source_rgb(*hexc('#111')); ctx.move_to(30 + col * PW + 20, TOP + row * PH + 575); ctx.show_text(name)
     ctx.select_font_face('DejaVu Sans', 0, 0); ctx.set_font_size(17); ctx.set_source_rgb(*hexc('#333'))
     for j, ln in enumerate(textwrap.wrap(cap, 70)): ctx.move_to(30 + col * PW + 20, TOP + row * PH + 607 + 24 * j); ctx.show_text(ln)
 surf.write_to_png('/home/claude/blk/stair cores by building type.png'); print('ok', W, H)
+print('door check', sum(c[1] for c in CHK), 'doors', [(c[0], len(c[2])) for c in CHK if c[2]])
