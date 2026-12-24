@@ -1111,10 +1111,129 @@ def tank(n, u, w, r, h, m='Glass'):
     return x, y, z
 def room_pt(n, u, w):
     c, (ux, uy), (wx, wy), z = room_frame(n); return c[0] + ux * u + wx * w, c[1] + uy * u + wy * w, z
+# utility plant floors: the machines stand in a regular array, rows parallel to one of the hexagon's walls, one pitch,
+# a 0.9 m aisle all round inside the walls (so every door is clear), pipe headers overhead along each row
+from shapely.geometry import Polygon as SPoly, Point as SPoint, box as sbox_
+from shapely.ops import unary_union as sunion
+from shapely import affinity as saff
+OBST = defaultdict(list)          # (cell, level) -> machine footprints, for placing staff
+PLANT_DONE = set()
+PLANT_LOG = []
+def plant_region(cell, k, units):
+    region = sunion([SPoly(tri_pts(c, t)) for u in units for c, t in room_tiles(u)])
+    r_in = rin(cell, k)
+    if r_in > 0: region = region.difference(SPoint(CELLS[cell]).buffer(r_in + 0.7))
+    return region.buffer(-0.85)
+def plant_array(cell, k, units, L_, D_, gap=0.85, need=None):
+    region = plant_region(cell, k, units)
+    if region.is_empty: return []
+    px, py = L_ + gap, D_ + gap + 0.1; cx_, cy_ = CELLS[cell]; best = None
+    for ang in (0.0, 30.0, 60.0, 90.0, 120.0, 150.0):
+        a = math.radians(ang); ca, sa = math.cos(a), math.sin(a)
+        for ox in [i * 0.3 for i in range(int(px / 0.3) + 1)]:
+            for oy in [j * 0.3 for j in range(int(py / 0.3) + 1)]:
+                pts = []
+                for i in range(-6, 7):
+                    for j in range(-6, 7):
+                        lx, ly = ox + i * px, oy + j * py; q = (cx_ + lx * ca - ly * sa, cy_ + lx * sa + ly * ca)
+                        if math.dist(q, (cx_, cy_)) > R: continue
+                        poly = saff.rotate(sbox_(q[0] - L_ / 2, q[1] - D_ / 2, q[0] + L_ / 2, q[1] + D_ / 2), ang, origin=q)
+                        if region.contains(poly): pts.append((j, i, q, poly, ang))
+                if len(pts) < (need or 1): continue
+                sel, sc = rows_pick(pts, need)
+                if best is None or sc < best[1]: best = (sel, sc)
+    if best is None and need: return plant_array(cell, k, units, L_, D_, gap, None)[:need]
+    return best[0] if best else []
+def rows_pick(pts, need):
+    # the machines are taken a whole row at a time, longest unbroken runs first, so a part-filled floor still reads as an array
+    rows = defaultdict(list)
+    for r in pts: rows[r[0]].append(r)
+    runs = []
+    for j, rr in rows.items():
+        rr.sort(key=lambda r: r[1]); cur = [rr[0]]
+        for r in rr[1:]:
+            if r[1] == cur[-1][1] + 1: cur.append(r)
+            else: runs.append(cur); cur = [r]
+        runs.append(cur)
+    if need is None:          # fill the floor: whole runs of two or more only (a lone machine reads as clutter), fewest runs
+        keep = [r for rr in runs if len(rr) >= 2 for r in rr]
+        sel = sorted(keep or pts, key=lambda r: (r[0], r[1])); return sel, (-len(keep), sum(1 for rr in runs if len(rr) >= 2), -len(sel))
+    runs.sort(key=lambda rr: (-len(rr), rr[0][0]))
+    sel = []; used = 0
+    first = runs[0]; js = {first[0][0]}
+    for rr in runs:
+        if len(sel) >= need: break
+        if sel and abs(rr[0][0] - first[0][0]) > len(js): continue          # keep to neighbouring rows
+        take = rr[:need - len(sel)]; sel += take; used += 1; js.add(rr[0][0])
+    if len(sel) < need:
+        for rr in runs:
+            for r in rr:
+                if len(sel) < need and r not in sel: sel.append(r)
+    xs = [r[2][0] for r in sel]; ys = [r[2][1] for r in sel]
+    spread = (max(xs) - min(xs)) + (max(ys) - min(ys)) if sel else 0
+    return sorted(sel, key=lambda r: (r[0], r[1])), (used, round(spread, 1))
+def plant_floor(n0, what, ci):
+    cell, k = n0[0], n0[2]; z = ZF(k)
+    units = [u for u in ROOMS if u[0] == cell and u[2] == k and FUNC[u] == 'plant']
+    if what == 'CO2 scrubbers': L_, D_, h, m = 1.3, 1.4, 2.4, 'Machine'
+    elif what == 'electrolysers, O2 tanks': L_, D_, h, m = 1.3, 1.0, 2.0, 'Machine'
+    else: L_, D_, h, m = 1.4, 1.0, 2.2, 'Machine'
+    kit = AIR_KIT[ci] if ci is not None and COMPOUNDS[ci].get('air') else None
+    need = None
+    if kit is not None:
+        need = LEFT[ci]['scrub'] if what == 'CO2 scrubbers' else LEFT[ci]['stack'] if what == 'electrolysers, O2 tanks' else 0
+    spare = []
+    arr = plant_array(cell, k, units, L_, D_, need=need)
+    if kit is not None:
+        arr = arr[:need]
+        if what == 'electrolysers, O2 tanks' and not kit['tanks'] and arr:       # the LOX tank closes the end of the row
+            reg = plant_region(cell, k, units); ang = arr[0][4]; d = (math.cos(math.radians(ang)), math.sin(math.radians(ang)))
+            row0 = sorted([r for r in arr if r[0] == arr[0][0]], key=lambda r: r[1])
+            for e, sg in ((row0[-1], 1), (row0[0], -1)):
+                q = (e[2][0] + sg * d[0] * (L_ / 2 + 0.85 + 0.95), e[2][1] + sg * d[1] * (L_ / 2 + 0.85 + 0.95))
+                if reg.contains(SPoint(q).buffer(0.95)): spare = [(None, None, q, None, ang)]; break
+        if what == 'electrolysers, O2 tanks' and not kit['tanks']:      # the LOX reserve tank: a spare place in the array, else any clear spot
+            q = spare[0][2] if spare else None
+            if q is None:
+                reg = sunion([SPoly(tri_pts(c, t)) for u in units for c, t in room_tiles(u)]).buffer(-1.85)
+                if rin(cell, k) > 0: reg = reg.difference(SPoint(CELLS[cell]).buffer(rin(cell, k) + 1.7))
+                taken_ = sunion([r_[3] for r_ in arr]).buffer(1.0) if arr else None
+                cands = [] if reg.is_empty else [(x_, y_) for x_ in [reg.bounds[0] + 0.2 * i for i in range(80)] for y_ in [reg.bounds[1] + 0.2 * j for j in range(80)]
+                                                  if reg.contains(SPoint(x_, y_)) and (taken_ is None or not taken_.contains(SPoint(x_, y_)))]
+                q = cands[0] if cands else None
+            if q is not None:
+                prism(L(k), 'prop', 'Glass', [(q[0] + 0.95 * math.cos(a * math.pi / 4), q[1] + 0.95 * math.sin(a * math.pi / 4)) for a in range(8)], z, z + 3.1)
+                kit['tanks'].append((q[0], q[1], z)); OBST[(cell, k)].append(SPoint(q).buffer(0.95))
+        if what == 'CO2 scrubbers': LEFT[ci]['scrub'] -= len(arr)
+        elif what == 'electrolysers, O2 tanks': LEFT[ci]['stack'] -= len(arr)
+    PLANT_LOG.append((cell, k, what, len(arr), [(u[1], len(room_tiles(u))) for u in units], [(u[1], FUNC[u]) for u in ROOMS if u[0] == cell and u[2] == k and FUNC[u] != 'plant'], rin(cell, k)))
+    rows = defaultdict(list)
+    for j, i, q, poly, ang in arr:
+        prism(L(k), 'prop', m, list(poly.exterior.coords)[:-1], z, z + h); OBST[(cell, k)].append(poly)
+        rows[(j, ang)].append((i, q))
+        if kit is not None and what == 'CO2 scrubbers': kit['scrubbers'].append((q[0], q[1], z))
+        if kit is not None and what == 'electrolysers, O2 tanks': kit['stacks'].append((q[0], q[1], z))
+    runs_ = []
+    for (j, ang), iq in rows.items():          # a pipe header over each unbroken run of a row, 2.75-2.95 m up
+        iq.sort(); cur = [iq[0]]
+        for e in iq[1:]:
+            if e[0] == cur[-1][0] + 1: cur.append(e)
+            else: runs_.append((ang, cur)); cur = [e]
+        runs_.append((ang, cur))
+    for ang, iq in runs_:
+        qs = [q for _, q in iq]
+        if len(qs) < 2: continue
+        a = math.radians(ang); d = (math.cos(a), math.sin(a)); qs.sort(key=lambda q: q[0] * d[0] + q[1] * d[1])
+        q0, q1 = qs[0], qs[-1]; nx, ny = -d[1] * 0.12, d[0] * 0.12
+        q0 = (q0[0] - d[0] * L_ / 2, q0[1] - d[1] * L_ / 2); q1 = (q1[0] + d[0] * L_ / 2, q1[1] + d[1] * L_ / 2)
+        prism(L(k), 'prop', 'Pipes', [(q0[0] + nx, q0[1] + ny), (q1[0] + nx, q1[1] + ny), (q1[0] - nx, q1[1] - ny), (q0[0] - nx, q0[1] - ny)], z + 2.75, z + 2.95, col=False)
 for n0 in ROOMS:
     f = FUNC[n0]
     if f == 'alley': continue
     ci = COMP_ROOM.get(n0); what = floor_what(n0); bunked = bunk_plan(n0)[0] if f == 'dorm' else []
+    if f == 'plant':
+        if (n0[0], n0[2]) not in PLANT_DONE: PLANT_DONE.add((n0[0], n0[2])); plant_floor(n0, what, ci)
+        continue
     for bi, n in enumerate(bays(n0)):
         tris = room_tris(n)
         if ci is not None and COMPOUNDS[ci].get('air') and what in ('CO2 scrubbers', 'electrolysers, O2 tanks'):
@@ -1504,6 +1623,7 @@ def staff_spot(n, target, taken, clear=0.45):
                 if pr[0] == 'box' and pr[1] - clear < u < pr[2] + clear and pr[3] - clear < w < pr[4] + clear: bad = True; break
                 if pr[0] == 'disc' and math.hypot(u - pr[1], w - pr[2]) < pr[3] + clear: bad = True; break
             if bad or any(math.dist(p, q) < 0.8 for q in taken): continue
+            if any(o.distance(SPoint(p)) < clear for o in OBST[(cell, k)]): continue
             d = (u - target[0]) ** 2 + (w - target[1]) ** 2
             if best is None or d < best[0]: best = (d, p)
     return best[1] if best else None
@@ -1578,6 +1698,7 @@ stats['smallest_unit_tiles'] = min(len(room_tiles(n)) for n in ROOMS); stats['st
 stats['bathrooms'] = len(WET); stats['buildings'] = len(ENTR); stats['buildings_two_entrances'] = sum(1 for v in ENTR.values() if v >= 2); stats['compounds_two_street_doors'] = sum(1 for cp in COMPOUNDS if cp.get('entrance2')); stats['plazas'] = len(PLAZA_LIST); stats['home_zones'] = len(set(HOME_ZONE.values()))
 stats['units'] = len(ROOMS); stats['premises'] = len(MERGED_UNITS); stats['merged_units'] = sum(1 for u, c in MERGED_UNITS.items() if c > 1); stats['rooms_in_merged_units'] = sum(c for c in MERGED_UNITS.values() if c > 1)
 stats['compound_types'] = dict(Counter(cp['type'] for cp in COMPOUNDS))
+print('plant floors', [(c, k, w, n) for c, k, w, n, *_ in PLANT_LOG])
 json.dump(stats, open(os.path.join(OUT, 'stats.json'), 'w'), indent=1)
 print(json.dumps(stats))
 # ------------------------------------------------------------------ map data for the labelled atlas

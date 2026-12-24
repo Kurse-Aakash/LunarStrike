@@ -252,7 +252,52 @@ def layout(var, typ, mode='multi'):
                     if fits(poly, region, 0.05): placed.append((mod, c, ang, poly)); got += 1; s += L + 0.15
                     else: s += 0.15
                 if got >= n: return
+        def array_mods(mod, n, region):
+            """Plant, tanks and rack rows go in a regular array: rows parallel to one of the hexagon's sides or spokes, one pitch,
+            whole unbroken runs of two or more (a lone unit reads as clutter), the lattice with the most units in such runs wins."""
+            L, D, gap = MOD[mod]; px, py = L + 0.9, D + 1.0
+            best = None; minx, miny, maxx, maxy = region.bounds; cx_, cy_ = region.centroid.x, region.centroid.y
+            for ang in (0.0, 30.0, 60.0, 90.0, 120.0, 150.0):
+                a = math.radians(ang); ca, sa = math.cos(a), math.sin(a)
+                for ox in [i * 0.3 for i in range(int(px / 0.3) + 1)]:
+                    for oy in [j * 0.3 for j in range(int(py / 0.3) + 1)]:
+                        rows = {}
+                        for i in range(-8, 9):
+                            for j in range(-8, 9):
+                                lx, ly = ox + i * px, oy + j * py
+                                q = (cx_ + lx * ca - ly * sa, cy_ + lx * sa + ly * ca)
+                                if not (minx - 1 < q[0] < maxx + 1 and miny - 1 < q[1] < maxy + 1): continue
+                                poly = affinity.rotate(sbox(q[0] - L / 2, q[1] - D / 2, q[0] + L / 2, q[1] + D / 2), ang, origin=q)
+                                if fits(poly, region, gap): rows.setdefault(j, []).append((i, q, poly))
+                        runs = []
+                        for j, rr in rows.items():
+                            rr.sort(key=lambda e: e[0]); cur = [rr[0]]
+                            for e in rr[1:]:
+                                if e[0] == cur[-1][0] + 1: cur.append(e)
+                                else: runs.append((j, cur)); cur = [e]
+                            runs.append((j, cur))
+                        long_ = sorted([r for r in runs if len(r[1]) >= 2], key=lambda r: (-len(r[1]), r[0]))
+                        pool = long_ or sorted(runs, key=lambda r: (-len(r[1]), r[0]))[:1]
+                        sel = []
+                        for j, rr in pool:
+                            if len(sel) >= n: break
+                            take = rr[:n - len(sel)]
+                            if len(take) == 1 and sel: break          # never end on a lone unit
+                            sel.append((j, take))
+                        cnt = sum(len(t) for _, t in sel)
+                        xs = [e[1][0] for _, t in sel for e in t] or [0]; ys = [e[1][1] for _, t in sel for e in t] or [0]
+                        sc = (-cnt, len(sel), round(max(xs) - min(xs) + max(ys) - min(ys), 1))
+                        if best is None or sc < best[0]: best = (sc, ang, sel)
+            if not best: return
+            _, ang, sel = best
+            for j, take in sel:
+                for i, q, poly in take: placed.append((mod, q, math.radians(ang), poly))
+                if mod == 'skid' and len(take) >= 2:          # a pipe header along the run, overhead
+                    d = (math.cos(math.radians(ang)), math.sin(math.radians(ang)))
+                    q0, q1 = take[0][1], take[-1][1]
+                    out.setdefault('hdrs', []).append(((q0[0] - d[0] * L / 2, q0[1] - d[1] * L / 2), (q1[0] + d[0] * L / 2, q1[1] + d[1] * L / 2)))
         def floor_mods(mod, n, region):
+            if mod in ('skid', 'vat', 'rackrow'): return array_mods(mod, n, region)
             L, D, gap = MOD[mod]; got = 0
             minx, miny, maxx, maxy = region.bounds
             cand = []
@@ -294,6 +339,7 @@ def draw_floor(p, var, typ, key, mode='multi'):
     for t in range(6):
         if t not in v['street']: p.line((0, 0), V(t), '#cdbfa6', 0.6, [3, 3])
     for mod, c, ang, poly in L_['placed']: m_draw(p, mod, c, ang)
+    for q0, q1 in L_.get('hdrs', []): p.line(q0, q1, '#5d6b75', 3.2)
     fixes = typ.get('fix', 'wc').split('|')
     for i, (t, wp, _) in enumerate(L_['wets']):
         p.poly(list(wp.exterior.coords), fill='wet')
