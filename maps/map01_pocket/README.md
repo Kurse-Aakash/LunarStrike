@@ -4,7 +4,7 @@ A town in a drained pocket under Europa's ice: an elliptical void about 112 x 88
 insulating concrete liner, with the metro crossing it north to south at level 0. Every level is a solid plate of the
 same base tile (an equilateral triangle, 6.5 m sides) out to the liner; only whole tiles are used, so a narrow gap is
 left where the curved wall cuts the grid. Thirteen levels (−6 to +6, 3.5 m storeys), each a solid plate with no drops to the level below: covered avenues
-and alleys, three single-storey plazas, public spiral stairs with landings, multi-storey compounds with private
+and alleys, two single-storey plazas on every level, public spiral stairs with landings, multi-storey compounds with private
 stairs, three sized air plants, and low storage under the dome where the headroom is under 2.4 m. Neighbouring units
 of the same trade in one hexagon share one open floor.
 
@@ -19,6 +19,13 @@ labelled on the atlas.
 **Units:** no unit (a home, a dorm, a shop, a workshop, a warehouse) is smaller than 3 adjacent tiles (591 sq ft); a
 whole hexagon floor is two half-hexagon units. A pocket of 1 or 2 tiles joins the unit next door, or becomes a nook of
 the street. Homes and dorms are sized to about 150 sq ft a person.
+
+**Neighbourhoods, plazas and stairs:** every level has two plazas (north and south of the middle) and two neighbourhoods
+of homes (west and east; on level 0, behind the tube and south of the station), with shops, food and workshops round
+and between them. Staff bunks stay inside the businesses' compounds. Public spiral stairs and compound stairs only
+stand in hexagons that are built all round on every floor they serve, never at the open edge of the pocket. Inside a
+building the partitions need not follow the tiles: each home, dorm, shop and workshop has a wet corner (bathroom or
+WC) cut from the tile at the hexagon's centre, back to back with its neighbour's round one riser.
 
 **Explore it:** open `pocket_explore.tscn` (the project's main scene) and press F5. You start on the station
 platform beside the rails by the north gate, looking south. The corner readout gives your level and grid square; match it against
