@@ -63,7 +63,7 @@ for nm, hx in (('Wall', '#cfc9bd'), ('Floor', '#8e8a83'), ('Roof', '#b9b3a7'), (
                ('Bridge', '#9a7356'), ('Pier', '#7c7a74'), ('Prop', '#6f7a86'), ('Bulkhead', '#c9a227'), ('Glass', '#9fc7d6'),
                ('Pipes', '#86a3b4'), ('Light', '#f1ecd2'),
                ('FloorLiving', '#e2d3b8'), ('FloorFood', '#e7a46a'), ('FloorShop', '#a7c98c'), ('FloorWork', '#9db2c8'), ('FloorClinic', '#e9eef2'),
-               ('FloorDorm', '#d4a5c9'), ('FloorFarm', '#5fb39b'), ('FloorPlant', '#c7bd5a'), ('FloorLeisure', '#c3aee6'),
+               ('FloorDorm', '#d4a5c9'), ('FloorFarm', '#5fb39b'), ('FloorPlant', '#c7bd5a'), ('FloorLeisure', '#c3aee6'), ('FloorStore', '#a89f91'),
                ('PrivStairs', '#a8571c'), ('Landing', '#c77a2a'), ('PrivLanding', '#8a4313'), ('Alley', '#7b6a55'), ('Vat', '#7fc9a8'), ('Bunk', '#7d6a8a'),
                ('Street', '#6d6a66'), ('Public', '#d8cd9c'), ('Railing', '#56534e'), ('Counter', '#8a5a3c'), ('Table', '#b07a4e'),
                ('Machine', '#4f5a66'), ('Planter', '#5f7d4f'),
@@ -140,7 +140,7 @@ def nearest_cell(x, y, pool=None):
     return min(pool, key=lambda k: (CELLS[k][0] - x) ** 2 + (CELLS[k][1] - y) ** 2)
 
 # light wells: hexagons left empty top to bottom
-VOIDS = {nearest_cell(x, y) for x, y in ((-29, 22), (22, 25), (-17, -27), (33, -16), (-38, -12))}
+VOIDS = set()      # no light wells: every tile that can hold a floor has one
 # station exits: stair hexagons on Station Road (centred on its outer edge, x = 2 AP), north and south of the plaza
 EXITS = {nearest_cell(2 * AP, y) for y in (22.9, -16.1)}
 
@@ -150,10 +150,9 @@ def tri_pts(cell, t):
 def tri_ok(cell, t, k):
     if cell in VOIDS: return False
     pts = tri_pts(cell, t)
-    # solid floor plates: every whole tile whose floor and standing headroom (2.4 m) are inside the liner;
-    # where the dome comes down, the concrete is the ceiling
-    for z in (ZF(k) + 0.05, ZF(k) + 2.4):
-        if not all(inside(x, y, z, 0.35) for x, y in pts): return False
+    # solid floor plates: every whole tile whose floor is inside the liner is built, so no level has a drop to the
+    # one below; where the dome leaves less than standing headroom the tile is low storage (LOW, below)
+    if not all(inside(x, y, ZF(k) + 0.05, 0.2) for x, y in pts): return False
     if -1 <= k <= 1:              # the metro tube: the two tile bands either side of x = 0
         xs = [p[0] for p in pts]
         if min(xs) < TUBE_HW - 0.01 and max(xs) > -TUBE_HW + 0.01: return False
@@ -165,6 +164,7 @@ for cell in CELLS:
         for t in range(6):
             if tri_ok(cell, t, k): PRESENT[(cell, t, k)] = True
 def P(cell, t, k): return PRESENT.get((cell, t % 6, k), False)
+LOW = {(cell, t, k) for (cell, t, k) in PRESENT if not all(inside(x, y, ZF(k) + 2.4, 0.2) for x, y in tri_pts(cell, t))}
 LEVELS_OF = defaultdict(set)
 for (cell, t, k) in PRESENT: LEVELS_OF[cell].add(k)
 
@@ -194,9 +194,9 @@ PLAZAS = {}
 def plaza(name, x, y, k0, k1, radius):
     for c, (cx, cy) in CELLS.items():
         if c not in VOIDS and c not in EXITS and math.dist((cx, cy), (x, y)) <= radius: PLAZAS[c] = (k0, k1, name)
-plaza('STATION PLAZA', 19.0, 3.4, 0, 1, 8.5)
-plaza('MARKET COURT', -20.0, 17.0, -2, -1, 11.5)
-plaza('SKY PLAZA', -22.0, -14.0, 3, 4, 10.0)
+plaza('STATION PLAZA', 19.0, 3.4, 0, 0, 8.5)
+plaza('MARKET COURT', -20.0, 17.0, -2, -2, 11.5)
+plaza('SKY PLAZA', -22.0, -14.0, 3, 3, 10.0)
 
 def ttype(cell, t, k):
     if not P(cell, t, k): return None
@@ -329,6 +329,7 @@ def floors_of(name, n):
     lo, mids, hi = PROGRAMS[name]
     return [lo] + [mids[i % len(mids)] for i in range(n - 2)] + [hi]
 def full_rooms(cell, k):   # at least three room triangles; anything else in the hexagon is street (the stair gets a partition there)
+    if any((cell, t, k) in LOW for t in range(6)): return False
     if k == 0 and CELLS[cell][0] > 0: return False      # the station side of the arrivals floor stays shops, food and services
     ts = [t for t in range(6) if P(cell, t, k)]
     rooms = [t for t in ts if ttype(cell, t, k) == 'room']
@@ -412,6 +413,7 @@ def zone0(x, y): return 'west' if x < 0 else 'north' if y > 12 else 'south' if y
 FUNC = {}
 for n in ROOMS:
     if n in SPECIAL: FUNC[n] = SPECIAL[n]; continue
+    if any((n[0], t, n[2]) in LOW for t in room_tris(n)) and n not in COMP_ROOM: FUNC[n] = 'storage'; continue      # under the dome: too low to stand
     if n in COMP_ROOM:
         cp = COMPOUNDS[COMP_ROOM[n]]; FUNC[n] = cp['floors'][n[2] - cp['k0']][0]; continue
     k = n[2]
@@ -627,7 +629,7 @@ def well_r(cell, k):
 def in_well(cell, k): return well_r(cell, k) > 0
 def L(k): return lvtag(k)
 FLOORMAT = {'living': 'FloorLiving', 'food': 'FloorFood', 'shop': 'FloorShop', 'work': 'FloorWork', 'office': 'FloorWork',
-            'server': 'FloorWork', 'clinic': 'FloorClinic', 'dorm': 'FloorDorm', 'farm': 'FloorFarm', 'plant': 'FloorPlant', 'leisure': 'FloorLeisure', 'alley': 'Alley'}
+            'server': 'FloorWork', 'clinic': 'FloorClinic', 'dorm': 'FloorDorm', 'farm': 'FloorFarm', 'plant': 'FloorPlant', 'leisure': 'FloorLeisure', 'alley': 'Alley', 'storage': 'FloorStore'}
 LADDER_TOP = {}
 SL = 1.3 / AP      # back stairs run along the outer edge of a triangle, in a strip 1.3 m deep
 def strip_pts(cell, t):

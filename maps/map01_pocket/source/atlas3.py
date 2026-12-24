@@ -17,7 +17,7 @@ def lvtag(k): return 'L0' if k == 0 else f'L{k:+d}'
 ROAD = {'ns-5': 'West Avenue', 'ns0': 'Central Avenue', 'ns5': 'East Avenue', 'd30': 'Lantern Street', 'd150': 'Pump Street', 'stn': 'Station Road', 'lane': 'Tube Lane'}
 FN = [('food', 'restaurants', '#e7a46a'), ('shop', 'shops', '#a7c98c'), ('work', 'workshops', '#9db2c8'), ('office', 'offices', '#9db2c8'),
       ('leisure', 'bars, baths, halls', '#c3aee6'), ('farm', 'farm rooms', '#5fb39b'), ('plant', 'utility plant', '#c7bd5a'),
-      ('clinic', 'clinic rooms', '#e9eef2'), ('living', 'homes (studios)', '#e2d3b8'), ('dorm', 'staff dorms (8 bunks)', '#d4a5c9'), ('alley', 'alley passages', '#7b6a55')]
+      ('clinic', 'clinic rooms', '#e9eef2'), ('living', 'homes (studios)', '#e2d3b8'), ('dorm', 'staff dorms (8 bunks)', '#d4a5c9'), ('storage', 'low storage (under the dome)', '#a89f91'), ('alley', 'alley passages', '#7b6a55')]
 CT = '#0b6e6e'     # compound colour
 COMPS = D['compounds']
 try: LINER = json.load(open(f'{OUTD}/liner_sections.json'))      # the liner's outline at each level (liner_sections.py)
@@ -69,12 +69,12 @@ def legend(d, x, y, cols=1, colw=760, rowh=40, fs=25):
     d.text((x, y), 'Legend', font=f(34, True), fill='#111'); y += 52
     rows = [('box', '#e7a46a', 'Restaurant'), ('box', '#a7c98c', 'Shop'), ('box', '#9db2c8', 'Workshop / office'), ('box', '#c3aee6', 'Bar, bathhouse, card hall'),
             ('box', '#5fb39b', 'Farm (vats, racks)'), ('box', '#c7bd5a', 'Utility plant (air, water, heat)'), ('box', '#e9eef2', 'Clinic'),
-            ('box', '#e2d3b8', 'Home (studio)'), ('box', '#d4a5c9', 'Staff dorm (bunks)'),
-            ('box', '#6d6a66', 'Street (covered)'), ('box', '#7b6a55', 'Alley (covered passage)'), ('box', '#d8cd9c', 'Plaza (open 2 storeys)'),
+            ('box', '#e2d3b8', 'Home (studio)'), ('box', '#d4a5c9', 'Staff dorm (bunks)'), ('box', '#a89f91', 'Low storage (under 2.4 m headroom)'),
+            ('box', '#6d6a66', 'Street (covered)'), ('box', '#7b6a55', 'Alley (covered passage)'), ('box', '#d8cd9c', 'Plaza'),
             ('box', '#9c978d', 'Roof of a lower stack'), ('box', '#4c4a46', 'Open below / the liner'), ('lin', LC, 'Liner: inner face at waist height'), ('lind', '#f4c430', 'Liner at the floor (dashed yellow)'), ('lind', '#8fd3ff', 'Liner at the ceiling (dashed blue)'),
             ('disc', '#e39a3b', 'Public spiral stair (S#)'), ('box', '#c77a2a', 'Stair landing (flush with the floor)'), ('hex', CT, 'Compound C#: one business, 2-4 floors'), ('pdisc', '#a8571c', 'Private stair inside a compound'),
             ('cin', CT, 'Compound street door (lowest floor)'), ('cout', CT, 'Compound back door (top floor)'),
-            ('box', '#c4a07c', 'Bridge across a light well (W#)'), ('bstair', '#e39a3b', 'Back stair (straight flight)'),
+            ('bstair', '#e39a3b', 'Back stair (straight flight)'),
             ('guard', '#d14b3c', 'Guard (A crew A, B crew B, P police)'), ('line', '#d14b3c', 'Patrol route'),
             ('dia', '#2f6fd1', 'Objective'), ('sq', '#7b4fc9', 'Crew boss HQ (radio hub)'), ('ring', '#111', 'Contact spot (one of three per run)'),
             ('stA', '#f2b632', 'Staff post, always filled'), ('stD', '#ffffff', 'Staff post, business hours'), ('civ', '#fff', 'Civilian (passer-by, customer)'), ('civz', '#fff', 'Civilian asleep (off shift)'), ('tri', '#2e9e5b', 'Player start')]
@@ -114,8 +114,8 @@ def stack_diagram(d, x, y, k_now):
         y += 29
     return y
 
-LV_NOTE = {4: "The bidder's office and the crew boss", 3: 'Sky plaza (open through +4)', 2: 'Police desk above the east exit; the fixer',
-           0: 'The station, its gates and the station plaza', -2: 'Market court (open through -1), the street clinic', -4: 'The mainframe'}
+LV_NOTE = {4: "The bidder's office and the crew boss", 3: 'Sky plaza', 2: 'Police desk above the north exit; the fixer',
+           0: 'The station, its gates and the station plaza', -2: 'Market court, the street clinic', -4: 'The mainframe'}
 _lk = round(D['pois']['lookout'][2] / D['storey'])
 LV_NOTE[_lk] = (LV_NOTE[_lk] + '; crew A lookout on a roof terrace') if _lk in LV_NOTE else 'Crew A lookout on a roof terrace'
 def comp_note(k):
@@ -394,10 +394,10 @@ def cover():
     img.paste(lng, (MX + 1580, 240)); d.text((MX + 1580, 240 + lng.height + 10), 'Long section along the metro line: 13 levels, the tube at level 0', font=f(28, True), fill='#111')
     y = 240 + max(out.height, lng.height) + 70
     notes = ['A drained elliptical pocket under the ice, about 112 x 88 m and 56 m tall, sealed by an insulating concrete liner.',
-             'The metro crosses it at level 0 in a concrete tube, the only way in or out; thermal bulkheads close both ends.',
-             'Hexagonal modules stack from the bowl of the liner to the vault: 6 levels below the metro line and 6 above, 3.5 m storeys.',
+             'The metro crosses it north to south at level 0 in a concrete tube, the only way in or out; thermal bulkheads close both ends.',
+             'Every level is a solid plate of one base tile (a 6.5 m equilateral triangle) out to the liner, 6 levels below the metro and 6 above, 3.5 m storeys; tiles under the dome with less than 2.4 m headroom are low storage.',
              'Covered streets: West, Central and East Avenue on every level; Lantern Street (diagonal SW to NE) on even levels, Pump Street (SE to NW) on odd.',
-             'Plazas open two storeys high: station plaza (0), market court (-2), sky plaza (+3). Spiral stairs S1 to S8; S4 and S5 drop through the platform.',
+             f"Plazas: station plaza (0), market court (-2), sky plaza (+3). Public spiral stairs S1 to S{len(D['stairs'])}; two of them are the station exits on Station Road.",
              f"{len(COMPS)} compounds (C1 to C{len(COMPS)}): a business stacked 2 to 4 floors in one hexagon with its staff quarters on top, joined by a private spiral stair.",
              'A compound has only two doors: a street door on its lowest floor and a back door on its top floor, so its stair is a quiet way between levels.',
              f"Alleys: {D['totals']['alleys']} rooms are covered passages cut into the blocks: every room can be reached, and all but a handful are within 3 doors of a street or alley.",

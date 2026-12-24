@@ -3,9 +3,9 @@
 A town in a drained pocket under Europa's ice: an elliptical void about 112 x 88 m and 56 m tall, sealed by an
 insulating concrete liner, with the metro crossing it north to south at level 0. Every level is a solid plate of the
 same base tile (an equilateral triangle, 6.5 m sides) out to the liner; only whole tiles are used, so a narrow gap is
-left where the curved wall cuts the grid. Thirteen levels (−6 to +6, 3.5 m storeys) of
-hexagonal modules: covered avenues and alleys, three plazas, eight public spiral stairs, 51 multi-storey
-compounds with private stairs, light wells with bridges, and three sized air plants.
+left where the curved wall cuts the grid. Thirteen levels (−6 to +6, 3.5 m storeys), each a solid plate with no drops to the level below: covered avenues
+and alleys, three single-storey plazas, public spiral stairs with landings, multi-storey compounds with private
+stairs, three sized air plants, and low storage under the dome where the headroom is under 2.4 m.
 
 **Level 0, the arrivals floor:** the metro runs north-south in the two tile bands either side of x = 0 (the track
 pit west, the platform east). Three gates (north, main, freight) open from the platform onto Station Road, the next
