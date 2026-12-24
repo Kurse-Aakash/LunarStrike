@@ -1850,3 +1850,17 @@ bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, 'map01_pocket.glb'), export
 for o in bpy.data.objects: o.select_set(o in C_LEVEL.objects[:] and o.get('kind') != 'prop')   # the level alone: architecture and colliders, no furniture blocks
 bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, 'map01_pocket_level.glb'), export_format='GLB', use_selection=True, export_extras=True, export_yup=True)
 print('exported')
+
+# every tile of every level, for detail diagrams: (level, cell, tile, kind, unit, use, home zone, people in that home)
+_uid = {n: i for i, n in enumerate(ROOMS)}; _tl = []
+for cell in CELLS:
+    for k in LEVELS_OF[cell]:
+        for t in range(6):
+            ty = ttype(cell, t, k)
+            if ty is None: continue
+            n = UNIT_OF.get((cell, t, k)); n = n if n in _uid else None
+            _tl.append(dict(k=k, cell=list(cell), t=t, kind=ty, unit=_uid.get(n), use=FUNC.get(n) if n else ty,
+                            zone=HOME_ZONE[n][1] if n in HOME_ZONE else None, people=household(n) if n and FUNC.get(n) == 'living' else 0,
+                            pts=[[round(a, 3), round(b, 3)] for a, b in tri_pts(cell, t)]))
+json.dump(dict(tiles=_tl, R=R), open(os.path.join(OUT, 'tiles.json'), 'w'))
+print('tiles.json', len(_tl))
