@@ -48,6 +48,19 @@ straight on into the stair hall with no wall between them, and wherever it reach
 residents' street door; where that happens on a corner of a facade, its end widens into a small porch so the door sits in
 a straight run of wall. Narrow wedges between branches are closed up so its walls run straight. Its bends are single mitres, and wherever a hallway wall would meet another wall of a room at a sharp angle the spike is cut off square (`source/chamfer.py`), so no room corner on the hallway is sharper than about 115 degrees.
 
+**Furnishing by shape (level 0 so far, `SHAPE_LV=0`):** a building is a cluster of triangle tiles joined edge to edge,
+whatever hexagons they fall in, and its walls lie on lattice lines that run straight across hexagon edges; so each trade
+floor on level 0 is laid out from its whole shape by rules, not from a per-hexagon template. In order: a counter a step
+inside the street door; racks in the sharp 60-degree corners; the trade's wall kit (workbenches, shelves, the kitchen line
+or the bar on the walls farthest from the street, clinic beds head to the wall); then its floor kit (machines, gondolas,
+tables, desks, vats, crates, server racks) in rows along the longest wall's lattice direction, with the trade's aisle.
+Nothing goes within reach of a door, in front of the bathroom door, at a stair's landing or across an open edge to a
+same-trade neighbour, and every item is checked so the doors, the bathroom door and the landing stay joined by a walkway
+at least 0.9 m wide. `mapdata.json` `shapes` lists each floor's shape (`3a`, `5b`, ... by tile count), its tiles and
+hexagons and what went in. Bathroom squares now also keep clear of every doorway and of a stair's cylinder, and never cut a
+floor in two; where a stair hexagon leaves no room for 2.2 m they shrink, to 1.6 m at the least, or stand against the
+tile's outer wall.
+
 **Stair cylinders:** every spiral stair (public, residents' and compounds' private ones) stands in its own cylinder wall,
 floor to ceiling on every floor it serves, open only over its landing, where the stair meets the floor (it replaces the
 railings round the well). Where a stack's landing meets a street or plaza at its corner it stands open to it, with no wall.

@@ -137,15 +137,21 @@ func run() -> void:
 	await physics(20)
 	var gain3 := await climb(p, hc, 1.0, 5.0)
 	check(gain3 > 2.5, "climbs the Homes West residents' stair (%.2f m in 5 s)" % gain3)
-	# bathrooms are squares: four corners at right angles, every side 1.8 to 2.2 m
+	# bathrooms are squares: four corners at right angles, every side 1.6 to 2.2 m
 	var sq_bad := 0
 	for w in data["bathrooms"]:
 		var r: Array = w["room"]
 		if r.size() != 4: sq_bad += 1; continue
 		for i in 4:
 			var qa := Vector2(r[i][0], r[i][1]); var qb := Vector2(r[(i + 1) % 4][0], r[(i + 1) % 4][1]); var qc := Vector2(r[(i + 2) % 4][0], r[(i + 2) % 4][1])
-			if absf((qb - qa).length() - (qc - qb).length()) > 0.05 or (qb - qa).length() < 1.75 or (qb - qa).length() > 2.25 or absf((qb - qa).normalized().dot((qc - qb).normalized())) > 0.02: sq_bad += 1; break
-	check(data["bathrooms"].size() > 400 and sq_bad == 0, "%d bathrooms, all square rooms (%d not)" % [data["bathrooms"].size(), sq_bad])
+			if absf((qb - qa).length() - (qc - qb).length()) > 0.05 or (qb - qa).length() < 1.55 or (qb - qa).length() > 2.25 or absf((qb - qa).normalized().dot((qc - qb).normalized())) > 0.02: sq_bad += 1; break
+	check(data["bathrooms"].size() > 400 and sq_bad == 0, "%d bathrooms, all square rooms, 1.6-2.2 m (%d not)" % [data["bathrooms"].size(), sq_bad])
+	# level 0 furnished by shape: every trade floor laid out from all of its tiles, those across hexagons too, with its
+	# doors, bathroom door and stair landing still joined by a walkway
+	var sh: Array = data["shapes"].filter(func(x): return x["k"] == 0)
+	var sh_bad := sh.filter(func(x): return int(x["items"]) == 0 or not x["walk_ok"])
+	var sh_x := sh.filter(func(x): return int(x["hexes"]) > 1)
+	check(sh.size() >= 30 and sh_bad.size() == 0 and sh_x.size() >= 5, "level 0: %d trade floors furnished by shape (%d across hexagons), %d with no walkway or nothing in them" % [sh.size(), sh_x.size(), sh_bad.size()])
 	# Homes West and East: each three hexagons packed round one corner, the stair on that corner, every flat on its landing
 	for zs in data["home_stairs"]:
 		var fl: Array = data["hall_homes"].filter(func(h): return Vector2(h["x"], h["y"]).distance_to(Vector2(zs["x"], zs["y"])) < 9.0)
