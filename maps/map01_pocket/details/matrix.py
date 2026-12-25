@@ -200,7 +200,7 @@ def hallify(key, v):
     return v
 def layout(var, typ, mode='multi'):
     v = dict(var); spec = typ
-    if spec.get('hall'): v = hallify(v.get('_key'), v)
+    if spec.get('hall') and not v.get('corr_given'): v = hallify(v.get('_key'), v)     # a cluster drawing passes its own hallway
     units = v['units']
     if not spec.get('party') and len(units) > 1: units = [tuple(t for u in units for t in u)]          # one trade: one open floor
     U = [unary_union([tri(t) for t in u]) for u in units]
@@ -263,7 +263,7 @@ def layout(var, typ, mode='multi'):
                     sc_ = Lw - 0.5 * math.hypot(*m) / R
                     # the door sits near the lobby end of the wall, leaving the far corner of the flat clear to furnish
                     e0, e1 = (a, b) if math.hypot(*a) <= math.hypot(*b) else (b, a)
-                    f_ = min(0.5, 1.2 / Lw); md = (e0[0] + (e1[0] - e0[0]) * f_, e0[1] + (e1[1] - e0[1]) * f_)
+                    f_ = 0.5 if v.get('hdoor_mid') else min(0.5, 1.2 / Lw); md = (e0[0] + (e1[0] - e0[0]) * f_, e0[1] + (e1[1] - e0[1]) * f_)
                     if best is None or sc_ > best[0]: best = (sc_, a, b, md, math.atan2(n[1], n[0]))
             if best: hd.append(best[1:])
         v['hdoors'] = hd
@@ -432,7 +432,7 @@ def layout(var, typ, mode='multi'):
 def clipw(a, b, corr):
     # a wall stops at the hallway's edge
     if corr is None: return [(a, b)]
-    ln = LineString([a, b]).difference(corr)
+    ln = LineString([a, b]).difference(corr.buffer(0.01))      # a hair wider, so a wall lying on its edge goes too
     return [tuple(g.coords)[::len(g.coords) - 1] for g in (getattr(ln, 'geoms', None) or [ln]) if not g.is_empty and g.length > 0.05]
 def draw_floor(p, var, typ, key, mode='multi'):
     L_ = layout(dict(var, _key=key), typ, mode); v = L_['v']; corr = v.get('corr')
@@ -494,7 +494,7 @@ def draw_floor(p, var, typ, key, mode='multi'):
             g = [(math.dist(a, q) / math.dist(a, b), wd) for q, wd in gaps_spoke.get(s_, [])]; p.wall(a, b, WT, g, arcs=False)
     if typ.get('party') and len(v['units']) > 1:
         cp = L_['core']
-        for s_ in (1, 4):
+        for s_ in v.get('party_spokes', (1, 4)):
             a, b = (0, 0), V(s_); seg = [(a[0] + (b[0] - a[0]) * f / 40, a[1] + (b[1] - a[1]) * f / 40) for f in range(41)]
             run = [q for q in seg if not cp.buffer(0.05).contains(Point(q))]
             if len(run) > 1:
@@ -502,7 +502,7 @@ def draw_floor(p, var, typ, key, mode='multi'):
     if v.get('hall_tiles'):           # the stair hall against the flat: a wall with the flat's door, and the stair walled off
         for s_ in (1, 4):
             a, b = (V(s_)[0] * 1.75 / R, V(s_)[1] * 1.75 / R), V(s_)
-            p.wall(a, b, IW, [(0.55, 0.9)] if s_ == 4 else [], arcs=False)
+            p.wall(a, b, IW, [(0.55, 0.9)] if s_ == 4 and any(d[2] == 'h' for d in v['doors']) else [], arcs=False)
         for i in range(12):           # the stair's own wall on the flat's side
             a0, a1 = math.radians(90 + 15 * i), math.radians(90 + 15 * (i + 1)); r_ = 1.75
             p.line((r_ * math.cos(a0), r_ * math.sin(a0)), (r_ * math.cos(a1), r_ * math.sin(a1)), '#2d2b28', 3.0)
