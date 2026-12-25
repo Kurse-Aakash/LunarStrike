@@ -91,9 +91,9 @@ TYPES = [
      'Flats of 3+ tiles for about 4 people: a double bed and two singles on the quiet walls, a kitchenette, a table, a sofa and a TV.'),
     ('dorm', 'Staff dorms', dict(party=True, fix='BWS', per_unit=True, wall=[('bunk', 2, 'back'), ('counter', 1, 'any'), ('pcdesk', 1, 'any')], floor=[('table4', 1), ('lockers', 1)], beds_per_tile=1.33),
      'Four beds in two double bunks per 3 tiles, a kitchenette, a table, lockers and a shared computer.'),
-    ('living_hall', 'Homes, hallway', dict(party=True, hall=True, fix='BWS', per_unit=True, wall=[('bed_d', 1, 'back'), ('bed_s', 2, 'back'), ('counter', 1, 'any'), ('tv', 1, 'any')], floor=[('table4', 1), ('sofa', 1)]),
+    ('living_hall', 'Homes on the\ninterstitial hallway', dict(party=True, hall=True, fix='BWS', per_unit=True, wall=[('bed_d', 1, 'back'), ('bed_s', 2, 'back'), ('counter', 1, 'any'), ('tv', 1, 'any')], floor=[('table4', 1), ('sofa', 1)]),
      'The same flats inside a neighbourhood: a 1.4 m residents\u2019 hallway runs in the seam between hexagons, or along the wall between the two flats of a hexagon through a lobby at its centre; each flat has a door onto it. Last column: the residents\u2019 stair hexagon, its stair hall and one flat.'),
-    ('dorm_hall', 'Dorms, hallway', dict(party=True, hall=True, fix='BWS', per_unit=True, wall=[('bunk', 2, 'back'), ('counter', 1, 'any'), ('pcdesk', 1, 'any')], floor=[('table4', 1), ('lockers', 1)], beds_per_tile=1.33),
+    ('dorm_hall', 'Dorms on the\ninterstitial hallway', dict(party=True, hall=True, fix='BWS', per_unit=True, wall=[('bunk', 2, 'back'), ('counter', 1, 'any'), ('pcdesk', 1, 'any')], floor=[('table4', 1), ('lockers', 1)], beds_per_tile=1.33),
      'Dorm rooms laid out the same way on a residents\u2019 hallway: bunks on the quiet walls, the door off the hallway, the bathroom moved off it.'),
     ('food', 'Restaurants', dict(fix='BW|SINK', B=True, kitchen=True, wall=[('cook', 3, 'kitchen'), ('bench', 1, 'kitchen')], kfloor=[('prep', 1)], floor=[('table4', 6), ('table2', 4), ('counter3', 2)]),
      'Kitchen in the tile farthest from the street, round the scullery sink in the second wet corner, a hand basin by the line; tables for four and two in the rest.'),
@@ -524,12 +524,19 @@ def sheet(rows, out, part):
     for i, (key, tname, spec, cap_txt) in enumerate(rows):
         y0 = TOP + i * PH
         ctx.set_source_rgb(*hexc('#f4f1ea' if i % 2 == 0 else '#ffffff')); ctx.rectangle(0, y0, W, PH); ctx.fill()
-        ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(26); ctx.set_source_rgb(*hexc('#111')); ctx.move_to(30, y0 + 60); ctx.show_text(tname)
+        if spec.get('hall'):              # the interstitial rows: a tan band so they stand out
+            ctx.set_source_rgb(*hexc('#f3e6cc')); ctx.rectangle(0, y0, W, PH); ctx.fill()
+            ctx.set_source_rgb(*hexc('#c9a874')); ctx.rectangle(0, y0, 12, PH); ctx.fill()
+            ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(14); ctx.set_source_rgb(*hexc('#8a6a2e')); ctx.move_to(30, y0 + 28); ctx.show_text('INTERSTITIAL RESIDENTS\u2019 HALLWAY')
+        tl_ = tname.split('\n')
+        ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(26 if len(tl_) == 1 else 23); ctx.set_source_rgb(*hexc('#111'))
+        for k, ln in enumerate(tl_): ctx.move_to(30, y0 + 60 + 28 * k); ctx.show_text(ln)
+        dy = 28 * (len(tl_) - 1)
         ctx.select_font_face('DejaVu Sans', 0, 0); ctx.set_font_size(16); ctx.set_source_rgb(*hexc('#333'))
         cl = textwrap.wrap(cap_txt, 32)
-        for k, ln in enumerate(cl): ctx.move_to(30, y0 + 96 + 22 * k); ctx.show_text(ln)
+        for k, ln in enumerate(cl): ctx.move_to(30, y0 + 96 + dy + 22 * k); ctx.show_text(ln)
         ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_source_rgb(*hexc('#1f4d5c'))
-        for k, ln in enumerate(textwrap.wrap('Bathrooms: ' + BATH.get(key, ''), 32)): ctx.move_to(30, y0 + 110 + 22 * (len(cl) + k)); ctx.show_text(ln)
+        for k, ln in enumerate(textwrap.wrap('Bathrooms: ' + BATH.get(key, ''), 32)): ctx.move_to(30, y0 + 110 + dy + 22 * (len(cl) + k)); ctx.show_text(ln)
         for j, (vkey, vname, v) in enumerate(VARIANTS):
             ox = LW + j * PW + PW / 2; oy = y0 + 200
             p = Panel(ctx, ox, oy, S); cap, area = draw_floor(p, v, spec, vkey, 'single' if spec.get('hall') else 'multi')
