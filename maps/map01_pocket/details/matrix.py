@@ -92,7 +92,7 @@ TYPES = [
     ('dorm', 'Staff dorms', dict(party=True, fix='BWS', per_unit=True, wall=[('bunk', 2, 'back'), ('counter', 1, 'any'), ('pcdesk', 1, 'any')], floor=[('table4', 1), ('lockers', 1)], beds_per_tile=1.33),
      'Four beds in two double bunks per 3 tiles, a kitchenette, a table, lockers and a shared computer.'),
     ('living_hall', 'Homes on the\ninterstitial hallway', dict(party=True, hall=True, fix='BWS', per_unit=True, wall=[('bed_d', 1, 'back'), ('bed_s', 2, 'back'), ('counter', 1, 'any'), ('tv', 1, 'any')], floor=[('table4', 1), ('sofa', 1)]),
-     'The same flats inside a neighbourhood: a 1.4 m residents\u2019 hallway runs in the seam between hexagons, or along the wall between the two flats of a hexagon through a lobby at its centre; each flat has a door onto it. Last column: the residents\u2019 stair hexagon, its stair hall and one flat.'),
+     'The same flats inside a neighbourhood: a 1.4 m residents\u2019 hallway runs in the seam between hexagons, or along the wall between the two flats of a hexagon through a lobby at its centre; each flat has a door onto it. Last column: the residents\u2019 stair hexagon, its stair hall and one flat. Pale strips outside: the hallway carrying on past the corner along the next seam.'),
     ('dorm_hall', 'Dorms on the\ninterstitial hallway', dict(party=True, hall=True, fix='BWS', per_unit=True, wall=[('bunk', 2, 'back'), ('counter', 1, 'any'), ('pcdesk', 1, 'any')], floor=[('table4', 1), ('lockers', 1)], beds_per_tile=1.33),
      'Dorm rooms laid out the same way on a residents\u2019 hallway: bunks on the quiet walls, the door off the hallway, the bathroom moved off it.'),
     ('food', 'Restaurants', dict(fix='BW|SINK', B=True, kitchen=True, wall=[('cook', 3, 'kitchen'), ('bench', 1, 'kitchen')], kfloor=[('prep', 1)], floor=[('table4', 6), ('table2', 4), ('counter3', 2)]),
@@ -179,15 +179,18 @@ def hallify(key, v):
     v = dict(v); v['street'] = tuple(v['street']); hexp = HEXP
     if key == 'whole':
         line = [V(1), (0.0, 0.0), V(4)]; v['wet'] = [2, 5]; v['wet_r0'] = LOBBY_R + 0.15
+        v['doors'] = []                   # inside the block: each flat's way in is its hallway door
         strip = unary_union([LineString(line).buffer(HALL_W / 2, cap_style=2, join_style=2), Polygon([(LOBBY_R * math.cos(math.radians(30 + 60 * i)), LOBBY_R * math.sin(math.radians(30 + 60 * i))) for i in range(6)])])
     elif key == 'public':             # the residents' stair hexagon: the stair hall is the half beside the stair
         v.update(units=[(1, 2, 3)], street=(), core='hspiral', wet=[2], wet_r0=1.9, hall_tiles=(4, 5, 0),
-                 doors=[(edge_pt(5, 0.5), 0.0, 5), (edge_pt(0, 0.5), 0.0, 0), ((0.0, -(1.75 + 0.55 * (R - 1.75))), math.pi, 'h', 0.9)])
+                 doors=[(edge_pt(0, 0.5), 0.0, 0), ((0.0, -(1.75 + 0.55 * (R - 1.75))), math.pi, 'h', 0.9)])
         a, b = edge(5); strip = LineString([a, b]).buffer(HALL_W / 2, cap_style=2, join_style=2)
     else:
         t = dict(half=2, arc4=1, arc5=2)[key]; a, b = edge(t); strip = LineString([a, b]).buffer(HALL_W / 2, cap_style=2, join_style=2)
         if key == 'half': v['doors'] = [d for d in v['doors'] if d[2] != 's4']      # the hallway door is its second way in: the quiet wall gets the beds
-    v['corr_full'] = strip; v['corr'] = strip.intersection(hexp)
+    ends = [q for q in [V(t) for t in range(6)] if strip.buffer(0.05).contains(Point(q))]
+    stubs = [LineString([q, (q[0] * 1.12, q[1] * 1.12)]).buffer(HALL_W / 2, cap_style=2, join_style=2) for q in ends]
+    v['corr_full'] = unary_union([strip] + stubs); v['corr'] = strip.intersection(hexp)
     return v
 def layout(var, typ, mode='multi'):
     v = dict(var); spec = typ
@@ -284,6 +287,14 @@ def layout(var, typ, mode='multi'):
             segs.append((V(t), V(t + 1), 'outer', t))
             for s_, nb in ((t, (t - 1) % 6), ((t + 1) % 6, (t + 1) % 6)):
                 if nb in v['street']: segs.append(((0, 0), V(s_), 'street', t))
+        if v.get('corr') is not None:     # the hallway's walls on this unit's side are walls to furnish against too
+            for g in (getattr(v['corr'], 'geoms', None) or [v['corr']]):
+                cs = list(g.exterior.coords)
+                for a, b in zip(cs, cs[1:]):
+                    Lw = math.dist(a, b)
+                    if Lw < 1.2: continue
+                    m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); n_ = (-(b[1] - a[1]) / Lw * 0.3, (b[0] - a[0]) / Lw * 0.3)
+                    if u.contains(Point(m[0] + n_[0], m[1] + n_[1])) or u.contains(Point(m[0] - n_[0], m[1] - n_[1])): segs.append((a, b, 'hallw', units[ui][0]))
         def fits(poly, region, gap):
             if not region.buffer(1e-6).contains(poly): return False
             return all(not poly.buffer(gap).intersects(q[3]) for q in placed)
@@ -291,12 +302,13 @@ def layout(var, typ, mode='multi'):
             L, D, gap = MOD[mod]; got = 0
             for a, b, kind_, t in segs:
                 if where == 'back' and kind_ == 'street': continue
-                if where == 'back' and any(Point(d[0]).distance(Polygon([a, b, (0, 0)]).boundary) < 0.3 for d in v['doors']): continue
+                if where == 'back' and kind_ == 'hallw' and any(Point(d[0]).distance(LineString([a, b])) < 0.6 for d in v['doors']): continue
+                if where == 'back' and kind_ != 'hallw' and any(Point(d[0]).distance(Polygon([a, b, (0, 0)]).boundary) < 0.3 for d in v['doors']): continue
                 if where == 'kitchen' and (kitchen is None or not tri(t).buffer(0.05).contains(Polygon([a, b, ((a[0] + b[0]) / 2 * 0.9, (a[1] + b[1]) / 2 * 0.9)]))): continue
                 Lw = math.dist(a, b); d = ((b[0] - a[0]) / Lw, (b[1] - a[1]) / Lw); nrm = (-d[1], d[0])
                 mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
                 if nrm[0] * (0 - mid[0]) + nrm[1] * (0 - mid[1]) < 0 and kind_ == 'outer': nrm = (-nrm[0], -nrm[1])
-                if kind_ == 'street':
+                if kind_ in ('street', 'hallw'):
                     cen = u.centroid; 
                     if nrm[0] * (cen.x - mid[0]) + nrm[1] * (cen.y - mid[1]) < 0: nrm = (-nrm[0], -nrm[1])
                 ang = math.atan2(d[1], d[0])
@@ -375,8 +387,13 @@ def layout(var, typ, mode='multi'):
                     if fits(poly, region, gap): placed.append((mod, q, ang, poly)); got += 1; break
         for mod, n, where in spec['wall']:
             nn = n
-            if spec.get('per_unit') and mod in ('bunk',): nn = max(1, round(len(units[ui]) * 4 / 3 / 2))
+            if spec.get('per_unit') and mod in ('bunk',): nn = max(1, int(len(units[ui]) * 4 / 3 / 2 + 1e-9))     # 4 beds per 3 tiles, whole bunks, rounded down
+            before = sum(1 for q in placed if q[0] == mod)
             wall_mods(mod, nn, where)
+            miss = nn - (sum(1 for q in placed if q[0] == mod) - before)
+            if miss > 0 and where == 'back': wall_mods(mod, miss, 'any')                  # no quiet wall left: any wall
+            miss = nn - (sum(1 for q in placed if q[0] == mod) - before)
+            if miss > 0 and mod in ('bed_s', 'bed_d', 'bunk'): floor_mods(mod, miss, free)  # still short: free-standing
         if kitchen is not None:
             for mod, n in spec.get('kfloor', []): floor_mods(mod, n, free.intersection(kitchen))
             dining = free.difference(kitchen.buffer(0.4))
@@ -385,7 +402,9 @@ def layout(var, typ, mode='multi'):
             nn = n
             if spec.get('per_unit') is None and mod in ('desks4', 'gondola', 'card', 'vat', 'skid', 'rackrow', 'machine', 'table4', 'table2'):
                 nn = n
+            before = len(placed)
             floor_mods(mod, nn, dining)
+            if mod == 'table4' and len(placed) == before: floor_mods('table2', nn, dining)     # no room for four: a table for two
     return out
 # ---------------------------------------------------------------- draw
 def clipw(a, b, corr):
@@ -404,7 +423,13 @@ def draw_floor(p, var, typ, key, mode='multi'):
     for t in range(6):
         if t not in v['street']: p.line((0, 0), V(t), '#cdbfa6', 0.6, [3, 3])
     if corr is not None:              # the hallway: its floor here, and where it carries on into the next hexagon
-        for g in (getattr(v['corr_full'], 'geoms', None) or [v['corr_full']]): p.poly(list(g.exterior.coords), fill='#efe2c8', stroke='#b9a37c', lw=0.6)
+        for g in (getattr(v['corr_full'], 'geoms', None) or [v['corr_full']]): p.poly(list(g.exterior.coords), fill='#efe2c8')
+        for g in (getattr(v['corr_full'], 'geoms', None) or [v['corr_full']]):      # its walls beyond this hexagon, the far ends open: it carries on
+            cs = list(g.exterior.coords)
+            for a, b in zip(cs, cs[1:]):
+                m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+                if HEXP.buffer(-0.02).contains(Point(m)) or math.hypot(*m) > R * 1.06 and abs(math.dist(a, b) - HALL_W) < 0.05: continue
+                for a_, b_ in clipw(a, b, HEXP.buffer(0.02)): p.line(a_, b_, '#9c9182', 2.2)
         for g in (getattr(corr, 'geoms', None) or [corr]): p.poly(list(g.exterior.coords), fill='#d9bf8e')
     for mod, c, ang, poly in L_['placed']: m_draw(p, mod, c, ang)
     for q0, q1 in L_.get('hdrs', []): p.line(q0, q1, '#5d6b75', 3.2)
@@ -465,7 +490,7 @@ def draw_floor(p, var, typ, key, mode='multi'):
             cs = list(g.exterior.coords)
             for a, b in zip(cs, cs[1:]):
                 if math.dist(a, b) < 0.1 or HEXP.exterior.distance(Point(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))) < 0.05: continue
-                if v.get('hall_tiles') and any(tri(t).buffer(0.05).contains(LineString([a, b])) for t in v['hall_tiles']): continue     # open to the stair hall
+                if v.get('hall_tiles') and unary_union([tri(t) for t in v['hall_tiles']]).buffer(0.05).contains(LineString([a, b])): continue     # open to the stair hall
                 p.wall(a, b, IW, [(0.5, 0.9)] if (round(a[0], 2), round(a[1], 2), round(b[0], 2), round(b[1], 2)) in doors_at else [], arcs=False)
     if v['core'] == 'hspiral':
         rs = 1.55; p.poly([(rs * math.cos(a * math.pi / 24), rs * math.sin(a * math.pi / 24)) for a in range(48)], fill='#8f7cc8', stroke='#4b3a86', lw=0.8)
