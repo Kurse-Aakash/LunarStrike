@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pocket city level slicer</title>
-<meta name="claude:search" content="An interactive isometric 3D viewer of a game map: a town of hexagonal buildings stacked on thirteen levels inside an elliptical pocket. The viewer slices the stack level by level with an elevator-style panel, shows each floor as a cutaway with its rooms coloured by use, and reports homes, people, plazas and multi-storey compounds on the cut level, with the residents' halls and hallways that join each neighbourhood of homes to its own stair. Clicking a building isolates that one hexagon column on every level. Like an architectural section viewer or a building floor-plan explorer.">
+<meta name="claude:search" content="An interactive isometric 3D viewer of a game map: a town of hexagonal buildings stacked on thirteen levels inside an elliptical pocket. The viewer slices the stack level by level with an elevator-style panel, shows each floor as a cutaway with its rooms coloured by use, and reports homes, people, plazas and multi-storey compounds on the cut level, with the residents' halls and hallways that join each neighbourhood of homes to its own stair. Clicking a building isolates that one hexagon column on every level. A second layer shows the game's own built 3D model, walls, doors and stairs, cut at the same slice, and every floor can be shown at once. Like an architectural section viewer or a building floor-plan explorer.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -67,14 +67,21 @@ select{font:inherit;font-size:14px;min-height:40px;width:100%;background:#2b2a27
   <h2>Cut at level</h2>
   <div id="levels" role="group" aria-label="Levels"></div>
   <h2>Show</h2>
-  <div class="seg" role="group" aria-label="Show">
+  <div class="seg" role="group" aria-label="Show" style="grid-template-columns:1fr 1fr 1fr">
     <button id="mStack" aria-pressed="true">Stack below</button>
     <button id="mOne" aria-pressed="false">This floor</button>
+    <button id="mAll" aria-pressed="false">Every floor</button>
   </div>
   <div class="seg" role="group" aria-label="Spacing">
     <button id="sTight" aria-pressed="true">Stacked</button>
     <button id="sExpl" aria-pressed="false">Exploded</button>
   </div>
+  <h2>Layers</h2>
+  <div class="seg" role="group" aria-label="Layers">
+    <button id="lTiles" aria-pressed="true">Plan tiles</button>
+    <button id="lModel" aria-pressed="false">Built 3D model</button>
+  </div>
+  <p id="mstat" style="margin:0;font-size:13px;color:var(--dim)"></p>
   <h2>Building</h2>
   <p id="selhint" style="margin:0;font-size:14px;color:var(--dim)"></p>
   <div class="seg" role="group" aria-label="What a click keeps">
@@ -105,6 +112,8 @@ select{font:inherit;font-size:14px;min-height:40px;width:100%;background:#2b2a27
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/meshopt_decoder.js"></script>
 <script>
 {
 const USE = {
@@ -114,7 +123,7 @@ const USE = {
   storage:['Low storage','#8f877b'], server:['Server room','#7d8fa8'], alley:['Alley','#7b6a55'], road:['Street','#5e5b56'], plaza:['Plaza','#d8cd9c'], hall:['Residents\' hall and hallway','#c9b48f']
 };
 const TIER = {BWS:'#3d8fa0', BW:'#9fd6dc', SINK:'#b9c2c8'};
-const st = Object.assign({cut:0, mode:'stack', expl:false, hl:'none', liner:true, bath:true, sel:null, selKind:'hex'}, window.claude?.hot?.data || {});
+const st = Object.assign({cut:0, mode:'stack', expl:false, hl:'none', liner:true, bath:true, sel:null, selKind:'hex', tiles:true, model:false}, window.claude?.hot?.data || {});
 let D, scene, cam, ren, ctl, groups = [], labels = [], pickMeshes = [], unitN = {};
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -192,7 +201,7 @@ function inTile(t, x, y) {
   const d1 = d(P, a, b), d2 = d(P, b, c), d3 = d(P, c, a);
   return !((d1 < -1e-6 || d2 < -1e-6 || d3 < -1e-6) && (d1 > 1e-6 || d2 > 1e-6 || d3 > 1e-6));
 }
-const ringOK = (ci, cp) => st.sel == null ? inHl(cp.x, cp.y) : (st.selKind === 'hex' ? near(cp.x, cp.y) : selComp === ci);
+const ringOK = (ci, cp) => st.sel == null ? (!st.hl.endsWith('only') && inHl(cp.x, cp.y)) : (st.selKind === 'hex' ? near(cp.x, cp.y) : selComp === ci);
 function build() {
   selSet();
   for (const g of groups) scene.remove(g);
@@ -280,16 +289,16 @@ function build() {
   for (const s of D.stairs) {
     if (st.sel != null && (st.selKind === 'biz' || !near(s.x, s.y))) continue;
     if (st.sel == null && !inHl(s.x, s.y)) continue;
-    const top = Math.min(s.k1, st.cut), h = Yk(top) + (st.mode === 'stack' ? 1.6 : 1.6) - Yk(st.mode === 'stack' ? s.k0 : Math.max(s.k0, st.cut));
-    if (s.k0 > st.cut || h <= 0) continue;
+    const all = st.mode === 'every', top = all ? s.k1 : Math.min(s.k1, st.cut), base = Yk(st.mode === 'one' ? Math.max(s.k0, st.cut) : s.k0), h = Yk(top) + 1.6 - base;
+    if ((!all && s.k0 > st.cut) || h <= 0) continue;
     const m = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, h, 20), new THREE.MeshLambertMaterial({color:'#e39a3b'}));
-    const base = Yk(st.mode === 'stack' ? s.k0 : Math.max(s.k0, st.cut));
     m.position.copy(W3(s.x, s.y, base + h / 2)); sg.add(m);
   }
   for (const h of D.hstairs) {
     if (st.sel != null ? !(st.selKind === 'hex' && near(h.x, h.y)) : !inHl(h.x, h.y)) continue;
-    if (h.k0 > st.cut) continue;
-    const base = Yk(st.mode === 'stack' ? h.k0 : st.cut), top = Yk(Math.min(h.k1, st.cut)) + 1.6;
+    const all = st.mode === 'every';
+    if (!all && h.k0 > st.cut) continue;
+    const base = Yk(st.mode === 'one' ? st.cut : h.k0), top = Yk(all ? h.k1 : Math.min(h.k1, st.cut)) + 1.6;
     if (top <= base) continue;
     const m = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, top - base, 18), new THREE.MeshLambertMaterial({color:'#7b63c4'}));
     m.position.copy(W3(h.x, h.y, (base + top) / 2)); sg.add(m);
@@ -307,15 +316,89 @@ function build() {
 function show() {
   for (const g of groups) {
     if (g.userData.stairs) continue;
-    const k = g.userData.k; const vis = st.mode === 'stack' ? k <= st.cut : k === st.cut; g.visible = vis;
+    const k = g.userData.k, all = st.mode === 'every'; g.visible = all || (st.mode === 'stack' ? k <= st.cut : k === st.cut);
     for (const m of g.children) {
       if (m.userData.liner) { m.visible = st.liner && k === st.cut; continue; }
-      if (m.userData.bath) { m.visible = st.bath && k === st.cut; continue; }
-      m.visible = m.userData.kind === 'mass' ? (k < st.cut && !st.expl) : (k === st.cut || (st.expl && k < st.cut));
+      if (m.userData.bath) { m.visible = st.bath && (k === st.cut || all); }
+      else m.visible = m.userData.kind === 'mass' ? (k < st.cut && !st.expl && !all) : (all || k === st.cut || (st.expl && k < st.cut));
+      if (m.material) m.material.visible = st.tiles;
     }
   }
+  for (const g of groups) if (g.userData.stairs) g.visible = st.tiles;
+  showModel();
   pickMeshes = groups.filter(g => g.visible && !g.userData.stairs).flatMap(g => g.children.filter(m => m.visible && m.isMesh && m.userData.faces && !m.userData.walls && !m.userData.bath));
   ui(); render();
+}
+// the built 3D model: the game's own geometry (walls with their doors, stairs, landings, hallways), level by level,
+// cut by clipping planes at the slice and, when one building or neighbourhood is picked, to the box round it
+let MODEL = null, modelLoading = false; const CLIPS = [];
+function levelOf(name) { const m = name.match(/^L([+-]?\d+)_/); return m ? +m[1] : name.startsWith('Metro') ? 0 : null; }
+function loadModel() {
+  if (MODEL || modelLoading) return; modelLoading = true; $('mstat').textContent = 'Loading the built model…';
+  const ld = new THREE.GLTFLoader(); ld.setMeshoptDecoder(MeshoptDecoder);
+  ld.load('model.glb', g => {
+    MODEL = {};
+    for (const n of [...g.scene.children]) {
+      const k = levelOf(n.name); if (k == null) continue;
+      const grp = MODEL[k] || (MODEL[k] = new THREE.Group());
+      n.traverse(o => { if (o.isMesh) { const c0 = o.material.color ? o.material.color.clone() : new THREE.Color('#ccc');
+        o.material = maskedMat(c0, k); o.userData.kind3 = n.name.split('_')[1]; } });
+      grp.add(n);
+    }
+    for (const k in MODEL) { MODEL[k].userData.k = +k; scene.add(MODEL[k]); }
+    modelLoading = false; $('mstat').textContent = ''; showModel(); render();
+  }, e => { $('mstat').textContent = 'Loading the built model… ' + (e.total ? Math.round(e.loaded / e.total * 100) + '%' : (e.loaded / 1e6).toFixed(1) + ' MB'); },
+  () => { modelLoading = false; st.model = false; $('mstat').textContent = 'The built model could not be loaded.'; ui(); });
+}
+// isolation for the built model: a top-down mask of the kept tiles on each level (a little wider, so the walls on
+// their edges stay), sampled per pixel; everything outside it is dropped
+const MB = [-62, 62, -50, 50], MASKS = {}, MATS = [];
+function maskedMat(c0, k) {
+  const m = new THREE.MeshLambertMaterial({color:c0, side:THREE.DoubleSide, clippingPlanes:CLIPS});
+  const u = {uMask:{value:null}, uMaskOn:{value:0}, uBox:{value:new THREE.Vector4(MB[0], MB[1], MB[2], MB[3])}};
+  m.userData.u = u; m.userData.k = k; MATS.push(m);
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, u);
+    sh.vertexShader = 'varying vec3 vWP;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = 'varying vec3 vWP;\nuniform sampler2D uMask;\nuniform float uMaskOn;\nuniform vec4 uBox;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>',
+      '#include <clipping_planes_fragment>\n if (uMaskOn > 0.5) { vec2 mu = vec2((vWP.x - uBox.x) / (uBox.y - uBox.x), (-vWP.z - uBox.z) / (uBox.w - uBox.z)); if (texture2D(uMask, mu).r < 0.5) discard; }');
+  };
+  return m;
+}
+function buildMasks() {
+  const on = st.sel != null || st.hl !== 'none';
+  for (let k = -6; k <= 6; k++) {
+    if (!on) break;
+    const cv = MASKS[k]?.image || document.createElement('canvas'); cv.width = cv.height = 1024;
+    const g = cv.getContext('2d'), sx = 1024 / (MB[1] - MB[0]), sy = 1024 / (MB[3] - MB[2]);
+    g.fillStyle = '#000'; g.fillRect(0, 0, 1024, 1024); g.fillStyle = g.strokeStyle = '#fff'; g.lineWidth = 0.7 * sx; g.lineJoin = 'round';
+    for (const t of D.tiles) if (t[0] === k && keep(t)) {
+      g.beginPath(); [0, 1, 2].forEach(j => { const v = vert(t[1], t[2], j); g[j ? 'lineTo' : 'moveTo']((v[0] - MB[0]) * sx, (MB[3] - v[1]) * sy); });
+      g.closePath(); g.fill(); g.stroke();
+    }
+    if (!MASKS[k]) { MASKS[k] = new THREE.CanvasTexture(cv); } else MASKS[k].needsUpdate = true;
+  }
+  for (const m of MATS) { m.userData.u.uMaskOn.value = on ? 1 : 0; m.userData.u.uMask.value = on ? MASKS[m.userData.k] : null; }
+}
+function isoBox() {
+  if (st.sel == null && st.hl === 'none') return null;
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (const t of D.tiles) if (keep(t)) for (let j = 0; j < 3; j++) { const v = vert(t[1], t[2], j); x0 = Math.min(x0, v[0]); x1 = Math.max(x1, v[0]); y0 = Math.min(y0, v[1]); y1 = Math.max(y1, v[1]); }
+  return x0 < x1 ? [x0 - 0.3, x1 + 0.3, y0 - 0.3, y1 + 0.3] : null;
+}
+function showModel() {
+  if (!MODEL) return;
+  CLIPS.length = 0;
+  if (st.mode !== 'every') CLIPS.push(new THREE.Plane(new THREE.Vector3(0, -1, 0), Yk(st.cut) + 1.6));
+  if (st.mode === 'one') CLIPS.push(new THREE.Plane(new THREE.Vector3(0, 1, 0), -(Yk(st.cut) - 0.45)));
+  buildMasks();
+  for (const k in MODEL) {
+    const g = MODEL[k], kk = +k;
+    g.visible = st.model && (st.mode === 'every' || (st.mode === 'stack' ? kk <= st.cut : kk === st.cut));
+    g.position.y = kk * (GAP() - D.storey);
+    g.traverse(o => { if (o.isMesh) o.visible = !(st.expl && (o.userData.kind3 === 'stairs' || o.userData.kind3 === 'ramp')); });
+  }
+  if (!modelLoading) $('mstat').textContent = '';
 }
 function moveTarget() {
   const y = Yk(st.cut); const d = y - ctl.target.y; ctl.target.y = y; cam.position.y += d; ctl.update();
@@ -359,7 +442,8 @@ function bcard() {
 }
 function ui() {
   for (const b of document.querySelectorAll('#levels button')) b.setAttribute('aria-pressed', +b.dataset.k === st.cut);
-  $('mStack').setAttribute('aria-pressed', st.mode === 'stack'); $('mOne').setAttribute('aria-pressed', st.mode === 'one');
+  $('mStack').setAttribute('aria-pressed', st.mode === 'stack'); $('mOne').setAttribute('aria-pressed', st.mode === 'one'); $('mAll').setAttribute('aria-pressed', st.mode === 'every');
+  $('lTiles').setAttribute('aria-pressed', st.tiles); $('lModel').setAttribute('aria-pressed', st.model);
   $('sTight').setAttribute('aria-pressed', !st.expl); $('sExpl').setAttribute('aria-pressed', st.expl);
   $('tLiner').setAttribute('aria-pressed', st.liner); $('tBath').setAttribute('aria-pressed', st.bath); $('hl').value = st.hl;
   $('kHex').setAttribute('aria-pressed', st.selKind === 'hex'); $('kBiz').setAttribute('aria-pressed', st.selKind === 'biz');
@@ -369,9 +453,10 @@ function ui() {
   const homes = new Map(), dorms = new Set();
   for (const t of ts) { const u = D.uses[t[3]]; if (u === 'living') homes.set(t[4], t[6]); if (u === 'dorm') dorms.add(t[4]); }
   const people = [...homes.values()].reduce((a, b) => a + b, 0);
-  const plz = D.plazas.filter(p => p.k0 <= k && k <= p.k1 && inHl(p.x, p.y)).map(p => p.name);
+  const plz = st.hl.endsWith('only') ? [] : D.plazas.filter(p => p.k0 <= k && k <= p.k1 && inHl(p.x, p.y)).map(p => p.name);
   const cps = D.comps.filter((c, ci) => c.k0 <= k && k <= c.k1 && ringOK(ci, c));
-  const wet = D.baths.filter(b => b[0] === k && inHl(b[1], b[2]));
+  const only = st.hl.endsWith('only');
+  const wet = D.baths.filter(b => b[0] === k && (only ? ts.some(t => inTile(t, b[1], b[2])) : inHl(b[1], b[2])));
   const hn = {west:'Homes West', east:'Homes East', westonly:'Homes West', eastonly:'Homes East', homes:'homes and dorms', comps:'compounds'}[st.hl];
   $('card').innerHTML = `<h3>${k ? 'Level ' + (k > 0 ? '+' : '') + k : 'Level 0, the metro'}</h3>${hn ? `<div style="font-size:14px;color:var(--hot)">${st.hl.endsWith('only') ? 'Only ' + hn + ' itself: its flats, stair hall and hallway' : 'Only the hexagons that hold ' + hn + ' on any floor'}</div>` : ''}
     <div class="big"><div><b>${homes.size}</b><span>homes</span></div><div><b>${people}</b><span>people in them</span></div><div><b>${dorms.size}</b><span>staff dorms</span></div><div><b>${cps.length}</b><span>compounds</span></div></div>
@@ -410,7 +495,7 @@ function start(saved) {
     scene = new THREE.Scene(); scene.background = new THREE.Color('#1f1e1c');
     scene.add(new THREE.HemisphereLight('#ffffff', '#4a443c', 0.75));
     const sun = new THREE.DirectionalLight('#ffffff', 0.55); sun.position.set(-60, 120, 80); scene.add(sun);
-    ren = new THREE.WebGLRenderer({antialias:true}); ren.setPixelRatio(Math.min(devicePixelRatio, 2)); box.appendChild(ren.domElement);
+    ren = new THREE.WebGLRenderer({antialias:true}); ren.localClippingEnabled = true; ren.setPixelRatio(Math.min(devicePixelRatio, 2)); box.appendChild(ren.domElement);
     cam = new THREE.OrthographicCamera(-1, 1, 1, -1, -2000, 2000);
     ctl = new THREE.OrbitControls(cam, ren.domElement); ctl.enableDamping = false; ctl.addEventListener('change', render);
     ctl.target.set(0, Yk(st.cut), 0);
@@ -432,6 +517,9 @@ function start(saved) {
     });
     $('mStack').onclick = () => { st.mode = 'stack'; build(); };
     $('mOne').onclick = () => { st.mode = 'one'; build(); };
+    $('mAll').onclick = () => { st.mode = 'every'; build(); };
+    $('lTiles').onclick = () => { st.tiles = !st.tiles; show(); };
+    $('lModel').onclick = () => { st.model = !st.model; if (st.model) { if (st.tiles && !MODEL) st.tiles = false; loadModel(); } show(); };
     $('sTight').onclick = () => { st.expl = false; build(); moveTarget(); };
     $('sExpl').onclick = () => { st.expl = true; build(); moveTarget(); };
     $('kHex').onclick = () => { st.selKind = 'hex'; st.sel != null ? select(st.sel) : ui(); };
@@ -471,7 +559,8 @@ function start(saved) {
     });
     addEventListener('keydown', e => { if (e.key === 'Escape' && st.sel != null) clearSel(); });
     ren.domElement.addEventListener('pointerleave', () => { tip.style.display = 'none'; });
-    window.claude?.hot?.snapshot?.(() => ({cut:st.cut, mode:st.mode, expl:st.expl, hl:st.hl, liner:st.liner, bath:st.bath, sel:st.sel, selKind:st.selKind}));
+    window.claude?.hot?.snapshot?.(() => ({cut:st.cut, mode:st.mode, expl:st.expl, hl:st.hl, liner:st.liner, bath:st.bath, sel:st.sel, selKind:st.selKind, tiles:st.tiles, model:st.model}));
+    if (st.model) loadModel();
     if (st.sel != null) select(st.sel);
   }).catch(err => { $('load').textContent = 'Could not load the map data: ' + err.message; });
 }
