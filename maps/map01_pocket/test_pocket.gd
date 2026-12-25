@@ -146,6 +146,34 @@ func run() -> void:
 			var qa := Vector2(r[i][0], r[i][1]); var qb := Vector2(r[(i + 1) % 4][0], r[(i + 1) % 4][1]); var qc := Vector2(r[(i + 2) % 4][0], r[(i + 2) % 4][1])
 			if absf((qb - qa).length() - (qc - qb).length()) > 0.05 or (qb - qa).length() < 1.55 or (qb - qa).length() > 2.25 or absf((qb - qa).normalized().dot((qc - qb).normalized())) > 0.02: sq_bad += 1; break
 	check(data["bathrooms"].size() > 400 and sq_bad == 0, "%d bathrooms, all square rooms, 1.6-2.2 m (%d not)" % [data["bathrooms"].size(), sq_bad])
+	# looking up: atriums, mezzanines and street slots. Straight up from the floor of each atrium there is no slab until its
+	# lit top; down through a mezzanine's void you see the floor below it; the street slots are open over level 0
+	var space := scene.get_viewport().world_3d.direct_space_state
+	check(data["atria"].size() >= 3 and data["mezzanines"].size() >= 2 and data["street_slots"].size() >= 2, "%d atriums, %d mezzanines, %d street slots" % [data["atria"].size(), data["mezzanines"].size(), data["street_slots"].size()])
+	var at_ok := 0
+	for at in data["atria"]:
+		var top := Vector3(at["x"] + 2.0 * cos(deg_to_rad(120.0)), int(at["k1"]) * 3.5 + 3.0, -(at["y"] + 2.0 * sin(deg_to_rad(120.0))))      # beside the bridges
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(top, top - Vector3(0, 30, 0)))
+		if hit and absf(hit["position"].y - int(at["k0"]) * 3.5) < 1.0: at_ok += 1
+		elif hit: printerr("  atrium ray ", at["name"], " hit ", hit["collider"].get_parent().name, " y ", hit["position"].y)
+	check(at_ok == data["atria"].size(), "%d of %d atriums open from top to bottom (a ray from the top lands on the bottom floor)" % [at_ok, data["atria"].size()])
+	var mz_ok := 0
+	for mz in data["mezzanines"]:
+		var c3 := Vector3(mz["x"], 0, -mz["y"]); var best := false
+		for tt in mz["tiles"]:
+			var a := deg_to_rad(60.0 * tt + 60.0)          # the middle of the tile, 4 m out
+			var pt := c3 + Vector3(4.0 * cos(a), (int(mz["k"]) + 1) * 3.5 + 1.0, -4.0 * sin(a))
+			var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(pt, pt - Vector3(0, 6, 0)))
+			if hit and absf(hit["position"].y - int(mz["k"]) * 3.5) < 1.2: best = true
+			elif hit: printerr("  mezz ray ", mz["type"], " ", tt, " hit ", hit["collider"].get_parent().name, " y ", hit["position"].y)
+		if best: mz_ok += 1
+	check(mz_ok == data["mezzanines"].size(), "%d of %d mezzanines open to the floor below (7 m)" % [mz_ok, data["mezzanines"].size()])
+	var sl_ok := 0
+	for sl in data["street_slots"]:
+		var pt := Vector3(sl["x"], int(sl["k"]) * 3.5 + 1.0, -(float(sl["y0"]) + float(sl["y1"])) / 2.0)
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(pt, pt - Vector3(0, 6, 0)))
+		if hit and absf(hit["position"].y - (int(sl["k"]) - 1) * 3.5) < 0.6: sl_ok += 1
+	check(sl_ok == data["street_slots"].size(), "%d of %d street slots open to the street below" % [sl_ok, data["street_slots"].size()])
 	# level 0 furnished by shape: every trade floor laid out from all of its tiles, those across hexagons too, with its
 	# doors, bathroom door and stair landing still joined by a walkway
 	var sh: Array = data["shapes"].filter(func(x): return x["k"] == 0)

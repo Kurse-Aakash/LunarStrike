@@ -63,6 +63,18 @@ takes fewer than three items is laid out again with a three-quarter-size kit and
 floor in two; where a stair hexagon leaves no room for 2.2 m they shrink, to 1.6 m at the least, or stand against the
 tile's outer wall.
 
+**Looking up (`LOOKUP=1`, the default):** storeys are 3.5 m, too low for a mezzanine inside one, so the city opens up
+by taking slab away over part of a space and keeping a gallery round it (`atria`, `mezzanines`, `street_slots` in
+`mapdata.json`). Atrium plazas: wherever a hexagon is a whole plaza on three or more floors in a row (at most four storeys)
+the inner hexagon of each upper floor is cut away: a void 5.6 m across inside a 2.8 m gallery ring with a glass balustrade
+and steel top rail, a bridge across it on every second floor along a lattice line, and lit panels under the top (8
+atriums, in the plaza columns above and below the station). Mezzanine businesses: a multi-storey trade whose floor and the
+floor above are both trades loses the two tiles of the upper floor farthest from its stair landing (never a tile with a
+door, the bathroom or the stair), so the floor below rises 7 m there under a gallery (6). Street slots: along the West
+and East avenues the level 1 street is cut down the middle, 2.4 m wide, over the level 0 street, leaving 1.6 m walkways
+along the shopfronts and a footbridge at every hexagon row (13 lengths). Furniture, staff and bathrooms keep off every
+void, and the Godot test casts rays down each one to check it is open to the floor below.
+
 **Stair cylinders:** every spiral stair (public, residents' and compounds' private ones) stands in its own cylinder wall,
 floor to ceiling on every floor it serves, open only over its landing, where the stair meets the floor (it replaces the
 railings round the well). Where a stack's landing meets a street or plaza at its corner it stands open to it, with no wall.
