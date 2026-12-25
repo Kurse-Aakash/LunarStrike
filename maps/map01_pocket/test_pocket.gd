@@ -110,7 +110,7 @@ func run() -> void:
 	await physics(20)
 	var gain2 := await climb(p, cc, 1.0, 5.0)
 	check(gain2 > 2.5, "climbs compound C%d's private stair (%.2f m in 5 s)" % [comp["id"], gain2])
-	# the residents' stair of Homes West, from its stair hall at level 0
+	# the residents' stair of Homes West, from its landing at level 0
 	var hs: Dictionary = data["home_stairs"][0]
 	var hc := Vector3(hs["x"], 0.0, -hs["y"])
 	var lh := deg_to_rad(float(hs["landing_deg"]) + 30.0)
@@ -119,14 +119,13 @@ func run() -> void:
 	await physics(20)
 	var gain3 := await climb(p, hc, 1.0, 5.0)
 	check(gain3 > 2.5, "climbs the Homes West residents' stair (%.2f m in 5 s)" % gain3)
-	check(data["hall_homes"].size() > 80, "%d homes open onto a residents' hallway" % data["hall_homes"].size())
+	# Homes West and East: each one hexagon stack, two flats on every floor, both on the landing round the stair
+	for zs in data["home_stairs"]:
+		var fl: Array = data["hall_homes"].filter(func(h): return Vector2(h["x"], h["y"]).distance_to(Vector2(zs["x"], zs["y"])) < 7.0)
+		check(fl.size() >= 2 * (zs["k1"] - zs["k0"] + 1) - 1, "%s stack: %d flats on its landing over %d floors" % ["Homes West" if zs["zone"] == 0 else "Homes East", fl.size(), zs["k1"] - zs["k0"] + 1])
 	# level 0: side streets built over; a building left without a street merged into its neighbour, no alley rooms left
 	var mg: Array = data["merged"].filter(func(m): return m["k"] == 0)
 	check(mg.size() >= 10 and data["alleys"].get("0", []).size() == 0, "level 0: %d buildings merged inward, no alley rooms" % mg.size())
-	# level 0: Homes West rebuilt as a cluster, every flat of it on the hallway
-	var l0: Array = data["hall_homes"].filter(func(h): return h["k"] == 0 and h["zone"] == 0)
-	var hz0: Array = data["home_zones"].filter(func(z): return z["k"] == 0 and z["zone"] == 0)
-	check(l0.size() >= 4 and hz0.size() == 1 and l0.size() >= hz0[0]["units"] - 1, "level 0 Homes West cluster: %d of its flats on the hallway" % l0.size())
 	# in from the street through a residents' street door (the one of Homes West on level 2), into the hallway
 	var sds: Array = data["hallway_doors"].filter(func(d): return d["to"] == "street")
 	check(sds.size() >= 20, "%d residents' street doors" % sds.size())

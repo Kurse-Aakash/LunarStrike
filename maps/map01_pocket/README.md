@@ -47,13 +47,13 @@ straight on into the stair hall with no wall between them, and wherever it reach
 residents' street door; where that happens on a corner of a facade, its end widens into a small porch so the door sits in
 a straight run of wall. Narrow wedges between branches are closed up so its walls run straight. Its bends are single mitres, and wherever a hallway wall would meet another wall of a room at a sharp angle the spike is cut off square (`source/chamfer.py`), so no room corner on the hallway is sharper than about 115 degrees.
 
-**Clusters (level 0 so far):** on level 0 Homes West is rebuilt as a cluster round its residents' stair: the two hexagons
-east of the stair hall are built solid (four street tiles closed, `CLUSTER_AT` in the build), the hallway runs only in the
-seams between hexagons, and each hexagon of two flats is split along the line that puts both flats on it, so all four
-flats open onto the hallway (`details/level0_homes_west_cluster.png`). The stair hexagon's other half is the avenue on this
-floor, with public stairs to its north-west and south-west, so the cluster can only grow east. Homes East keeps its
-earlier hallway on level 0: its stair sits between the Station Plaza, a station exit and two public stairs. Other levels
-are unchanged.
+**Homes as single stacks (for now):** Homes West and Homes East are each one hexagon stack, top to bottom (`STACK=1`, the
+default): the most solid hexagon near each side, whole on every floor it has (-5 to +5; the liner cuts it above and
+below). The residents' stair stands open in a small landing at its centre, two flats round it on every floor, each with
+its door on the landing and its bathroom beside it; on every floor where a corner of the hexagon meets a street a short
+hallway runs out to a residents' street door. 44 flats in all; every other unit is trade, work or staff dorms. The
+earlier neighbourhoods (homes grown out from the stair, hallways in the seams, the level-0 cluster) are still in the
+build with `STACK=0`.
 
 **Fewer streets (level 0 so far):** only the avenues stay open-air on level 0: Tube Lane and the dock, Station Road and
 the two outer avenues, with the plazas and a street link to every public stair and station exit (`STREETS_LV` in the
