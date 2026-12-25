@@ -588,6 +588,10 @@ def sheet(rows, out, part):
         for j, (vkey, vname, v) in enumerate(VARIANTS):
             ox = LW + j * PW + PW / 2; oy = y0 + 200
             p = Panel(ctx, ox, oy, S); cap, area = draw_floor(p, v, spec, vkey, 'single' if spec.get('hall') else 'multi')
+            if spec.get('hall') and vkey == 'public':      # this column is not the public spiral in these rows
+                ctx.select_font_face('DejaVu Sans', 0, 1); ctx.set_font_size(14); ctx.set_source_rgb(*hexc('#4b3a86'))
+                ln = 'here: the residents\u2019 stair, not a public one'
+                e_ = ctx.text_extents(ln); ctx.move_to(ox - e_[2] / 2, y0 + 17); ctx.show_text(ln)
             def unit_word(k, n): return k[:-1] if n == 1 and k.endswith('s') else k
             txt = f"{area * 10.7639:,.0f} sq ft" + ''.join(f" · {int(n)} {unit_word(k, n)}" for k, n in cap.items() if k not in ('cook line m',))
             ctx.select_font_face('DejaVu Sans', 0, 0); ctx.set_font_size(15); ctx.set_source_rgb(*hexc('#333'))
