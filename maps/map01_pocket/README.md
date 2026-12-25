@@ -55,13 +55,13 @@ floor, with public stairs to its north-west and south-west, so the cluster can o
 earlier hallway on level 0: its stair sits between the Station Plaza, a station exit and two public stairs. Other levels
 are unchanged.
 
-**Indoor passages (level 0 so far):** only the avenues stay open-air on level 0: Tube Lane and the dock, Station Road and
-the two outer avenues, with the plazas and a street link to every public stair and station exit (`PASS_LV`, `PASS_W` in the
-build). The side streets and the alley rooms are built over. Every building left without a street opens onto a public
-indoor passage, 2.4 m wide, running in the seams between hexagons from the street to it; beside a stair or a compound the
-passage takes its whole width out of the other side. Passages are open to the street at their mouths and have a 1 m door
-into each building they reach. `mapdata.json` lists `passages` (floor polygons) and `passage_doors`;
-`details/level0_streets_before_after.png` compares the floor before and after. `mapdata.json` lists
+**Fewer streets (level 0 so far):** only the avenues stay open-air on level 0: Tube Lane and the dock, Station Road and
+the two outer avenues, with the plazas and a street link to every public stair and station exit (`STREETS_LV` in the
+build). The side streets and the alley rooms are built over. A building left without a street of its own is merged into
+the building beside it that has one, repeatedly, so a deep block merges inward from its street fronts into a few larger
+buildings, each entered from the street; no passages or alley rooms are needed. `mapdata.json` lists `merged`;
+`details/level0_streets_before_after.png` compares the floor before and after. (Indoor passages in the seams are still in
+the build, off by default: `PASS_LV=0`.) `mapdata.json` lists
 `home_stairs`, `halls`, `hallways` (seam segments), `hallway_floor` (the floor polygons as built), `hallway_doors`
 (to a home or the street), `hall_lobbies` and `hall_homes`; the slicer draws them.
 

@@ -271,7 +271,8 @@ CLOSED = {(c, t, k) for k, d in CLUSTER_AT.items() for hs_, cs in d.items() for 
 # Indoor passages (level 0 first): only the avenues stay open-air (the north-south avenues, Station Road and Tube Lane with
 # the dock), with the plazas and a street link to every public stair and station exit; every other street tile becomes
 # floor for buildings, and the buildings it leaves without a street get a public passage, 2.4 m wide, in the seams.
-PASS_LV = {int(x) for x in os.environ.get('PASS_LV', '0').split(',') if x != ''}
+STREETS_LV = {int(x) for x in os.environ.get('STREETS_LV', '0').split(',') if x != ''}   # levels where only the avenues stay open-air
+PASS_LV = {int(x) for x in os.environ.get('PASS_LV', '').split(',') if x != ''}          # indoor passages: off; buildings merge instead
 PASS_W = float(os.environ.get('PASS_W', '2.4'))
 def _avenue(cell, t, k):
     r = road_id(cell, t, k); return r is not None and (r in ('stn', 'lane', 'dock') or r.startswith('ns'))
@@ -280,7 +281,7 @@ def _tile_nbrs(cell, t):
     n2 = neighbour(cell, t)
     if n2 in CELLS: yield n2, (t + 3) % 6
 STREET_KEPT = {}
-for k in PASS_LV:
+for k in STREETS_LV:
     road = {(c, t) for c in CELLS for t in range(6) if P(c, t, k) and (c, k) not in PLAZA_AT and on_road(c, t, k) and (c, t, k) not in CLOSED}
     keep = {ct for ct in road if _avenue(ct[0], ct[1], k)}
     def link(start):
@@ -361,6 +362,36 @@ for cell, k, arc in _left:
         continue
     uid = min(cands, key=lambda u: (len(UNITS[u]), u))
     for t in arc: UNITS[uid].append((cell, t)); UNIT_OF[(cell, t, k)] = uid
+# Where side streets were built over, a building left without a street of its own is merged into the building next to it
+# that has one: one larger business, entered from that street, with no passage needed (repeated, so a deep block merges
+# inwards from its street fronts). Clusters of homes and stair hexagons are left alone.
+MERGED = []
+def _unit_front(u, k):
+    for c, t in UNITS[u]:
+        n2 = neighbour(c, t)
+        if n2 in CELLS and ttype(n2, (t + 3) % 6, k) in ('road', 'plaza'): return True
+        if ttype(c, (t + 1) % 6, k) in ('road', 'plaza') or ttype(c, (t - 1) % 6, k) in ('road', 'plaza'): return True
+    return False
+def _unit_nbrs(u, k):
+    out = set()
+    for c, t in UNITS[u]:
+        for c2, t2 in ((c, (t + 1) % 6), (c, (t - 1) % 6), (neighbour(c, t), (t + 3) % 6)):
+            v = UNIT_OF.get((c2, t2, k))
+            if v and v != u: out.add(v)
+    return out
+_keepout = {c for k_, d in CLUSTER_AT.items() for hs_, cs in d.items() for c in [hs_] + list(cs)} | set(STAIRS)
+for k in sorted(STREETS_LV):
+    while True:
+        lone = sorted([u for u in UNITS if u[2] == k and u[0] not in _keepout and not _unit_front(u, k)], key=str)
+        done = False
+        for u in lone:
+            nb = sorted([v for v in _unit_nbrs(u, k) if v[0] not in _keepout and _unit_front(v, k)], key=lambda v: (len(UNITS[v]), str(v)))
+            if not nb: continue
+            v = nb[0]
+            for c, t in UNITS.pop(u): UNITS[v].append((c, t)); UNIT_OF[(c, t, k)] = v
+            MERGED.append((u, v)); done = True
+        if not done: break
+    print('merged buildings level', k, len([m for m in MERGED if m[0][2] == k]), 'still without a street', len([u for u in UNITS if u[2] == k and u[0] not in _keepout and not _unit_front(u, k)]))
 FOREIGN = set()       # hexagon floors that gave a pocket to a neighbour's unit (never a compound floor)
 for uid, tl in UNITS.items():
     for c, t in tl:
@@ -2487,6 +2518,7 @@ mapdata = dict(
               for k in range(KMIN, KMAX + 1) if PASS.get(lvtag(k)) is not None and not PASS[lvtag(k)].is_empty
               for g in (getattr(PASS[lvtag(k)], 'geoms', None) or [PASS[lvtag(k)]]) if g.geom_type == 'Polygon'],
     passage_doors=PASS_DOORS, passage_width=PASS_W,
+    merged=[dict(k=v[2], into=str(v), tiles=len(UNITS[v])) for u, v in MERGED if v in UNITS], streets_kept={str(k): len(v) for k, v in STREET_KEPT.items()},
     hallway_floor=[dict(k=k, pts=[(round(x, 3), round(y, 3)) for x, y in list(g.exterior.coords)[:-1]], holes=[[(round(x, 3), round(y, 3)) for x, y in list(r.coords)[:-1]] for r in g.interiors])
                    for k in range(KMIN, KMAX + 1) if CORR.get(lvtag(k)) is not None and not CORR[lvtag(k)].is_empty
                    for g in (getattr(CORR[lvtag(k)], 'geoms', None) or [CORR[lvtag(k)]]) if g.geom_type == 'Polygon'],
