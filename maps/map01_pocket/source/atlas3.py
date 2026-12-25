@@ -69,7 +69,7 @@ def legend(d, x, y, cols=1, colw=760, rowh=40, fs=25):
     d.text((x, y), 'Legend', font=f(34, True), fill='#111'); y += 52
     rows = [('box', '#e7a46a', 'Restaurant'), ('box', '#a7c98c', 'Shop'), ('box', '#9db2c8', 'Workshop / office'), ('box', '#c3aee6', 'Bar, bathhouse, card hall, brothel'),
             ('box', '#5fb39b', 'Farm (vats, racks)'), ('box', '#c7bd5a', 'Utility plant (air, water, heat)'), ('box', '#e9eef2', 'Clinic'),
-            ('box', '#a9746e', 'Warehouse / bulk store'), ('box', '#9ec9cf', 'BWS bathroom: basin, WC, shower'), ('box', '#cfe6e2', 'BW toilet: basin, WC (B: hand basin outside)'), ('box', '#97a2a8', 'Utility sink, open corner (not a bathroom)'), ('box', '#e2d3b8', 'Home (3+ tiles)'), ('box', '#c9b48f', "Residents' hall and hallway (homes only)"), ('box', '#6f5aa8', "Residents' stair (HW, HE)"), ('box', '#d4a5c9', 'Staff dorm (bunks)'), ('box', '#a89f91', 'Low storage (under 2.4 m headroom)'),
+            ('box', '#a9746e', 'Warehouse / bulk store'), ('box', '#9ec9cf', 'BWS bathroom: basin, WC, shower'), ('box', '#cfe6e2', 'BW toilet: basin, WC (B: hand basin outside)'), ('box', '#97a2a8', 'Utility sink, open corner (not a bathroom)'), ('box', '#e2d3b8', 'Home (3+ tiles)'), ('box', '#c9b48f', "Residents' hall and hallway (homes only)"), ('box', '#7b6a55', 'Public passage, indoor, 2.4 m (level 0)'), ('box', '#6f5aa8', "Residents' stair (HW, HE)"), ('box', '#d4a5c9', 'Staff dorm (bunks)'), ('box', '#a89f91', 'Low storage (under 2.4 m headroom)'),
             ('box', '#6d6a66', 'Street (covered)'), ('box', '#7b6a55', 'Alley (covered passage)'), ('box', '#d8cd9c', 'Plaza'),
             ('box', '#9c978d', 'Roof of a lower stack'), ('box', '#4c4a46', 'Open below / the liner'), ('lin', LC, 'Liner: inner face at waist height'), ('lind', '#f4c430', 'Liner at the floor (dashed yellow)'), ('lind', '#8fd3ff', 'Liner at the ceiling (dashed blue)'),
             ('disc', '#e39a3b', 'Public spiral stair (S#)'), ('box', '#c77a2a', 'Stair landing (flush with the floor)'), ('hex', CT, 'Compound C#: one business, 2-4 floors'), ('pdisc', '#a8571c', 'Private stair inside a compound'),
@@ -287,6 +287,11 @@ def level_page(k):
             cx, cy = P(ld['x'], ld['y'])
             t = (f"back stair up to {ld['k1']:+d}" if k == ld['k0'] else f"back stair down to {ld['k0']:+d}") + (f" (C{ld['comp']})" if ld['comp'] else '')
             callout(d, boxes, ld['x'], ld['y'], 'BACK STAIR', t + '  ·  ' + grid(ld['x'], ld['y']), '#7a4a08')
+    for g in D.get('passages', []):     # indoor public passages
+        if g['k'] != k: continue
+        from shapely.geometry import Polygon as _Pg
+        pg = _Pg(g['pts']); q = pg.representative_point(); cx, cy = P(q.x, q.y); bb = (cx - 50, cy - 16, cx + 50, cy + 16)
+        if boxes.free(bb, 2): halo_text(d, (cx, cy), 'passage', f(22, True), anchor='mm', fill='#3d3428', w=4); boxes.add(bb)
     lab = []
     for a in D['alleys'].get(str(k), []):
         if all(math.dist(a, b) > 9 for b in lab):
@@ -449,6 +454,7 @@ def cover():
              f"Bathrooms: {sum(1 for w in D['bathrooms'] if w.get('tier') == 'BWS')} BWS where people sleep or wash, {sum(1 for w in D['bathrooms'] if w.get('tier') == 'BW')} BW in trades, {len(D.get('basins', []))} hand basins, {len(D.get('sinks', []))} utility sinks.",
              'Freight: the west side of the track is the freight dock, with three cargo doors, warehouses behind it, goods lifts to bulk stores on -1, and a customs line at each end.',
              f"Every building has two entrances from a street, plaza or alley on every floor; {D['totals']['alleys']} units are covered passages (alleys) into the inner blocks.",
+             f"Level 0: only the avenues stay open-air; buildings without a street open onto public passages, {D.get('passage_width', 2.4):g} m wide, in the seams ({len(D.get('passage_doors', []))} buildings).",
              f"Air: three air plants (A1 to A3), sized so any two carry the peak load for about {D['air']['demand']['people']:,} people; page 3 has the sums.",
              'Grid squares are 10 m; letters run west to east, numbers north to south. North is up on every page. Page 2 lists every compound.']
     for n in notes: d.text((MX, y), '·  ' + n, font=f(27), fill='#222'); y += 39

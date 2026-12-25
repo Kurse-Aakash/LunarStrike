@@ -120,6 +120,17 @@ func run() -> void:
 	var gain3 := await climb(p, hc, 1.0, 5.0)
 	check(gain3 > 2.5, "climbs the Homes West residents' stair (%.2f m in 5 s)" % gain3)
 	check(data["hall_homes"].size() > 80, "%d homes open onto a residents' hallway" % data["hall_homes"].size())
+	# level 0: side streets built over; buildings without a street open onto indoor public passages
+	var pds: Array = data["passage_doors"].filter(func(d): return d["k"] == 0)
+	check(pds.size() >= 10 and data["passages"].size() > 0, "level 0: %d buildings open onto indoor passages" % pds.size())
+	# the passage has a floor
+	var pg: Array = data["passages"].filter(func(g): return g["k"] == 0)[0]["pts"]
+	var cen := Vector2.ZERO
+	for q in pg: cen += Vector2(q[0], q[1])
+	cen /= pg.size()
+	p.global_position = Vector3(cen.x, 0.1, -cen.y); p.velocity = Vector3.ZERO
+	await physics(30)
+	check(absf(p.global_position.y) < 0.3, "stands on a level 0 passage floor (y %.2f)" % p.global_position.y)
 	# level 0: Homes West rebuilt as a cluster, every flat of it on the hallway
 	var l0: Array = data["hall_homes"].filter(func(h): return h["k"] == 0 and h["zone"] == 0)
 	var hz0: Array = data["home_zones"].filter(func(z): return z["k"] == 0 and z["zone"] == 0)

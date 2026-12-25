@@ -53,7 +53,15 @@ seams between hexagons, and each hexagon of two flats is split along the line th
 flats open onto the hallway (`details/level0_homes_west_cluster.png`). The stair hexagon's other half is the avenue on this
 floor, with public stairs to its north-west and south-west, so the cluster can only grow east. Homes East keeps its
 earlier hallway on level 0: its stair sits between the Station Plaza, a station exit and two public stairs. Other levels
-are unchanged. `mapdata.json` lists
+are unchanged.
+
+**Indoor passages (level 0 so far):** only the avenues stay open-air on level 0: Tube Lane and the dock, Station Road and
+the two outer avenues, with the plazas and a street link to every public stair and station exit (`PASS_LV`, `PASS_W` in the
+build). The side streets and the alley rooms are built over. Every building left without a street opens onto a public
+indoor passage, 2.4 m wide, running in the seams between hexagons from the street to it; beside a stair or a compound the
+passage takes its whole width out of the other side. Passages are open to the street at their mouths and have a 1 m door
+into each building they reach. `mapdata.json` lists `passages` (floor polygons) and `passage_doors`;
+`details/level0_streets_before_after.png` compares the floor before and after. `mapdata.json` lists
 `home_stairs`, `halls`, `hallways` (seam segments), `hallway_floor` (the floor polygons as built), `hallway_doors`
 (to a home or the street), `hall_lobbies` and `hall_homes`; the slicer draws them.
 

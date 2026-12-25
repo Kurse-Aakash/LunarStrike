@@ -87,9 +87,10 @@ def ccw(poly):
     return poly if a > 0 else poly[::-1]
 
 CORR = {}             # level tag -> polygon of that floor's residents' hallways (filled once the homes are placed)
+CLIP = {}             # level tag -> hallways and public passages together: walls stop at them, furniture stays out
 def prism(level, kind, m, poly, z0, z1, col=True):
     if z1 - z0 < 0.01: return
-    if kind == 'prop' and level in CORR and CORR[level].intersects(SPoly(poly).buffer(0)): return      # furniture stays out of the hallway
+    if kind == 'prop' and level in CLIP and CLIP[level].intersects(SPoly(poly).buffer(0)): return      # furniture stays out of hallways and passages
     poly = ccw(poly); V, F = _acc(level, kind, m, col); n = len(poly); b = len(V)
     V += [(x, y, z0) for x, y in poly] + [(x, y, z1) for x, y in poly]
     F.append(tuple(range(b + n - 1, b - 1, -1))); F.append(tuple(range(b + n, b + 2 * n)))
@@ -100,10 +101,10 @@ def box(level, kind, m, x0, x1, y0, y1, z0, z1, col=True):
     if x1 - x0 > 0.01 and y1 - y0 > 0.01: prism(level, kind, m, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], z0, z1, col)
 
 def obox(level, kind, m, p0, p1, th, z0, z1, col=True):
-    if kind in ('wall', 'front', 'stairwell') and level in CORR and math.dist(p0, p1) > 0.02:
+    if kind in ('wall', 'front', 'stairwell') and level in CLIP and math.dist(p0, p1) > 0.02:
         ln = SLine([p0, p1])
-        if ln.intersects(CORR[level]):        # a wall stops at the hallway's edge
-            rest = ln.difference(CORR[level])
+        if ln.intersects(CLIP[level]):        # a wall stops at the edge of a hallway or passage
+            rest = ln.difference(CLIP[level].buffer(0.01))
             for g_ in (getattr(rest, 'geoms', None) or [rest]):
                 if g_.is_empty or g_.length < 0.05: continue
                 cs = list(g_.coords); obox(level, kind + '_', m, cs[0], cs[-1], th, z0, z1, col)
@@ -243,10 +244,71 @@ for k in [0, -2, 3] + [k for k in range(KMIN, KMAX + 1) if k not in (0, -2, 3)]:
         if cs: add_plaza(next(PLAZA_NAMES), k, cs)
 print('plazas', len(PLAZA_LIST), 'on', len({k for _, k, _ in PLAZA_LIST}), 'levels')
 
+# stair hexagons: the station exits, then cells whose centre sits on an avenue edge (the stairwell opens onto the road)
+def on_ns_line(c): return any(abs(CELLS[c][0] - m * AP) < 0.1 or abs(CELLS[c][0] - (m + 1) * AP) < 0.1 for m in ROADS_NS)
+# A stairwell is never exposed to the open pocket: it only serves floors where its hexagon is built all round (all six tiles).
+def complete_run(c, need=None):
+    runs = []; cur = []
+    for k in range(KMIN, KMAX + 1):
+        if complete(c, k): cur.append(k)
+        else:
+            if cur: runs.append(cur)
+            cur = []
+    if cur: runs.append(cur)
+    if need is not None: runs = [r for r in runs if need in r]
+    return max(runs, key=len) if runs else []
+cands = [c for c in CELLS if c not in VOIDS and c not in EXITS and abs(CELLS[c][0]) > AP + 1 and len(complete_run(c)) >= 4]
+random.shuffle(cands)
+STAIRS = set(EXITS)
+for c in sorted(cands, key=lambda c: not on_ns_line(c)):
+    gap = 1.5 if on_ns_line(c) else 2.1
+    if all(math.dist(CELLS[c], CELLS[s]) > gap * 2 * AP for s in STAIRS):
+        STAIRS.add(c)
 # Clusters of homes round a residents' stair (level 0 first): the hexagons round the stair are built solid, their street
 # tiles closed, so the residents' hallway can run in the seams between them. Each entry: level -> stair cell, cells closed.
 CLUSTER_AT = {0: {(-2, 0): [(-1, 0), (-2, 1)]}} if os.environ.get('CLUSTER', '1') == '1' else {}
 CLOSED = {(c, t, k) for k, d in CLUSTER_AT.items() for hs_, cs in d.items() for c in cs for t in range(6)}
+# Indoor passages (level 0 first): only the avenues stay open-air (the north-south avenues, Station Road and Tube Lane with
+# the dock), with the plazas and a street link to every public stair and station exit; every other street tile becomes
+# floor for buildings, and the buildings it leaves without a street get a public passage, 2.4 m wide, in the seams.
+PASS_LV = {int(x) for x in os.environ.get('PASS_LV', '0').split(',') if x != ''}
+PASS_W = float(os.environ.get('PASS_W', '2.4'))
+def _avenue(cell, t, k):
+    r = road_id(cell, t, k); return r is not None and (r in ('stn', 'lane', 'dock') or r.startswith('ns'))
+def _tile_nbrs(cell, t):
+    yield cell, (t + 1) % 6; yield cell, (t - 1) % 6
+    n2 = neighbour(cell, t)
+    if n2 in CELLS: yield n2, (t + 3) % 6
+STREET_KEPT = {}
+for k in PASS_LV:
+    road = {(c, t) for c in CELLS for t in range(6) if P(c, t, k) and (c, k) not in PLAZA_AT and on_road(c, t, k) and (c, t, k) not in CLOSED}
+    keep = {ct for ct in road if _avenue(ct[0], ct[1], k)}
+    def link(start):
+        # the shortest run of street tiles from these tiles to an avenue (or a plaza), kept open
+        from collections import deque as _dq
+        prev = {s_: None for s_ in start}; q = _dq(start)
+        while q:
+            u = q.popleft()
+            if u in keep and u not in start or ((u[0], k) in PLAZA_AT and u not in start):
+                while u is not None: 
+                    if u in road: keep.add(u)
+                    u = prev[u]
+                return True
+            for v in _tile_nbrs(*u):
+                if v in prev or not P(v[0], v[1], k): continue
+                if v in road or (v[0], k) in PLAZA_AT: prev[v] = u; q.append(v)
+        return False
+    for c in sorted(STAIRS):
+        if not complete(c, k): continue
+        own = [(c, t) for t in range(6) if (c, t) in road]
+        if own and not any(o in keep for o in own): link(own)
+    for name, kk, cs in PLAZA_LIST:
+        if kk != k: continue
+        pt = [(c, t) for c in cs for t in range(6) if P(c, t, k)]
+        if not any(v in keep for u in pt for v in _tile_nbrs(*u)): link(pt)
+    STREET_KEPT[k] = keep
+    for c, t in road - keep: CLOSED.add((c, t, k))
+    print('street plan level', k, 'street tiles', len(road), 'kept', len(keep), 'closed', len(road - keep))
 def ttype(cell, t, k):
     if not P(cell, t, k): return None
     if (cell, k) in PLAZA_AT: return 'plaza'
@@ -314,26 +376,6 @@ def node_of(cell, t, k):
     if ty in ('road', 'plaza'): return ('S', cell, t % 6, k)
     return None
 
-# stair hexagons: the station exits, then cells whose centre sits on an avenue edge (the stairwell opens onto the road)
-def on_ns_line(c): return any(abs(CELLS[c][0] - m * AP) < 0.1 or abs(CELLS[c][0] - (m + 1) * AP) < 0.1 for m in ROADS_NS)
-# A stairwell is never exposed to the open pocket: it only serves floors where its hexagon is built all round (all six tiles).
-def complete_run(c, need=None):
-    runs = []; cur = []
-    for k in range(KMIN, KMAX + 1):
-        if complete(c, k): cur.append(k)
-        else:
-            if cur: runs.append(cur)
-            cur = []
-    if cur: runs.append(cur)
-    if need is not None: runs = [r for r in runs if need in r]
-    return max(runs, key=len) if runs else []
-cands = [c for c in CELLS if c not in VOIDS and c not in EXITS and abs(CELLS[c][0]) > AP + 1 and len(complete_run(c)) >= 4]
-random.shuffle(cands)
-STAIRS = set(EXITS)
-for c in sorted(cands, key=lambda c: not on_ns_line(c)):
-    gap = 1.5 if on_ns_line(c) else 2.1
-    if all(math.dist(CELLS[c], CELLS[s]) > gap * 2 * AP for s in STAIRS):
-        STAIRS.add(c)
 # Landings: each spiral climbs a storey in less than a full turn and leaves a flat landing at every floor it serves,
 # a sector of LAND_PUB (public) or LAND_PRIV (compound) degrees, turned to face the most usable floor. The flights stack
 # under one another; the rest of the opening round the stair gets a railing.
@@ -1000,6 +1042,127 @@ for k in range(KMIN, KMAX + 1):
         for t in range(6):
             u = UNIT_OF.get((c, t, k))
             if u: CORR_LOSS[u] += SPoly(tri_pts(c, t)).intersection(poly).area * 10.7639
+# ------------------------------------------------------------------ indoor public passages (PASS_LV)
+# Buildings left without a street of their own (the side streets on these levels were built over) are reached by public
+# passages PASS_W wide running in the seams between hexagons, from the street to each of them, never through a building,
+# never along a residents' hallway. Each such building gets a door onto its passage; the passage is open to the street.
+PASS = {}            # level tag -> passage floor polygon
+PASS_DOOR = {}       # unit -> its door onto the passage (x, y)
+PASS_SERVED = {}     # unit -> (street node at its mouth, door seam endpoints)
+PASS_SEGS = defaultdict(list)
+def _front(u):
+    k = u[2]
+    for c, t in UNITS[u]:
+        n2 = neighbour(c, t)
+        if n2 in CELLS and ttype(n2, (t + 3) % 6, k) in ('road', 'plaza'): return True
+        if ttype(c, (t + 1) % 6, k) in ('road', 'plaza') or ttype(c, (t - 1) % 6, k) in ('road', 'plaza'): return True
+    return False
+_vk_save = VK_FINE; VK_FINE = True
+for k in sorted(PASS_LV):
+    hw_keys = {frozenset((_vk(a), _vk(b))) for (kk, z_), segs_ in HALLWAY.items() if kk == k for a, b in segs_}
+    def bad_u(u): return u is None or u in COMP_ROOM or u in HALLS or u[0] in STAIRS or (u[0], k) in HS_AT
+    def side_ok(c_, u_):          # may the passage take its width out of this side? not out of a stair, compound or residents' hall
+        return u_ is not None and c_ not in STAIRS and u_ not in COMP_ROOM and u_ not in HALLS and (c_, k) not in HS_AT and u_ not in WAREHOUSE
+    seams_p = []
+    for c in CELLS:
+        if k not in LEVELS_OF[c]: continue
+        for t in range(6):
+            n2 = neighbour(c, t)
+            if n2 not in CELLS or n2 < c: continue
+            if ttype(c, t, k) != 'room' or ttype(n2, (t + 3) % 6, k) != 'room': continue
+            a, b = UNIT_OF.get((c, t, k)), UNIT_OF.get((n2, (t + 3) % 6, k))
+            if a == b or a in HALLS or b in HALLS: continue
+            oka, okb = side_ok(c, a), side_ok(n2, b)
+            if not (oka or okb): continue
+            pa, pb = hv(CELLS[c], t), hv(CELLS[c], t + 1)
+            if frozenset((_vk(pa), _vk(pb))) in hw_keys: continue
+            # a side it cannot take width from is not a building it can open into either
+            seams_p.append((_vk(pa), _vk(pb), pa, pb, a if oka else None, b if okb else None, c if oka and not okb else n2 if okb and not oka else None))
+    targets = {u for u in UNITS if u[2] == k and u not in HOME and not bad_u(u) and u not in WAREHOUSE and u not in SPECIAL and not _front(u)}
+    src = {}
+    for c in CELLS:
+        if k not in LEVELS_OF[c]: continue
+        for t in range(6):
+            if ttype(c, t, k) in ('road', 'plaza') and ((c, t) in STREET_KEPT.get(k, ()) or (c, k) in PLAZA_AT):
+                for q in tri_pts(c, t)[1:]: src.setdefault(_vk(q), ('S', c, t, k))
+    inc = defaultdict(list)
+    for i, sm in enumerate(seams_p): inc[sm[0]].append(i); inc[sm[1]].append(i)
+    chosen = set(); served = {}
+    def helps(i): return any(u in targets and u not in served for u in seams_p[i][4:6])
+    def take(i):
+        chosen.add(i)
+        for u in seams_p[i][4:6]:
+            if u in targets and u not in served: served[u] = i
+    while True:
+        dist = {}; prev = {}; pq = []
+        for v in set(src) | {seams_p[i][0] for i in chosen} | {seams_p[i][1] for i in chosen}:
+            dist[v] = 0.0; heapq.heappush(pq, (0.0, str(v), v))
+        hit = None
+        while pq:
+            d_, _, v = heapq.heappop(pq)
+            if d_ > dist.get(v, 1e9): continue
+            cand = [i for i in inc[v] if i not in chosen and helps(i)]
+            if cand: hit = (v, cand[0]); break
+            for i in inc[v]:
+                if i in chosen: continue
+                sm = seams_p[i]
+                w_ = 1.0 if (sm[4] in targets or sm[5] in targets) else 3.0 if (sm[4] in HOME or sm[5] in HOME) else 1.6
+                u_ = sm[1] if sm[0] == v else sm[0]
+                if d_ + w_ < dist.get(u_, 1e9): dist[u_] = d_ + w_; prev[u_] = (v, i); heapq.heappush(pq, (d_ + w_, str(u_), u_))
+        if not hit: break
+        v, i = hit; take(i)
+        while v in prev: v, j = prev[v]; take(j)
+    # each served building's way out: along the passage to the nearest street vertex
+    adj = defaultdict(list)
+    for i in chosen: adj[seams_p[i][0]].append((seams_p[i][1], i)); adj[seams_p[i][1]].append((seams_p[i][0], i))
+    for u, i in served.items():
+        from collections import deque as _dq
+        start = seams_p[i][0]; seen = {start}; q = _dq([start]); mouth = None
+        while q:
+            v = q.popleft()
+            if v in src: mouth = src[v]; break
+            for w, _ in adj[v]:
+                if w not in seen: seen.add(w); q.append(w)
+        if mouth: PASS_SERVED[u] = (mouth, seams_p[i])
+    PASS_SEGS[k] = [(seams_p[i][2], seams_p[i][3], seams_p[i][6]) for i in sorted(chosen)]
+    if os.environ.get('PDBG'):
+        for u in sorted(targets - set(served), key=str):
+            ts_ = [i for i, sm in enumerate(seams_p) if u in sm[4:6]]
+            print('PDBG unreached', u, FUNC.get(u), UNITS[u], 'seams touching', len(ts_), 'nbrs', sorted({str(sm[5] if sm[4] == u else sm[4]) for sm in (seams_p[i] for i in ts_)}))
+    print('passages level', k, 'buildings without a street', len(targets), 'reached', len(PASS_SERVED and [u for u in PASS_SERVED if u[2] == k]), 'seams', len(chosen))
+VK_FINE = _vk_save
+from shapely.ops import linemerge as _lm2
+for k, segs in PASS_SEGS.items():
+    if not segs: continue
+    rooms_k = sunion([SPoly(tri_pts(c, t)) for c in CELLS if k in LEVELS_OF[c] for t in range(6) if ttype(c, t, k) == 'room'])
+    two = [(a, b) for a, b, one in segs if one is None]
+    parts = [_lm2(sunion([SLine(sg) for sg in two])).buffer(PASS_W / 2, cap_style=2, join_style=2)] if two else []
+    for a, b, one in segs:          # beside a stair or a compound the passage takes its whole width out of the other side
+        if one is None: continue
+        cx_, cy_ = CELLS[one]; left = (b[0] - a[0]) * (cy_ - a[1]) - (b[1] - a[1]) * (cx_ - a[0]) > 0
+        parts.append(SLine([a, b]).buffer(PASS_W if left else -PASS_W, cap_style=2, join_style=2, single_sided=True))
+    poly = sunion(parts)
+    poly = poly.buffer(0.9, join_style=2).buffer(-0.9, join_style=2).intersection(rooms_k)
+    if CORR.get(lvtag(k)) is not None: poly = poly.difference(CORR[lvtag(k)].buffer(0.15, join_style=2))
+    _rooms = defaultdict(list)
+    for c in CELLS:
+        if k not in LEVELS_OF[c]: continue
+        for t in range(6):
+            if ttype(c, t, k) == 'room' and UNIT_OF.get((c, t, k)): _rooms[UNIT_OF[(c, t, k)]].append(SPoly(tri_pts(c, t)))
+    import sys as _s; _s.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from chamfer import chamfer_corr
+    poly, _ = chamfer_corr(poly, [sunion(v_) for v_ in _rooms.values()])
+    poly = poly.intersection(rooms_k).buffer(0)
+    poly = sunion([g for g in (getattr(poly, 'geoms', None) or [poly]) if g.geom_type == 'Polygon' and g.area > 0.5]) if not poly.is_empty else poly
+    PASS[lvtag(k)] = poly
+    for c in CELLS:
+        if k not in LEVELS_OF[c]: continue
+        for t in range(6):
+            u = UNIT_OF.get((c, t, k))
+            if u: CORR_LOSS[u] += SPoly(tri_pts(c, t)).intersection(poly).area * 10.7639
+    print('passage floor level', k, round(poly.area, 1), 'm2')
+for lt in set(CORR) | set(PASS):     # what walls and furniture keep out of: hallways and passages
+    CLIP[lt] = sunion([g for g in (CORR.get(lt), PASS.get(lt)) if g is not None and not g.is_empty])
 print('hw dbg', HW_DBG); print('residents halls', len(HALLS), 'stair halls;', sum(len(v) for v in HALLWAY.values()), 'seams of hallway; homes on it', len(HW_HOMES), 'of', len(HOME))
 
 
@@ -1048,6 +1211,8 @@ for cell in CELLS:
                 if there: EDGES.append((here[0], there[0], 'cstair', (cell, k, k + 1), True))
 for u, (hu, sg) in HW_HOMES.items():
     EDGES.append((u, hu, 'hallway', (sg, u[2]), True))
+for u, (mouth, sm) in PASS_SERVED.items():
+    EDGES.append((u, mouth, 'passage', (('pd', u), u[2], ((sm[2][0] + sm[3][0]) / 2, (sm[2][1] + sm[3][1]) / 2), u), True))
 _own = set(HW_HOMES)
 for e in EDGES:
     for a, b in ((e[0], e[1]), (e[1], e[0])):
@@ -1154,7 +1319,7 @@ MAXH = int(os.environ.get('MAXH', '3'))
 ALLEYS = set(); LADDERS = []; EXEMPT = set()
 POT = defaultdict(list)
 for e in EDGES:
-    if e[2] in ('open', 'door', 'front', 'hallway'): POT[e[0]].append((e[1], e)); POT[e[1]].append((e[0], e))
+    if e[2] in ('open', 'door', 'front', 'hallway', 'passage'): POT[e[0]].append((e[1], e)); POT[e[1]].append((e[0], e))
 def is_public(n): return n == 'PLATFORM' or n[0] == 'S' or n in ALLEYS or n in HALLS
 def carvable(n): return n != 'PLATFORM' and n[0] != 'S' and n not in COMP_ROOM and n not in SPECIAL and n not in ALLEYS and n not in WAREHOUSE and n not in HALLS
 def add_edge(e):
@@ -1540,6 +1705,43 @@ for k in range(KMIN, KMAX + 1):
             ops = [DOOR(Lw, 0.9)]
             HW_DOORS.append(dict(k=k, x=round((a[0] + b[0]) / 2, 2), y=round((a[1] + b[1]) / 2, 2), to='home'))
         owall(L(k), 'hallwall', 'Wall', a, b, z, SH - SLAB, ops, IW)
+# the passages: a floor finish, open to the street at each mouth, a wall down each side with a door into each building it reaches
+PASS_DOORS = []
+for k in range(KMIN, KMAX + 1):
+    poly = PASS.get(lvtag(k))
+    if poly is None or poly.is_empty: continue
+    z = ZF(k); hw_poly = CORR.get(lvtag(k))
+    tiles_k = [(SPoly(tri_pts(c, t)), UNIT_OF.get((c, t, k)) if ttype(c, t, k) == 'room' else ttype(c, t, k)) for c in CELLS if k in LEVELS_OF[c] for t in range(6) if P(c, t, k)]
+    def unit_at(q):
+        pt = SPoint(q)
+        for pg, u in tiles_k:
+            if pg.contains(pt): return u
+        return None
+    pieces = []
+    for pg in (getattr(poly, 'geoms', None) or [poly]):
+        if pg.geom_type != 'Polygon': continue
+        prism(L(k), 'floor', 'Alley', list(pg.exterior.coords)[:-1], z + 0.005, z + 0.03, col=False)
+        for ring in [pg.exterior] + list(pg.interiors):
+            cs = list(ring.coords)
+            for a, b in zip(cs, cs[1:]):
+                Lw = math.dist(a, b)
+                if Lw < 0.25: continue
+                m_ = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); nx, ny = -(b[1] - a[1]) / Lw * 0.3, (b[0] - a[0]) / Lw * 0.3
+                q1, q2 = (m_[0] + nx, m_[1] + ny), (m_[0] - nx, m_[1] - ny)
+                out, inn = (q2, q1) if poly.contains(SPoint(q1)) else (q1, q2)
+                in_hw = hw_poly is not None and hw_poly.buffer(0.2).contains(SPoint(out))
+                pieces.append((a, b, Lw, 'hw' if in_hw else unit_at(out), inn))
+    door_at = {}
+    for i, (a, b, Lw, u, inn) in enumerate(pieces):
+        if isinstance(u, tuple) and u in PASS_SERVED and Lw > 1.4 and (u not in door_at or Lw > pieces[door_at[u]][2]): door_at[u] = i
+    for i, (a, b, Lw, u, inn) in enumerate(pieces):
+        if u in ('road', 'plaza'): continue        # open to the street
+        ops = []
+        if isinstance(u, tuple) and door_at.get(u) == i:
+            ops = [DOOR(Lw, 1.0)]; m_ = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+            PASS_DOOR[u] = m_; PASS_DOORS.append(dict(k=k, x=round(m_[0], 2), y=round(m_[1], 2), func=FUNC.get(u)))
+        owall(L(k), 'passwall', 'Wall', a, b, z, SH - SLAB, ops, IW)
+print('passage doors', len(PASS_DOORS), 'of', len(PASS_SERVED), 'buildings on a passage')
 print('chamfers', sum(CHAMFERS.values()), 'hallway doors', len(HW_DOORS), 'street doors', sum(1 for d in HW_DOORS if d['to'] == 'street'), 'homes on the hallway', len(HW_HOMES))
 for h in HS:     # residents' stairs: a tight spiral landing in the stair hall, walled off from the homes on the other side
     cx, cy = CELLS[h['cell']]
@@ -1943,6 +2145,8 @@ def street_near(x, y, k, plaza=None):
 def edge_point(e, frm):
     kind, data = e[2], e[3]
     if kind in ('open', 'door', 'front'): return [(data[2][0], data[2][1], ZF(data[1]))]
+    if kind == 'passage':        # along the passage: the door point on its seam, then the street at its mouth
+        d_ = PASS_DOOR.get(data[3], data[2]); return [(d_[0], d_[1], ZF(data[1]))]
     if kind == 'bridge': vc, d, k, ma, mb = data; return [(ma[0], ma[1], ZF(k)), (mb[0], mb[1], ZF(k))] if frm == e[0] else [(mb[0], mb[1], ZF(k)), (ma[0], ma[1], ZF(k))]
     if kind == 'stair': cell = data[0]; cx, cy = CELLS[cell]; return [(cx + 0.8, cy, node_pos(frm)[2])]
     if kind == 'cstair': cx, cy = CELLS[data[0]]; return [(cx + 0.6, cy, node_pos(frm)[2])]
@@ -2279,6 +2483,10 @@ mapdata = dict(
     bathrooms=WET, basins=BASINS, sinks=SINKS,
     hallways=[dict(k=k_, zone=z_, seams=[[[round(v, 2) for v in a], [round(v, 2) for v in b]] for a, b in l]) for (k_, z_), l in sorted(HALLWAY.items())],
     hallway_doors=HW_DOORS,
+    passages=[dict(k=k, pts=[(round(x, 3), round(y, 3)) for x, y in list(g.exterior.coords)[:-1]], holes=[[(round(x, 3), round(y, 3)) for x, y in list(r.coords)[:-1]] for r in g.interiors])
+              for k in range(KMIN, KMAX + 1) if PASS.get(lvtag(k)) is not None and not PASS[lvtag(k)].is_empty
+              for g in (getattr(PASS[lvtag(k)], 'geoms', None) or [PASS[lvtag(k)]]) if g.geom_type == 'Polygon'],
+    passage_doors=PASS_DOORS, passage_width=PASS_W,
     hallway_floor=[dict(k=k, pts=[(round(x, 3), round(y, 3)) for x, y in list(g.exterior.coords)[:-1]], holes=[[(round(x, 3), round(y, 3)) for x, y in list(r.coords)[:-1]] for r in g.interiors])
                    for k in range(KMIN, KMAX + 1) if CORR.get(lvtag(k)) is not None and not CORR[lvtag(k)].is_empty
                    for g in (getattr(CORR[lvtag(k)], 'geoms', None) or [CORR[lvtag(k)]]) if g.geom_type == 'Polygon'],

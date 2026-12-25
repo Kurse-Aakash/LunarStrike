@@ -269,6 +269,31 @@ function build() {
         if (L - t0 > 0.05) box4(wb, wallPts([a[0] + ux * t0, a[1] + uy * t0], b, 0.16), z, z + 1.6, WALL, WALLS, -1);
       }
     }
+    // public passages (level 0): floor, a wall each side except where it opens onto a street, a door gap at each building
+    const PASSC = col('#7b6a55'), roadTiles = D.tiles.filter(t => t[0] === k && (D.uses[t[3]] === 'road' || D.uses[t[3]] === 'plaza'));
+    for (const g of (D.passages || [])) {
+      if (g[0] !== k) continue;
+      const ring = g[1], holes = g[2];
+      if (st.sel != null ? !ring.some(v => near(v[0], v[1])) : (st.hl.endsWith('only') || !ring.some(v => inHl(v[0], v[1])))) continue;
+      corrPolys.push(ring);
+      const tris = THREE.ShapeUtils.triangulateShape(ring.map(v => new THREE.Vector2(v[0], v[1])), holes.map(r => r.map(v => new THREE.Vector2(v[0], v[1]))));
+      const all = ring.concat(...holes);
+      for (const [a, b, c] of tris) wb.tri(W3(all[a][0], all[a][1], z + 0.06), W3(all[b][0], all[b][1], z + 0.06), W3(all[c][0], all[c][1], z + 0.06), PASSC, -1);
+      for (const r of [ring, ...holes]) for (let i = 0; i < r.length; i++) {
+        const a = r[i], b = r[(i + 1) % r.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (L < 0.05) continue;
+        const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L, mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+        if (roadTiles.some(t => inTile(t, mx - uy * 0.25, my + ux * 0.25) || inTile(t, mx + uy * 0.25, my - ux * 0.25))) continue;   // open to the street
+        const cuts = [];
+        for (const d of (D.pdoors || [])) if (d[0] === k) {
+          const t_ = (d[1] - a[0]) * ux + (d[2] - a[1]) * uy, off = Math.abs(-(d[1] - a[0]) * uy + (d[2] - a[1]) * ux);
+          if (off < 0.08 && t_ > 0 && t_ < L) cuts.push([t_ - 0.5, t_ + 0.5]);
+        }
+        cuts.sort((x, y) => x[0] - y[0]); let t0 = 0;
+        for (const [c0, c1] of cuts) { if (c0 - t0 > 0.05) box4(wb, wallPts([a[0] + ux * t0, a[1] + uy * t0], [a[0] + ux * c0, a[1] + uy * c0], 0.16), z, z + 1.6, WALL, WALLS, -1); t0 = c1; }
+        if (L - t0 > 0.05) box4(wb, wallPts([a[0] + ux * t0, a[1] + uy * t0], b, 0.16), z, z + 1.6, WALL, WALLS, -1);
+      }
+    }
     const inCorr = (x, y) => corrPolys.some(r => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < (r[j][0] - r[i][0]) * (y - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; });
     for (const e of edges.values()) {
       const ek = [e.p, e.q].map(v => v[0].toFixed(1) + ',' + v[1].toFixed(1)).sort().join('|');
