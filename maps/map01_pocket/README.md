@@ -42,8 +42,12 @@ the stair is the stair hall, with its own street door, and from it a residents' 
 interstices of the block: along the seams between hexagon buildings, and through the middle of a hexagon of two homes
 along its dividing wall, past a small lobby at its centre (bathrooms there move to the middle tile of each home). Every
 home of the block opens onto the hallway or the stair hall, never through another home or a business: 121 homes are on
-a hallway, the rest of the block (where streets box the stair hexagon in) open onto the street. `mapdata.json` lists
-`home_stairs`, `halls`, `hallways` (seam segments), `hall_lobbies` and `hall_homes`; the slicer draws them.
+a hallway, the rest of the block (where streets box the stair hexagon in) open onto the street. The hallway runs
+straight on into the stair hall with no wall between them, and wherever it reaches a street or plaza it has a 1.2 m
+residents' street door; where that happens on a corner of a facade, its end widens into a small porch so the door sits in
+a straight run of wall. Narrow wedges between branches are closed up so its walls run straight. `mapdata.json` lists
+`home_stairs`, `halls`, `hallways` (seam segments), `hallway_floor` (the floor polygons as built), `hallway_doors`
+(to a home or the street), `hall_lobbies` and `hall_homes`; the slicer draws them.
 
 **Explore it:** open `pocket_explore.tscn` (the project's main scene) and press F5. You start on the station
 platform beside the rails by the north gate, looking south. The corner readout gives your level and grid square; match it against

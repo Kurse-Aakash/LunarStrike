@@ -880,7 +880,34 @@ for k in range(KMIN, KMAX + 1):
     rooms_k = sunion([SPoly(tri_pts(c, t)) for c in CELLS if k in LEVELS_OF[c] for t in range(6) if ttype(c, t, k) == 'room'])
     lobs = [SPoly([(CELLS[c][0] + (hv(CELLS[c], t)[0] - CELLS[c][0]) * r_ / R, CELLS[c][1] + (hv(CELLS[c], t)[1] - CELLS[c][1]) * r_ / R) for t in range(6)])
             for (c, k_), r_ in LOBBY.items() if k_ == k]
-    poly = sunion([sunion([SLine(sg) for sg in segs]).buffer(HW_W / 2, cap_style=2, join_style=2)] + lobs).intersection(rooms_k).buffer(0)
+    poly = sunion([sunion([SLine(sg) for sg in segs]).buffer(HW_W / 2, cap_style=2, join_style=2)] + lobs)
+    # where a hallway ends at a street on a corner of the facade, the strip meets the street on two short slanted faces:
+    # widen that end into a small porch along one face so the residents' street door gets a straight 1.5 m of wall
+    streets_k = sunion([SPoly(tri_pts(c, t)) for c in CELLS if k in LEVELS_OF[c] for t in range(6) if ttype(c, t, k) in ('road', 'plaza')])
+    porches = []
+    for sg in segs:
+        for p_ in (sg[0], sg[-1]):
+            if streets_k.distance(SPoint(p_)) > 0.05: continue
+            near = poly.intersection(SPoint(p_).buffer(1.6)).boundary
+            if near.intersection(streets_k.buffer(0.03)).length >= 1.3: continue     # it already meets the street square on
+            best = None
+            for c in CELLS:
+                if k not in LEVELS_OF[c] or math.dist(CELLS[c], p_) > R + 0.1: continue
+                for t in range(6):
+                    for w in (hv(CELLS[c], t - 1), hv(CELLS[c], t + 1)):
+                        if math.dist(hv(CELLS[c], t), p_) > 0.05: continue
+                        d_ = math.dist(p_, w); ux, uy = (w[0] - p_[0]) / d_, (w[1] - p_[1]) / d_
+                        mid = (p_[0] + ux * 0.75, p_[1] + uy * 0.75)
+                        for sgn in (1, -1):
+                            if not streets_k.contains(SPoint(mid[0] - uy * sgn * 0.3, mid[1] + ux * sgn * 0.3)): continue
+                            q = SPoly([p_, (p_[0] + ux * 1.6, p_[1] + uy * 1.6), (p_[0] + ux * 1.6 + uy * sgn * 1.0, p_[1] + uy * 1.6 - ux * sgn * 1.0),
+                                       (p_[0] + uy * sgn * 1.0, p_[1] - ux * sgn * 1.0)]).intersection(rooms_k)
+                            if best is None or q.area > best.area: best = q
+            if best is not None and best.area > 0.8: porches.append(best)
+    if porches: poly = sunion([poly] + porches)
+    poly = poly.buffer(0.9, join_style=2).buffer(-0.9, join_style=2)          # close the slivers between branches: no jogged walls
+    poly = poly.intersection(rooms_k).buffer(0)
+    poly = sunion([g for g in (getattr(poly, 'geoms', None) or [poly]) if g.geom_type == 'Polygon' and g.area > 0.3]) if not poly.is_empty else poly
     CORR[lvtag(k)] = poly
     for c in CELLS:
         if k not in LEVELS_OF[c]: continue
@@ -1391,7 +1418,7 @@ for k in range(KMIN, KMAX + 1):
     poly = CORR.get(lvtag(k))
     if poly is None or poly.is_empty: continue
     z = ZF(k)
-    tiles_k = [(SPoly(tri_pts(c, t)), UNIT_OF.get((c, t, k)) if ttype(c, t, k) == 'room' else None) for c in CELLS if k in LEVELS_OF[c] for t in range(6) if P(c, t, k)]
+    tiles_k = [(SPoly(tri_pts(c, t)), UNIT_OF.get((c, t, k)) if ttype(c, t, k) == 'room' else ttype(c, t, k)) for c in CELLS if k in LEVELS_OF[c] for t in range(6) if P(c, t, k)]
     def unit_at(q):
         pt = SPoint(q)
         for pg, u in tiles_k:
@@ -1412,16 +1439,22 @@ for k in range(KMIN, KMAX + 1):
                 pieces.append((a, b, Lw, unit_at(out)))
     door_at = {}
     for i, (a, b, Lw, u) in enumerate(pieces):
-        if u is None: continue
-        if (u in HALLS or u in HW_HOMES) and Lw > 1.3 and (u not in door_at or Lw > pieces[door_at[u]][2]): door_at[u] = i
+        if not isinstance(u, tuple): continue
+        if u in HW_HOMES and Lw > 1.3 and (u not in door_at or Lw > pieces[door_at[u]][2]): door_at[u] = i
     for i, (a, b, Lw, u) in enumerate(pieces):
-        if u is None: continue          # the street side: the outer wall is already there
+        if u in HALLS: continue                     # the hallway runs straight on into the stair hall: no wall between them
         ops = []
-        if door_at.get(u) == i:
-            ops = [(Lw / 2, min(2.0, Lw - 0.4), 0.0, 99.0)] if u in HALLS else [DOOR(Lw, 0.9)]
-            HW_DOORS.append(dict(k=k, x=round((a[0] + b[0]) / 2, 2), y=round((a[1] + b[1]) / 2, 2), to='hall' if u in HALLS else 'home'))
+        if u in ('road', 'plaza'):                  # where the hallway reaches a street: the residents' street door
+            if Lw >= 1.1:
+                ops = [DOOR(Lw, min(1.2, Lw - 0.2))]
+                mx_, my_ = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2; nx_, ny_ = -(b[1] - a[1]) / Lw, (b[0] - a[0]) / Lw
+                if not poly.contains(SPoint(mx_ + nx_ * 0.3, my_ + ny_ * 0.3)): nx_, ny_ = -nx_, -ny_
+                HW_DOORS.append(dict(k=k, x=round(mx_, 2), y=round(my_, 2), to='street', nx=round(nx_, 3), ny=round(ny_, 3)))      # n: into the hallway
+        elif door_at.get(u) == i:
+            ops = [DOOR(Lw, 0.9)]
+            HW_DOORS.append(dict(k=k, x=round((a[0] + b[0]) / 2, 2), y=round((a[1] + b[1]) / 2, 2), to='home'))
         owall(L(k), 'hallwall', 'Wall', a, b, z, SH - SLAB, ops, IW)
-print('hallway doors', len(HW_DOORS), 'homes on the hallway', len(HW_HOMES))
+print('hallway doors', len(HW_DOORS), 'street doors', sum(1 for d in HW_DOORS if d['to'] == 'street'), 'homes on the hallway', len(HW_HOMES))
 for h in HS:     # residents' stairs: a tight spiral landing in the stair hall, walled off from the homes on the other side
     cx, cy = CELLS[h['cell']]
     flights(cx, cy, h['k0'], h['k1'], h['A'], HALL_F, 0.25, RC - 0.12, 18, 'HallStairs', RC, h['cell'], lambda ty: ty == 'room', 0.18)
@@ -2160,6 +2193,9 @@ mapdata = dict(
     bathrooms=WET, basins=BASINS, sinks=SINKS,
     hallways=[dict(k=k_, zone=z_, seams=[[[round(v, 2) for v in a], [round(v, 2) for v in b]] for a, b in l]) for (k_, z_), l in sorted(HALLWAY.items())],
     hallway_doors=HW_DOORS,
+    hallway_floor=[dict(k=k, pts=[(round(x, 3), round(y, 3)) for x, y in list(g.exterior.coords)[:-1]], holes=[[(round(x, 3), round(y, 3)) for x, y in list(r.coords)[:-1]] for r in g.interiors])
+                   for k in range(KMIN, KMAX + 1) if CORR.get(lvtag(k)) is not None and not CORR[lvtag(k)].is_empty
+                   for g in (getattr(CORR[lvtag(k)], 'geoms', None) or [CORR[lvtag(k)]]) if g.geom_type == 'Polygon'],
     hall_lobbies=[dict(k=k_, x=round(CELLS[c][0], 2), y=round(CELLS[c][1], 2), r=r_) for (c, k_), r_ in sorted(LOBBY.items())],
     hall_homes=[dict(k=u[2], zone=HOME_ZONE[u][1], x=round(room_centroid(*u)[0], 2), y=round(room_centroid(*u)[1], 2)) for u in sorted(HW_HOMES, key=str) if FUNC.get(u) == 'living'],
     halls=[dict(k=n[2], zone=HALL_ZONE[n][1], x=round(room_centroid(*n)[0], 2), y=round(room_centroid(*n)[1], 2), tiles=len(room_tiles(n))) for n in sorted(HALLS, key=str)],

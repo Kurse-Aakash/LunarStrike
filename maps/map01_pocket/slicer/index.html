@@ -236,24 +236,44 @@ function build() {
     const seamKey = new Set(), segs = [];
     for (const h of D.halls) if (h[0] === k && (st.sel == null || st.selKind === 'hex') && (st.hl === 'none' || (st.hl.startsWith('west') && h[1] === 0) || (st.hl.startsWith('east') && h[1] === 1) || st.hl === 'homes'))
       for (const sg of h[2]) { seamKey.add(sg.map(v => v[0].toFixed(1) + ',' + v[1].toFixed(1)).sort().join('|')); segs.push(sg); }
-    const HALLC = col(USE.hall[1]);
-    for (const sg of segs) {
-      if (st.sel != null && !(near(sg[0][0], sg[0][1]) || near(sg[1][0], sg[1][1]))) continue;
-      const [p, q] = sg, L = Math.hypot(q[0] - p[0], q[1] - p[1]), ux = (q[0] - p[0]) / L, uy = (q[1] - p[1]) / L;
-      box4(wb, wallPts(p, q, 1.4), z, z + 0.06, HALLC, HALLC.clone().multiplyScalar(0.7), -1);
-      for (const sd of [0.72, -0.72]) {           // a wall down each side, stopping short of the ends so junctions stay open
-        const a = [p[0] - uy * sd + ux * 0.75, p[1] + ux * sd + uy * 0.75], b = [q[0] - uy * sd - ux * 0.75, q[1] + ux * sd - uy * 0.75];
-        box4(wb, wallPts(a, b, 0.16), z, z + 1.6, WALL, WALLS, -1);
+    const HALLC = col(USE.hall[1]), DOORC = col('#2e7d4f');
+    // the hallway as built: its floor polygon, a wall round it except where it runs on into the stair hall, door gaps
+    const hallTiles = D.tiles.filter(t => t[0] === k && D.uses[t[3]] === 'hall');
+    const inHall = (x, y) => hallTiles.some(t => inTile(t, x, y));
+    const hf = segs.length ? D.hallfloor.filter(h => h[0] === k && h[2].some(sg => segs.some(s2 => s2[0][0] === sg[0][0] && s2[0][1] === sg[0][1] && s2[1][0] === sg[1][0] && s2[1][1] === sg[1][1]))) : [];
+    const corrPolys = [];
+    for (const h of hf) {
+      const ring = h[3], holes = h[4];
+      if (st.sel != null && !ring.some(v => near(v[0], v[1]))) continue;
+      corrPolys.push(ring);
+      const tris = THREE.ShapeUtils.triangulateShape(ring.map(v => new THREE.Vector2(v[0], v[1])), holes.map(r => r.map(v => new THREE.Vector2(v[0], v[1]))));
+      const all = ring.concat(...holes);
+      for (const [a, b, c] of tris) wb.tri(W3(all[a][0], all[a][1], z + 0.06), W3(all[b][0], all[b][1], z + 0.06), W3(all[c][0], all[c][1], z + 0.06), HALLC, -1);
+      for (const r of [ring, ...holes]) for (let i = 0; i < r.length; i++) {
+        const a = r[i], b = r[(i + 1) % r.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (L < 0.05) continue;
+        const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
+        if (inHall((a[0] + b[0]) / 2 - uy * 0.25, (a[1] + b[1]) / 2 + ux * 0.25) || inHall((a[0] + b[0]) / 2 + uy * 0.25, (a[1] + b[1]) / 2 - ux * 0.25)) continue;
+        const cuts = [];                            // door gaps on this edge
+        for (const d of D.hwdoors) if (d[0] === k) {
+          const t_ = (d[1] - a[0]) * ux + (d[2] - a[1]) * uy, off = Math.abs(-(d[1] - a[0]) * uy + (d[2] - a[1]) * ux);
+          if (off < 0.08 && t_ > 0 && t_ < L) cuts.push([t_ - d[4] / 2, t_ + d[4] / 2, d[3]]);
+        }
+        cuts.sort((x, y) => x[0] - y[0]);
+        let t0 = 0;
+        for (const [c0, c1, kind] of cuts) {
+          if (c0 - t0 > 0.05) box4(wb, wallPts([a[0] + ux * t0, a[1] + uy * t0], [a[0] + ux * c0, a[1] + uy * c0], 0.16), z, z + 1.6, WALL, WALLS, -1);
+          if (kind === 1) box4(wb, wallPts([a[0] + ux * c0, a[1] + uy * c0], [a[0] + ux * c1, a[1] + uy * c1], 0.3), z, z + 0.1, DOORC, DOORC, -1);
+          t0 = c1;
+        }
+        if (L - t0 > 0.05) box4(wb, wallPts([a[0] + ux * t0, a[1] + uy * t0], b, 0.16), z, z + 1.6, WALL, WALLS, -1);
       }
     }
-    for (const l of D.lobbies) if (l[0] === k && segs.length) {
-      if (st.sel != null ? !near(l[1], l[2]) : !inHl(l[1], l[2])) continue;
-      const pts = Array.from({length:6}, (_, i) => { const a = (30 + 60 * i) * Math.PI / 180; return [l[1] + l[3] * Math.cos(a), l[2] + l[3] * Math.sin(a)]; });
-      for (let i = 0; i < 6; i++) wb.tri(W3(l[1], l[2], z + 0.06), W3(pts[i][0], pts[i][1], z + 0.06), W3(pts[(i + 1) % 6][0], pts[(i + 1) % 6][1], z + 0.06), HALLC, -1);
-    }
+    const inCorr = (x, y) => corrPolys.some(r => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < (r[j][0] - r[i][0]) * (y - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; });
     for (const e of edges.values()) {
       const ek = [e.p, e.q].map(v => v[0].toFixed(1) + ',' + v[1].toFixed(1)).sort().join('|');
       if (seamKey.has(ek)) continue;
+      if (corrPolys.length && inCorr((e.p[0] + e.q[0]) / 2, (e.p[1] + e.q[1]) / 2)) continue;     // the hallway crosses it
       const [a, b] = e.t.map(i => D.tiles[i]);
       const room = t => t && t[4] >= 0 && D.uses[t[3]] !== 'alley';
       let h = 0;

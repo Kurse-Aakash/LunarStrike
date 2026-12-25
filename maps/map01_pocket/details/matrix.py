@@ -4,7 +4,7 @@ the doorways."""
 import sys, math, json, textwrap, cairocffi as cairo
 sys.path.insert(0, '/home/claude/blk/dorm')
 from kit import *
-from shapely.geometry import Polygon, Point, box as sbox
+from shapely.geometry import Polygon, Point, LineString, box as sbox
 from shapely.ops import unary_union
 from shapely import affinity
 def tri(t): return Polygon([(0, 0), V(t), V(t + 1)])
@@ -85,12 +85,16 @@ CAP = dict(bed_d=('beds', 2), bed_s=('beds', 1), bunk=('beds', 2), medbed=('beds
            barc=('seats', 4), desks4=('desks', 4), desks2=('desks', 2), vat=('vats', 1), skid=('skids', 1), rackrow=('racks', 1), machine=('machines', 1),
            cook=('cook line m', 1.8), suite=('rooms', 1), counter3=('seats', 3), gondola=('gondolas', 1))
 # ---------------------------------------------------------------- the building types: wall modules [(module, max, where)], floor modules [(module, max)]
-BATH = {'living': 'BWS for each flat', 'dorm': 'BWS for each dorm', 'food': 'BW + scullery sink, B at the kitchen', 'shop': "BW + cleaner's sink", 'leisure': 'BW + glass-wash sink behind the bar', 'brothel': 'two BWS, B in every room', 'office': 'two BW', 'clinic': 'BWS + sluice sink, B at the beds', 'work': 'BW + wash-up sink', 'farm': 'BW + wash-down sink, B at the door', 'plant': 'none (crew floor above)', 'warehouse': 'one BW'}
+BATH = {'living_hall': 'BWS for each flat, moved to its middle tile where the hallway crosses the hexagon', 'dorm_hall': 'BWS for each dorm, off the hallway', 'living': 'BWS for each flat', 'dorm': 'BWS for each dorm', 'food': 'BW + scullery sink, B at the kitchen', 'shop': "BW + cleaner's sink", 'leisure': 'BW + glass-wash sink behind the bar', 'brothel': 'two BWS, B in every room', 'office': 'two BW', 'clinic': 'BWS + sluice sink, B at the beds', 'work': 'BW + wash-up sink', 'farm': 'BW + wash-down sink, B at the door', 'plant': 'none (crew floor above)', 'warehouse': 'one BW'}
 TYPES = [
     ('living', 'Homes', dict(party=True, fix='BWS', per_unit=True, wall=[('bed_d', 1, 'back'), ('bed_s', 2, 'back'), ('counter', 1, 'any'), ('tv', 1, 'any')], floor=[('table4', 1), ('sofa', 1)]),
      'Flats of 3+ tiles for about 4 people: a double bed and two singles on the quiet walls, a kitchenette, a table, a sofa and a TV.'),
     ('dorm', 'Staff dorms', dict(party=True, fix='BWS', per_unit=True, wall=[('bunk', 2, 'back'), ('counter', 1, 'any'), ('pcdesk', 1, 'any')], floor=[('table4', 1), ('lockers', 1)], beds_per_tile=1.33),
      'Four beds in two double bunks per 3 tiles, a kitchenette, a table, lockers and a shared computer.'),
+    ('living_hall', 'Homes, hallway', dict(party=True, hall=True, fix='BWS', per_unit=True, wall=[('bed_d', 1, 'back'), ('bed_s', 2, 'back'), ('counter', 1, 'any'), ('tv', 1, 'any')], floor=[('table4', 1), ('sofa', 1)]),
+     'The same flats inside a neighbourhood: a 1.4 m residents\u2019 hallway runs in the seam between hexagons, or along the wall between the two flats of a hexagon through a lobby at its centre; each flat has a door onto it. Last column: the residents\u2019 stair hexagon, its stair hall and one flat.'),
+    ('dorm_hall', 'Dorms, hallway', dict(party=True, hall=True, fix='BWS', per_unit=True, wall=[('bunk', 2, 'back'), ('counter', 1, 'any'), ('pcdesk', 1, 'any')], floor=[('table4', 1), ('lockers', 1)], beds_per_tile=1.33),
+     'Dorm rooms laid out the same way on a residents\u2019 hallway: bunks on the quiet walls, the door off the hallway, the bathroom moved off it.'),
     ('food', 'Restaurants', dict(fix='BW|SINK', B=True, kitchen=True, wall=[('cook', 3, 'kitchen'), ('bench', 1, 'kitchen')], kfloor=[('prep', 1)], floor=[('table4', 6), ('table2', 4), ('counter3', 2)]),
      'Kitchen in the tile farthest from the street, round the scullery sink in the second wet corner, a hand basin by the line; tables for four and two in the rest.'),
     ('shop', 'Shops', dict(fix='BW|SINK', wall=[('shelf', 8, 'any')], floor=[('till', 1), ('gondola', 6)]),
@@ -168,14 +172,33 @@ def wet_chord(t, v):
     r1 = 4.6 if v['core'] == 'spiral' else 3.0; a, b = V(t), V(t + 1)
     A = (a[0] / R * r1, a[1] / R * r1); B_ = (b[0] / R * r1, b[1] / R * r1)
     m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); mm = math.hypot(*m); return A, B_, (m[0] / mm, m[1] / mm)
+HALL_W = 1.4; LOBBY_R = 1.8
+def hallify(key, v):
+    # the residents' hallway in a tile variation: a strip 0.7 m each side of a seam (an outer edge shared with the next
+    # hexagon) or of the dividing wall of a hexagon of two flats, through a lobby at its centre
+    v = dict(v); v['street'] = tuple(v['street']); hexp = HEXP
+    if key == 'whole':
+        line = [V(1), (0.0, 0.0), V(4)]; v['wet'] = [2, 5]; v['wet_r0'] = LOBBY_R + 0.15
+        strip = unary_union([LineString(line).buffer(HALL_W / 2, cap_style=2, join_style=2), Polygon([(LOBBY_R * math.cos(math.radians(30 + 60 * i)), LOBBY_R * math.sin(math.radians(30 + 60 * i))) for i in range(6)])])
+    elif key == 'public':             # the residents' stair hexagon: the stair hall is the half beside the stair
+        v.update(units=[(1, 2, 3)], street=(), core='hspiral', wet=[2], wet_r0=1.9, hall_tiles=(4, 5, 0),
+                 doors=[(edge_pt(5, 0.5), 0.0, 5), (edge_pt(0, 0.5), 0.0, 0), ((0.0, -(1.75 + 0.55 * (R - 1.75))), math.pi, 'h', 0.9)])
+        a, b = edge(5); strip = LineString([a, b]).buffer(HALL_W / 2, cap_style=2, join_style=2)
+    else:
+        t = dict(half=2, arc4=1, arc5=2)[key]; a, b = edge(t); strip = LineString([a, b]).buffer(HALL_W / 2, cap_style=2, join_style=2)
+        if key == 'half': v['doors'] = [d for d in v['doors'] if d[2] != 's4']      # the hallway door is its second way in: the quiet wall gets the beds
+    v['corr_full'] = strip; v['corr'] = strip.intersection(hexp)
+    return v
 def layout(var, typ, mode='multi'):
-    v = dict(var); units = v['units']; spec = typ
+    v = dict(var); spec = typ
+    if spec.get('hall'): v = hallify(v.get('_key'), v)
+    units = v['units']
     if not spec.get('party') and len(units) > 1: units = [tuple(t for u in units for t in u)]          # one trade: one open floor
     U = [unary_union([tri(t) for t in u]) for u in units]
     street = unary_union([tri(t) for t in v['street']] + [OUTSIDE]) if v['street'] else OUTSIDE
     wets0 = []
     for t in v['wet']:
-        a, b = V(t), V(t + 1); r0, r1 = (2.9, 4.6) if v['core'] == 'spiral' else (0.0, 3.0)
+        a, b = V(t), V(t + 1); r0, r1 = (2.9, 4.6) if v['core'] == 'spiral' else (v['wet_r0'], max(3.0, v['wet_r0'] + 2.6)) if v.get('wet_r0') else (0.0, 3.0)
         da = (a[0] / R, a[1] / R); db = (b[0] / R, b[1] / R)
         pts = [(da[0] * r0, da[1] * r0), (da[0] * r1, da[1] * r1), (db[0] * r1, db[1] * r1), (db[0] * r0, db[1] * r0)] if r0 else [(0, 0), (da[0] * r1, da[1] * r1), (db[0] * r1, db[1] * r1)]
         m = ((da[0] + db[0]) / 2 * (r1 + 0.6), (da[1] + db[1]) / 2 * (r1 + 0.6))
@@ -183,6 +206,8 @@ def layout(var, typ, mode='multi'):
     core_doors, core_unit_zones = [], []
     if v['core'] == 'spiral':
         core_poly = Point(0, 0).buffer(2.75, 32); core_clear = Point(0, 0).buffer(2.9, 32)
+    elif v['core'] == 'hspiral':
+        core_poly = Point(0, 0).buffer(1.6, 32); core_clear = Point(0, 0).buffer(1.75, 32)
     elif mode == 'single' or v['core'] is None:
         core_poly = Polygon(); core_clear = Polygon(); v['core'] = None
     else:
@@ -203,19 +228,39 @@ def layout(var, typ, mode='multi'):
         core_clear = unary_union([core_poly.buffer(0.1)] + [sides[k_].buffer(0.1) for k_ in core_doors])
     solids = [core_poly] if not core_poly.is_empty else []
     fixed = [d for d in v['doors'] if len(d) > 3 and d[3] == 0.85]
-    rest = [d for d in v['doors'] if d not in fixed]
+    inner = [d for d in v['doors'] if d[2] == 'h']          # the flat's door into the stair hall stays where it is
+    rest = [d for d in v['doors'] if d not in fixed and d not in inner]
     rest, moved = slide_doors(dict(v, doors=rest), U, street, solids + [w[1] for w in wets0])
+    rest = list(rest) + inner
     allu_ = unary_union(U); fx = []
     for d_ in fixed:          # the vestibule door: point it into the unit
         q = d_[0]; s_ = int(d_[2][1:]); u = (V(s_)[0] / R, V(s_)[1] / R); n = (-u[1], u[0])
         if not Point(q[0] + n[0] * 0.3, q[1] + n[1] * 0.3).within(allu_): n = (-n[0], -n[1])
         fx.append((q, math.atan2(n[1], n[0]), d_[2], d_[3]))
     v['doors'] = fx + rest; v['_core_doors'] = '+'.join(core_doors) if core_doors else ''; v['_moved'] = moved
+    if v.get('corr') is not None:
+        corr = v['corr']; hd = []
+        for ui, u in enumerate(U):
+            best = None
+            for g in (getattr(corr, 'geoms', None) or [corr]):
+                cs = list(g.exterior.coords)
+                for a, b in zip(cs, cs[1:]):
+                    Lw = math.dist(a, b)
+                    if Lw < 1.4: continue
+                    m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); n = (-(b[1] - a[1]) / Lw, (b[0] - a[0]) / Lw)
+                    q = (m[0] + n[0] * 0.3, m[1] + n[1] * 0.3)
+                    if not u.contains(Point(q)): n = (-n[0], -n[1]); q = (m[0] + n[0] * 0.3, m[1] + n[1] * 0.3)
+                    if not u.contains(Point(q)) or HEXP.exterior.distance(Point(m)) < 0.2: continue
+                    sc_ = Lw - 0.5 * math.hypot(*m) / R
+                    if best is None or sc_ > best[0]: best = (sc_, a, b, m, math.atan2(n[1], n[0]))
+            if best: hd.append(best[1:])
+        v['hdoors'] = hd
+        v['doors'] = list(v['doors']) + [(m, ang, 'hall', 0.9) for a, b, m, ang in hd]
     codes = typ.get('fix', 'BW').split('|')
     wets = [w for i, w in enumerate(wets0) if codes[min(i, len(codes) - 1)] != '-']
     wcodes = [c_ for i, c_ in enumerate(codes[min(i, len(codes) - 1)] for i in range(len(wets0))) if c_ != '-']
     door_zones = [Point(d_[0][0] + math.cos(d_[1]) * 0.6, d_[0][1] + math.sin(d_[1]) * 0.6).buffer(1.0) for d_ in v['doors']]
-    blocked = unary_union([core_clear] + [w[1].buffer(0.06) for w in wets] + [w[2] for w in wets] + door_zones)
+    blocked = unary_union([core_clear] + [w[1].buffer(0.06) for w in wets] + [w[2] for w in wets] + door_zones + ([v['corr'].buffer(0.16)] if v.get('corr') is not None else []))
     placed = []           # (kind, centre, ang, polygon)
     out = dict(units=U, core=core_poly, wets=wets, placed=placed, kitchen=None, v=v, wcodes=wcodes)
     for (t, wp, _), c_ in zip(wets, wcodes):        # B: a hand basin on the outside of the bathroom wall, once per floor
@@ -343,21 +388,30 @@ def layout(var, typ, mode='multi'):
             floor_mods(mod, nn, dining)
     return out
 # ---------------------------------------------------------------- draw
+def clipw(a, b, corr):
+    # a wall stops at the hallway's edge
+    if corr is None: return [(a, b)]
+    ln = LineString([a, b]).difference(corr)
+    return [tuple(g.coords)[::len(g.coords) - 1] for g in (getattr(ln, 'geoms', None) or [ln]) if not g.is_empty and g.length > 0.05]
 def draw_floor(p, var, typ, key, mode='multi'):
-    L_ = layout(var, typ, mode); v = L_['v']
+    L_ = layout(dict(var, _key=key), typ, mode); v = L_['v']; corr = v.get('corr')
     for t in v['street']: p.poly([(0, 0), V(t), V(t + 1)], fill='street_unit')
+    for t in v.get('hall_tiles', ()): p.poly([(0, 0), V(t), V(t + 1)], fill='#d9bf8e')
     for u in L_['units']:
         for geom in (getattr(u, 'geoms', None) or [u]): p.poly(list(geom.exterior.coords), fill='floor')
     if L_['kitchen'] is not None and not L_['kitchen'].is_empty:
         for geom in (getattr(L_['kitchen'], 'geoms', None) or [L_['kitchen']]): p.poly(list(geom.exterior.coords), fill='kitchen')
     for t in range(6):
         if t not in v['street']: p.line((0, 0), V(t), '#cdbfa6', 0.6, [3, 3])
+    if corr is not None:              # the hallway: its floor here, and where it carries on into the next hexagon
+        for g in (getattr(v['corr_full'], 'geoms', None) or [v['corr_full']]): p.poly(list(g.exterior.coords), fill='#efe2c8', stroke='#b9a37c', lw=0.6)
+        for g in (getattr(corr, 'geoms', None) or [corr]): p.poly(list(g.exterior.coords), fill='#d9bf8e')
     for mod, c, ang, poly in L_['placed']: m_draw(p, mod, c, ang)
     for q0, q1 in L_.get('hdrs', []): p.line(q0, q1, '#5d6b75', 3.2)
     for i, (t, wp, _) in enumerate(L_['wets']):
         fx = L_['wcodes'][i]; a, b = V(t), V(t + 1); m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
         p.poly(list(wp.exterior.coords), fill='steelfloor' if fx == 'SINK' else 'wet')
-        r_in = 2.9 if v['core'] == 'spiral' else 0.0; mm = math.hypot(*m); ang_m = math.degrees(math.atan2(m[1], m[0]))
+        r_in = 2.9 if v['core'] == 'spiral' else v.get('wet_r0', 0.0); mm = math.hypot(*m); ang_m = math.degrees(math.atan2(m[1], m[0]))
         def at(r): return (m[0] / mm * r, m[1] / mm * r)
         A, Bq, outw = wet_chord(t, v); ang_c = math.degrees(math.atan2(Bq[1] - A[1], Bq[0] - A[0]))
         def on_ch(f_, off): return (A[0] + (Bq[0] - A[0]) * f_ + outw[0] * off, A[1] + (Bq[1] - A[1]) * f_ + outw[1] * off)
@@ -371,19 +425,24 @@ def draw_floor(p, var, typ, key, mode='multi'):
         p.wall(A, Bq, IW, [(0.5, 0.75)], arcs=False)
         for s_, nt in ((t, (t - 1) % 6), ((t + 1) % 6, (t + 1) % 6)):     # wet room sides inside the unit
             if any(nt in u for u in v['units']) and not (typ.get('party') and len(v['units']) > 1 and (nt in v['units'][1]) != (t in v['units'][1])):
-                vv = V(s_); r1 = 4.6 if v['core'] == 'spiral' else 3.0; p.wall((vv[0] / R * r_in, vv[1] / R * r_in), (vv[0] / R * r1, vv[1] / R * r1), IW, arcs=False)
+                vv = V(s_); r1 = 4.6 if v['core'] == 'spiral' else max(3.0, r_in + 2.6) if r_in else 3.0
+                for a_, b_ in clipw((vv[0] / R * r_in, vv[1] / R * r_in), (vv[0] / R * r1, vv[1] / R * r1), corr): p.wall(a_, b_, IW, arcs=False)
     # walls: outer edges of unit tiles, spoke walls against the street (with the doors), party walls
     unit_tiles = {t for u in v['units'] for t in u}
     gaps_outer = {}; gaps_spoke = {}
     for d_ in v['doors']:
         pt, an, where = d_[:3]; wd = d_[3] if len(d_) > 3 else 1.1
+        if where in ('hall', 'h'): continue          # hallway doors are drawn with the hallway
         if isinstance(where, int): gaps_outer.setdefault(where, []).append((pt, wd))
         else: gaps_spoke.setdefault(int(where[1:]), []).append((pt, wd))
-    for t in unit_tiles:
-        a, b = edge(t); g = [(math.dist(a, q) / R, wd) for q, wd in gaps_outer.get(t, [])]; p.wall(a, b, WT, g, arcs=False)
+    for t in sorted(unit_tiles | set(v.get('hall_tiles', ()))):
+        a, b = edge(t)
+        for a_, b_ in clipw(a, b, corr):
+            Lp = math.dist(a_, b_); g = [(math.dist(a_, q) / Lp, wd) for q, wd in gaps_outer.get(t, []) if Point(q).distance(LineString([a_, b_])) < 0.05]
+            p.wall(a_, b_, WT, g, arcs=False)
     for s_ in range(6):
         l, r = (s_ - 1) % 6, s_
-        if (l in unit_tiles) != (r in unit_tiles):
+        if (l in unit_tiles) != (r in unit_tiles) and not (set((l, r)) & set(v.get('hall_tiles', ()))):
             r0 = 2.9 if v['core'] == 'spiral' else 0.0; a = (V(s_)[0] * r0 / R, V(s_)[1] * r0 / R); b = V(s_)
             g = [(math.dist(a, q) / math.dist(a, b), wd) for q, wd in gaps_spoke.get(s_, [])]; p.wall(a, b, WT, g, arcs=False)
     if typ.get('party') and len(v['units']) > 1:
@@ -391,15 +450,34 @@ def draw_floor(p, var, typ, key, mode='multi'):
         for s_ in (1, 4):
             a, b = (0, 0), V(s_); seg = [(a[0] + (b[0] - a[0]) * f / 40, a[1] + (b[1] - a[1]) * f / 40) for f in range(41)]
             run = [q for q in seg if not cp.buffer(0.05).contains(Point(q))]
-            if len(run) > 1: p.wall(run[0], run[-1], IW, arcs=False)
-    if v['core'] == 'spiral':
+            if len(run) > 1:
+                for a_, b_ in clipw(run[0], run[-1], corr): p.wall(a_, b_, IW, arcs=False)
+    if v.get('hall_tiles'):           # the stair hall against the flat: a wall with the flat's door, and the stair walled off
+        for s_ in (1, 4):
+            a, b = (V(s_)[0] * 1.75 / R, V(s_)[1] * 1.75 / R), V(s_)
+            p.wall(a, b, IW, [(0.55, 0.9)] if s_ == 4 else [], arcs=False)
+        for i in range(12):           # the stair's own wall on the flat's side
+            a0, a1 = math.radians(90 + 15 * i), math.radians(90 + 15 * (i + 1)); r_ = 1.75
+            p.line((r_ * math.cos(a0), r_ * math.sin(a0)), (r_ * math.cos(a1), r_ * math.sin(a1)), '#2d2b28', 3.0)
+    if corr is not None:              # the hallway's walls, with a door into each unit beside it
+        doors_at = {(round(a[0], 2), round(a[1], 2), round(b[0], 2), round(b[1], 2)) for a, b, m, ang in v.get('hdoors', [])}
+        for g in (getattr(corr, 'geoms', None) or [corr]):
+            cs = list(g.exterior.coords)
+            for a, b in zip(cs, cs[1:]):
+                if math.dist(a, b) < 0.1 or HEXP.exterior.distance(Point(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))) < 0.05: continue
+                if v.get('hall_tiles') and any(tri(t).buffer(0.05).contains(LineString([a, b])) for t in v['hall_tiles']): continue     # open to the stair hall
+                p.wall(a, b, IW, [(0.5, 0.9)] if (round(a[0], 2), round(a[1], 2), round(b[0], 2), round(b[1], 2)) in doors_at else [], arcs=False)
+    if v['core'] == 'hspiral':
+        rs = 1.55; p.poly([(rs * math.cos(a * math.pi / 24), rs * math.sin(a * math.pi / 24)) for a in range(48)], fill='#8f7cc8', stroke='#4b3a86', lw=0.8)
+        for i in range(14): a = math.radians(-150 + 20 * i); p.line((0.25 * math.cos(a), 0.25 * math.sin(a)), (rs * math.cos(a), rs * math.sin(a)), '#4b3a86', 0.6)
+    elif v['core'] == 'spiral':
         rs = 2.6; p.poly([(rs * math.cos(a * math.pi / 24), rs * math.sin(a * math.pi / 24)) for a in range(48)], fill='spiral', stroke='#7a4a10', lw=0.8)
         for i in range(14): a = math.radians(-40 + 20 * i); p.line((0.3 * math.cos(a), 0.3 * math.sin(a)), (rs * math.cos(a), rs * math.sin(a)), '#7a4a10', 0.6)
         for a0 in range(90, 271, 10):
             a = math.radians(a0); b = math.radians(a0 + 10); r_ = rs + 0.1; p.line((r_ * math.cos(a), r_ * math.sin(a)), (r_ * math.cos(b), r_ * math.sin(b)), '#2d2b28', 2.5)
-    elif v['core'] is not None:
+    elif v['core'] is not None and isinstance(v['core'], dict):
         cs = v['core']; core(p, doors=v['_core_doors'] or 'none', rot=cs['rot'], shift=cs['shift'], dx=cs.get('dx', 0.0), label=False, open_=v.get('_open', False))
-    if v['wet']: riser(p, (0.0, -0.25) if v['core'] != 'spiral' else (0.0, -2.75))
+    if v['wet'] and not v.get('wet_r0'): riser(p, (0.0, -0.25) if v['core'] != 'spiral' else (0.0, -2.75))
     for d_ in v['doors']: doorm(p, d_[0], d_[1])
     cap = {}
     for mod, c, ang, poly in L_['placed']:
@@ -454,7 +532,7 @@ def sheet(rows, out, part):
         for k, ln in enumerate(textwrap.wrap('Bathrooms: ' + BATH.get(key, ''), 32)): ctx.move_to(30, y0 + 110 + 22 * (len(cl) + k)); ctx.show_text(ln)
         for j, (vkey, vname, v) in enumerate(VARIANTS):
             ox = LW + j * PW + PW / 2; oy = y0 + 200
-            p = Panel(ctx, ox, oy, S); cap, area = draw_floor(p, v, spec, vkey)
+            p = Panel(ctx, ox, oy, S); cap, area = draw_floor(p, v, spec, vkey, 'single' if spec.get('hall') else 'multi')
             def unit_word(k, n): return k[:-1] if n == 1 and k.endswith('s') else k
             txt = f"{area * 10.7639:,.0f} sq ft" + ''.join(f" · {int(n)} {unit_word(k, n)}" for k, n in cap.items() if k not in ('cook line m',))
             ctx.select_font_face('DejaVu Sans', 0, 0); ctx.set_font_size(15); ctx.set_source_rgb(*hexc('#333'))

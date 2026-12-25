@@ -1,8 +1,9 @@
 import json, math, cairocffi as cairo
-D = json.load(open('../tiles.json')); T = D['tiles']; R = D['R']
+from shapely.geometry import Point as _Pt, Polygon as _Pg
+D = json.load(open('/home/claude/blk/pocket/out3/tiles.json')); T = D['tiles']; R = D['R']
 for t in T:
     if t['use'] not in ('living', 'hall'): t['zone'] = None          # home-zone units cut into alleys are alleys
-M = json.load(open('../mapdata.json'))
+M = json.load(open('/home/claude/blk/pocket/out3/mapdata.json'))
 COL = dict(living='#e2d3b8', dorm='#d4a5c9', food='#e7a46a', shop='#a7c98c', work='#9db2c8', office='#9db2c8', leisure='#c3aee6',
            farm='#5fb39b', plant='#c7bd5a', clinic='#e9eef2', warehouse='#a9746e', storage='#a89f91', server='#9db2c8',
            road='#6d6a66', alley='#7b6a55', plaza='#d8cd9c')
@@ -52,11 +53,18 @@ for i, k in enumerate(levels):
         if not any(t['zone'] == 0 for t in ts): continue
         c.move_to(*P(*key[0])); c.line_to(*P(*key[1])); c.set_source_rgb(*hexc('#2d2b28')); c.set_line_width(2.6); c.stroke()
     # the residents' hallway and the residents' stair
-    for h in M.get('hallways', []):
-        if h['k'] != k or h['zone'] != 0: continue
-        for a, b in h['seams']:
-            c.move_to(*P(*a)); c.line_to(*P(*b)); c.set_source_rgb(*hexc('#c9b48f')); c.set_line_width(1.4 * S); c.set_line_cap(cairo.LINE_CAP_BUTT); c.stroke()
-            c.move_to(*P(*a)); c.line_to(*P(*b)); c.set_source_rgb(*hexc('#8a7350')); c.set_line_width(1.0); c.stroke()
+    from shapely.geometry import LineString as _Ls
+    wsegs = [_Ls(sg) for h in M.get('hallways', []) if h['k'] == k and h['zone'] == 0 for sg in h['seams']]
+    for hf in M.get('hallway_floor', []):           # the hallway floor as built
+        if hf['k'] != k or not any(_Pg(hf['pts']).buffer(0.05).intersects(sg) for sg in wsegs): continue
+        c.move_to(*P(*hf['pts'][0]))
+        for q in hf['pts'][1:]: c.line_to(*P(*q))
+        c.close_path(); c.set_source_rgb(*hexc('#c9b48f')); c.fill()
+        for d in M.get('hallway_doors', []):
+            if d['k'] == k and d['to'] == 'street' and _Pg(hf['pts']).buffer(0.3).contains(_Pt(d['x'], d['y'])):
+                x, y = P(d['x'], d['y']); c.arc(x, y, max(3.0, 0.5 * S), 0, 2 * math.pi); c.set_source_rgb(*hexc('#2e7d4f')); c.fill()
+    for sg in wsegs:
+        (a, b) = list(sg.coords); c.move_to(*P(*a)); c.line_to(*P(*b)); c.set_source_rgb(*hexc('#8a7350')); c.set_line_width(1.0); c.stroke()
     for l in M.get('hall_lobbies', []):
         if l['k'] == k and any(t['zone'] == 0 and abs(t['pts'][0][0] - l['x']) < 0.1 and abs(t['pts'][0][1] - l['y']) < 0.1 for t in lv):
             x, y = P(l['x'], l['y']); c.arc(x, y, l['r'] * S, 0, 2 * math.pi); c.set_source_rgb(*hexc('#c9b48f')); c.fill()
@@ -97,11 +105,11 @@ c.select_font_face('DejaVu Sans', 0, 0); c.set_font_size(19); c.set_source_rgb(*
 mx = max(r[1] for r in rows); top = [r[0] for r in rows if r[1] == mx]
 lines = [f"{tot_h} flats, {tot_p} people on 13 levels", 'about 150 sq ft a person, 3-5 tiles a flat', 'each flat: its own BWS bathroom (blue dot)',
          f"most flats on level{'s' if len(top) > 1 else ''} " + ' and '.join(f'{k:+d}' if k else '0' for k in top) + f' ({mx} each)',
-         'purple: the residents\u2019 stair, every level;', 'tan strips: the residents\u2019 hallway']
+         'purple: the residents\u2019 stair, every level;', 'tan: the residents\u2019 hallway; green dot: its street door']
 for j, ln in enumerate(lines): c.move_to(ox, oy + 58 + 28 * j); c.show_text(ln)
 ky = oy + 58 + 28 * len(lines) + 22
 for j, (fill, lab) in enumerate([(HOME, 'flat in Homes West (thick line: walls between flats)'), ('#c9b48f', "residents' stair hall and hallway"), ('#6f5aa8', "residents' stair (every level)"), ('#6d6a66', 'street'), ('#7b6a55', 'alley'),
                                  ('#d8cd9c', 'plaza'), ('#e39a3b', 'public spiral stair'), ('#dcdcd6', 'other buildings (faded)')]):
     y = ky + 32 * j; c.rectangle(ox, y, 24, 22); c.set_source_rgb(*hexc(fill)); c.fill_preserve(); c.set_source_rgb(0.3, 0.3, 0.3); c.set_line_width(0.8); c.stroke()
     c.move_to(ox + 36, y + 17); c.set_source_rgb(*hexc('#222')); c.show_text(lab)
-surf.write_to_png('homes_west_block.png'); print(W, H, rows, tot_h, tot_p)
+surf.write_to_png('/home/claude/blk/homes west block.png'); print(W, H, rows, tot_h, tot_p)

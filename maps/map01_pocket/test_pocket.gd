@@ -120,5 +120,20 @@ func run() -> void:
 	var gain3 := await climb(p, hc, 1.0, 5.0)
 	check(gain3 > 2.5, "climbs the Homes West residents' stair (%.2f m in 5 s)" % gain3)
 	check(data["hall_homes"].size() > 80, "%d homes open onto a residents' hallway" % data["hall_homes"].size())
+	# in from the street through a residents' street door (the one of Homes West on level 2), into the hallway
+	var sds: Array = data["hallway_doors"].filter(func(d): return d["to"] == "street")
+	check(sds.size() >= 20, "%d residents' street doors" % sds.size())
+	var sd: Dictionary = sds.filter(func(d): return d["k"] == 2)[0] if sds.any(func(d): return d["k"] == 2) else sds[0]
+	var n := Vector3(sd["nx"], 0.0, -sd["ny"])
+	var dp := Vector3(sd["x"], sd["k"] * 3.5, -sd["y"])
+	p.global_position = dp - n * 1.2 + Vector3(0, 0.05, 0)
+	p.velocity = Vector3.ZERO
+	p.rotation.y = atan2(-n.x, -n.z)
+	await physics(20)
+	Input.action_press("fps_forward")
+	await physics(45)
+	Input.action_release("fps_forward")
+	var into := (p.global_position - dp).dot(n)
+	check(into > 0.6 and absf(p.global_position.y - sd["k"] * 3.5) < 0.2, "walks in from the street through a residents' street door on level %d (%.2f m inside)" % [sd["k"], into])
 	printerr("%d failures" % fails)
 	quit(1 if fails else 0)

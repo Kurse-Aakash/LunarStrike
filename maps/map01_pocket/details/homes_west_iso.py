@@ -8,8 +8,8 @@ from collections import defaultdict
 from shapely.geometry import Polygon, LineString, Point
 from shapely.ops import unary_union
 
-SRC = sys.argv[1] if len(sys.argv) > 1 else '..'
-OUTP = sys.argv[2] if len(sys.argv) > 2 else 'homes_west_in_isolation.png'
+SRC = sys.argv[1] if len(sys.argv) > 1 else '/home/claude/blk/pocket/out3'
+OUTP = sys.argv[2] if len(sys.argv) > 2 else '/home/claude/blk/homes west in isolation.png'
 T = json.load(open(os.path.join(SRC, 'tiles.json')))['tiles']
 M = json.load(open(os.path.join(SRC, 'mapdata.json')))
 R = 6.5; HW = 1.4; ZONE = 0; BIG = 2
@@ -30,7 +30,10 @@ def corridor(k):
     for l in M['hall_lobbies']:
         if l['k'] != k or not any(Point(l['x'], l['y']).distance(s_) < 0.1 for s_ in segs): continue
         lobs.append(Polygon([(l['x'] + l['r'] * math.cos(math.radians(30 + 60 * i)), l['y'] + l['r'] * math.sin(math.radians(30 + 60 * i))) for i in range(6)]))
-    poly = unary_union([unary_union(segs).buffer(HW / 2, cap_style=2, join_style=2)] + lobs).intersection(unary_union(rooms[k])).buffer(0)
+    # the hallway floor exactly as built (with the porches at its street doors), the pieces that carry this block's seams
+    fl = [Polygon(h['pts'], h['holes']) for h in M.get('hallway_floor', []) if h['k'] == k]
+    fl = [g for g in fl if any(g.buffer(0.05).intersects(s_) for s_ in segs)]
+    poly = unary_union(fl) if fl else unary_union([unary_union(segs).buffer(HW / 2, cap_style=2, join_style=2)] + lobs).intersection(unary_union(rooms[k])).buffer(0)
     return poly, segs
 CORR = {k: corridor(k) for k in range(-6, 7)}
 hs = [h for h in M['home_stairs'] if h['zone'] == ZONE][0]
@@ -58,21 +61,29 @@ def draw_level(c, k, ox, oy, S, big=False, fr=None):
     if poly is not None:                             # the hallway: floor, then its walls with door gaps
         for g in getattr(poly, 'geoms', [poly]):
             path(list(g.exterior.coords)[:-1]); c.set_source_rgb(*hexc(HALL)); c.fill()
+        hall_u = unary_union([Polygon(t['pts']) for t in ts if t['use'] == 'hall']).buffer(0.02) if any(t['use'] == 'hall' for t in ts) else None
         for g in getattr(poly, 'geoms', [poly]):
             for ring in [g.exterior] + list(g.interiors):
-                path(list(ring.coords)[:-1]); c.set_source_rgb(*hexc(WALL)); c.set_line_width(max(1.2, 0.16 * S)); c.stroke()
+                ln = LineString(ring.coords)
+                if hall_u is not None: ln = ln.difference(hall_u)      # no wall where the hallway runs into the stair hall
+                for g2 in getattr(ln, 'geoms', [ln]):
+                    if g2.is_empty: continue
+                    cs = list(g2.coords); c.move_to(*P(*cs[0]))
+                    for q in cs[1:]: c.line_to(*P(*q))
+                    c.set_source_rgb(*hexc(WALL)); c.set_line_width(max(1.2, 0.16 * S)); c.stroke()
         if big:
             for s_ in segs:                              # centre lines: the seams and spokes it follows
                 (a, b) = list(s_.coords); c.move_to(*P(*a)); c.line_to(*P(*b))
                 c.set_source_rgba(*hexc(LINE), 0.9); c.set_line_width(1); c.set_dash([5, 4]); c.stroke(); c.set_dash([])
         for d in M['hallway_doors']:                 # doors: a gap in the hallway wall, 0.9 m to a home, wider to the hall
             if d['k'] != k or poly.exterior.distance(Point(d['x'], d['y'])) > 0.3 if poly.geom_type == 'Polygon' else poly.boundary.distance(Point(d['x'], d['y'])) > 0.3: continue
-            w_ = 2.0 if d['to'] == 'hall' else 0.9
+            if d['to'] == 'hall': continue
+            w_ = 1.2 if d['to'] == 'street' else 0.9
             bd = poly.boundary; pr = bd.project(Point(d['x'], d['y']))
             p0, p1 = bd.interpolate(pr - w_ / 2), bd.interpolate(pr + w_ / 2)
             c.move_to(*P(p0.x, p0.y)); c.line_to(*P(p1.x, p1.y)); c.set_source_rgb(*hexc(HALL)); c.set_line_width(max(2.4, 0.3 * S)); c.stroke()
-            if big:
-                x, y = P(d['x'], d['y']); c.arc(x, y, 3.2, 0, 2 * math.pi); c.set_source_rgb(*hexc('#b8462e')); c.fill()
+            if big or d['to'] == 'street':
+                x, y = P(d['x'], d['y']); c.arc(x, y, 3.2 if d['to'] != 'street' else max(3.0, 0.45 * S), 0, 2 * math.pi); c.set_source_rgb(*hexc('#b8462e' if d['to'] != 'street' else '#2e7d4f')); c.fill()
     # walls between flats (unit edges), the block's outer edge
     edges = defaultdict(list)
     for t in ts:
@@ -87,6 +98,13 @@ def draw_level(c, k, ox, oy, S, big=False, fr=None):
             if g.is_empty or g.length < 0.05: continue
             cs = list(g.coords); c.move_to(*P(*cs[0])); c.line_to(*P(*cs[-1]))
             c.set_source_rgb(*hexc(INK)); c.set_line_width(max(1.4, (0.22 if len(us) == 2 else 0.3) * S)); c.stroke()
+    if poly is not None:                             # street doors cut through the block's outer wall too
+        for d in M['hallway_doors']:
+            if d['k'] != k or d['to'] != 'street' or poly.boundary.distance(Point(d['x'], d['y'])) > 0.3: continue
+            bd = poly.boundary; pr = bd.project(Point(d['x'], d['y']))
+            p0, p1 = bd.interpolate(pr - 0.6), bd.interpolate(pr + 0.6)
+            c.move_to(*P(p0.x, p0.y)); c.line_to(*P(p1.x, p1.y)); c.set_source_rgb(*hexc(HALL)); c.set_line_width(max(2.4, 0.4 * S)); c.stroke()
+            x, y = P(d['x'], d['y']); c.arc(x, y, max(3.0, 0.45 * S), 0, 2 * math.pi); c.set_source_rgb(*hexc('#2e7d4f')); c.fill()
     for b in M['bathrooms']:                         # bathrooms of the block's homes
         if b['k'] == k and b['func'] == 'living' and any(Polygon(t['pts']).buffer(0.05).contains(Point(b['x'], b['y'])) for t in ts):
             x, y = P(b['x'], b['y']); c.arc(x, y, max(2.6, 0.45 * S), 0, 2 * math.pi); c.set_source_rgb(*hexc(WET)); c.fill()
@@ -145,7 +163,9 @@ callout((hs['x'], hs['y']), 'residents\u2019 stair, every level,\nlanding in the
 hall_t = [t for t in mine[BIG] if t['use'] == 'hall']
 if hall_t:
     cx = sum(q[0] for t in hall_t for q in t['pts']) / (3 * len(hall_t)); cy = sum(q[1] for t in hall_t for q in t['pts']) / (3 * len(hall_t))
-    callout((cx, cy), 'stair hall (half the\nstair hexagon), its\nown street door', 'l', by + 0.86 * BH)
+    callout((cx, cy), 'stair hall (half the\nstair hexagon), open\nto the hallway, its\nown street door', 'l', by + 0.86 * BH)
+sd = [d for d in M['hallway_doors'] if d['k'] == BIG and d['to'] == 'street' and poly is not None and poly.buffer(0.3).contains(Point(d['x'], d['y']))]
+if sd: callout((sd[0]['x'], sd[0]['y']), 'residents\u2019 street door,\n1.2 m, where the hallway\nmeets the street', 'r', by + 0.80 * BH)
 # notes beside the big floor
 nx = bx + BW + 400; ny = by + 10
 c.select_font_face('DejaVu Sans', 0, 1); c.set_font_size(24); c.set_source_rgb(*hexc(INK)); c.move_to(nx, ny + 10); c.show_text('The hallway, as built')
@@ -154,11 +174,11 @@ notes = ['A corridor 1.4 m wide, for residents only.', 'It follows lines of the 
          '\u2022 seams: the shared outer wall of two', '   hexagon buildings (0.7 m from each);', '\u2022 spokes: the wall between the two homes', '   of a hexagon, through a small lobby',
          '   at its centre (bathrooms there move', '   to the middle of each home).', '', 'Its floor is those lines buffered 0.7 m', 'each side, flat at the ends, mitred at',
          'the turns, kept inside the room tiles.', 'Walls run down both sides; the walls it', 'crosses stop at its edge; furniture is', 'kept out of it.', '',
-         'Each home on it has a 0.9 m door (red', 'dots), the stair hall a 2 m opening.', 'Homes never open into one another.', '',
+         'Each home on it has a 0.9 m door (red', 'dots). It runs straight on into the', 'stair hall: no wall between them.', 'Where it reaches a street it has a', '1.2 m street door (green dots); at a', 'corner of the facade its end widens', 'into a small porch so the door sits', 'in a straight run of wall.', 'Homes never open into one another.', '',
          'Dashed: the grid lines it follows.']
 for i, ln in enumerate(notes): c.move_to(nx, ny + 46 + 24 * i); c.show_text(ln)
 ky = ny + 46 + 24 * len(notes) + 30
-for j, (fill, lab) in enumerate([(HOME, 'flat (thick line: walls between flats)'), (HALL, 'stair hall and hallway'), (STAIR, 'residents\u2019 stair'), (WET, 'bathroom (BWS)')]):
+for j, (fill, lab) in enumerate([(HOME, 'flat (thick line: walls between flats)'), (HALL, 'stair hall and hallway'), ('#2e7d4f', 'residents\u2019 street door'), (STAIR, 'residents\u2019 stair'), (WET, 'bathroom (BWS)')]):
     y = ky + 34 * j; c.rectangle(nx, y, 26, 22); c.set_source_rgb(*hexc(fill)); c.fill_preserve(); c.set_source_rgb(0.3, 0.3, 0.3); c.set_line_width(0.8); c.stroke()
     c.move_to(nx + 38, y + 17); c.set_source_rgb(*hexc('#222')); c.show_text(lab)
 # the other levels
