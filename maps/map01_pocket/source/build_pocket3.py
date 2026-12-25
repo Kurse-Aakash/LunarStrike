@@ -873,14 +873,15 @@ for (cell, k) in LOBBY:
         free = [t for t in ts if t not in lob_sp and (t + 1) % 6 not in lob_sp]
         if free: WET_OVR[u] = free[len(free) // 2]
 # the hallway as floor: the seams buffered 0.7 m each side, kept inside the room tiles of the floor
-CORR_LOSS = defaultdict(float)
+CORR_LOSS = defaultdict(float); CHAMFERS = {}
 for k in range(KMIN, KMAX + 1):
     segs = [sg for (k_, z_), l in HALLWAY.items() if k_ == k for sg in l]
     if not segs: continue
     rooms_k = sunion([SPoly(tri_pts(c, t)) for c in CELLS if k in LEVELS_OF[c] for t in range(6) if ttype(c, t, k) == 'room'])
     lobs = [SPoly([(CELLS[c][0] + (hv(CELLS[c], t)[0] - CELLS[c][0]) * r_ / R, CELLS[c][1] + (hv(CELLS[c], t)[1] - CELLS[c][1]) * r_ / R) for t in range(6)])
             for (c, k_), r_ in LOBBY.items() if k_ == k]
-    poly = sunion([sunion([SLine(sg) for sg in segs]).buffer(HW_W / 2, cap_style=2, join_style=2)] + lobs)
+    from shapely.ops import linemerge as _lm         # joined end to end first, so each bend is one clean mitre, not two notched ends
+    poly = sunion([_lm(sunion([SLine(sg) for sg in segs])).buffer(HW_W / 2, cap_style=2, join_style=2)] + lobs)
     # where a hallway ends at a street on a corner of the facade, the strip meets the street on two short slanted faces:
     # widen that end into a small porch along one face so the residents' street door gets a straight 1.5 m of wall
     streets_k = sunion([SPoly(tri_pts(c, t)) for c in CELLS if k in LEVELS_OF[c] for t in range(6) if ttype(c, t, k) in ('road', 'plaza')])
@@ -908,6 +909,16 @@ for k in range(KMIN, KMAX + 1):
     poly = poly.buffer(0.9, join_style=2).buffer(-0.9, join_style=2)          # close the slivers between branches: no jogged walls
     poly = poly.intersection(rooms_k).buffer(0)
     poly = sunion([g for g in (getattr(poly, 'geoms', None) or [poly]) if g.geom_type == 'Polygon' and g.area > 0.3]) if not poly.is_empty else poly
+    # no spiked room corners: where a hallway wall meets another wall of a room at a sharp angle, the tip goes to the hallway
+    import sys as _s; _s.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from chamfer import chamfer_corr
+    _rooms = defaultdict(list)
+    for c in CELLS:
+        if k not in LEVELS_OF[c]: continue
+        for t in range(6):
+            if ttype(c, t, k) == 'room' and UNIT_OF.get((c, t, k)): _rooms[UNIT_OF[(c, t, k)]].append(SPoly(tri_pts(c, t)))
+    poly, n_ch = chamfer_corr(poly, [sunion(v_) for v_ in _rooms.values()])
+    poly = poly.intersection(rooms_k).buffer(0); CHAMFERS[k] = n_ch
     CORR[lvtag(k)] = poly
     for c in CELLS:
         if k not in LEVELS_OF[c]: continue
@@ -1454,7 +1465,7 @@ for k in range(KMIN, KMAX + 1):
             ops = [DOOR(Lw, 0.9)]
             HW_DOORS.append(dict(k=k, x=round((a[0] + b[0]) / 2, 2), y=round((a[1] + b[1]) / 2, 2), to='home'))
         owall(L(k), 'hallwall', 'Wall', a, b, z, SH - SLAB, ops, IW)
-print('hallway doors', len(HW_DOORS), 'street doors', sum(1 for d in HW_DOORS if d['to'] == 'street'), 'homes on the hallway', len(HW_HOMES))
+print('chamfers', sum(CHAMFERS.values()), 'hallway doors', len(HW_DOORS), 'street doors', sum(1 for d in HW_DOORS if d['to'] == 'street'), 'homes on the hallway', len(HW_HOMES))
 for h in HS:     # residents' stairs: a tight spiral landing in the stair hall, walled off from the homes on the other side
     cx, cy = CELLS[h['cell']]
     flights(cx, cy, h['k0'], h['k1'], h['A'], HALL_F, 0.25, RC - 0.12, 18, 'HallStairs', RC, h['cell'], lambda ty: ty == 'room', 0.18)

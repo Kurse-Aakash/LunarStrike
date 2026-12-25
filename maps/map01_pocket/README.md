@@ -45,7 +45,7 @@ home of the block opens onto the hallway or the stair hall, never through anothe
 a hallway, the rest of the block (where streets box the stair hexagon in) open onto the street. The hallway runs
 straight on into the stair hall with no wall between them, and wherever it reaches a street or plaza it has a 1.2 m
 residents' street door; where that happens on a corner of a facade, its end widens into a small porch so the door sits in
-a straight run of wall. Narrow wedges between branches are closed up so its walls run straight. `mapdata.json` lists
+a straight run of wall. Narrow wedges between branches are closed up so its walls run straight. Its bends are single mitres, and wherever a hallway wall would meet another wall of a room at a sharp angle the spike is cut off square (`source/chamfer.py`), so no room corner on the hallway is sharper than about 115 degrees. `mapdata.json` lists
 `home_stairs`, `halls`, `hallways` (seam segments), `hallway_floor` (the floor polygons as built), `hallway_doors`
 (to a home or the street), `hall_lobbies` and `hall_homes`; the slicer draws them.
 
