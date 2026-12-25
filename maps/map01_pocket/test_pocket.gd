@@ -174,6 +174,13 @@ func run() -> void:
 		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(pt, pt - Vector3(0, 6, 0)))
 		if hit and absf(hit["position"].y - (int(sl["k"]) - 1) * 3.5) < 0.6: sl_ok += 1
 	check(sl_ok == data["street_slots"].size(), "%d of %d street slots open to the street below" % [sl_ok, data["street_slots"].size()])
+	# doors and signs: every doorway has a door, all shut at the start; signs for the businesses, streets, plazas, stairs
+	var dn: Array = scene.door_nodes
+	check(dn.size() > 1000 and dn.all(func(d): return not d.is_open), "%d doors, all shut at the start" % dn.size())
+	var kinds := {}
+	for sg in data["signs"]: kinds[sg["kind"]] = kinds.get(sg["kind"], 0) + 1
+	check(kinds.get("business", 0) > 300 and kinds.get("street", 0) > 50 and kinds.get("plaza", 0) >= 20 and kinds.get("stair", 0) > 80 and kinds.get("wc", 0) > 400 and scene.get_node("Signs").get_child_count() > 2000,
+			"signs: %s" % str(kinds))
 	# level 0 furnished by shape: every trade floor laid out from all of its tiles, those across hexagons too, with its
 	# doors, bathroom door and stair landing still joined by a walkway
 	var sh: Array = data["shapes"].filter(func(x): return x["k"] == 0)
@@ -208,6 +215,19 @@ func run() -> void:
 	p.velocity = Vector3.ZERO
 	p.rotation.y = atan2(-n.x, -n.z)
 	await physics(20)
+	# the door is shut: walking at it gets nowhere
+	Input.action_press("fps_forward")
+	await physics(45)
+	Input.action_release("fps_forward")
+	var shut_into := (p.global_position - dp).dot(n)
+	check(shut_into < 0.0, "the residents' street door starts shut and stops you (%.2f m from it)" % shut_into)
+	# F opens it, away from you; then in you go
+	p.global_position = dp - n * 1.2 + Vector3(0, 0.05, 0)
+	p.velocity = Vector3.ZERO
+	await physics(10)
+	var used: Dictionary = p.interact()
+	check(used.has("used") and (used["used"] as PocketDoor).is_open, "F opens the door in front of you")
+	await physics(40)
 	Input.action_press("fps_forward")
 	await physics(45)
 	Input.action_release("fps_forward")

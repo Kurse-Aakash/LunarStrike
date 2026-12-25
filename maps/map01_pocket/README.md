@@ -63,6 +63,15 @@ takes fewer than three items is laid out again with a three-quarter-size kit and
 floor in two; where a stair hexagon leaves no room for 2.2 m they shrink, to 1.6 m at the least, or stand against the
 tile's outer wall.
 
+**Doors and signs:** every doorway up to 1.6 m wide (`doors` in `mapdata.json`, 1,369 of them: unit and bathroom doors,
+shop doors, residents' hallway and street doors) gets a hinged leaf 2.1 m high under a lintel, shut at the start. In the
+game F (the interact key) opens the door you are looking at, away from you, and shuts it again (`pocket_door.gd`, an
+AnimatableBody3D on the hinge, so a shut door blocks the way); in the browser viewer it is E. `signs` holds the boards:
+a name over each business's street doors (its compound's trade, or a made-up owner and trade), "Homes West/East ·
+residents" over the residents' street doors, plaza names and street names hung across the way, each stair's number,
+the floors it serves and the floor you are on beside its landing, and WC plates on the bathroom doors (Label3D boards in
+the game, one text atlas in the viewer). Turn either off with the `doors` and `signs` exports on the scene.
+
 **Looking up (`LOOKUP=1`, the default):** storeys are 3.5 m, too low for a mezzanine inside one, so the city opens up
 by taking slab away over part of a space and keeping a gallery round it (`atria`, `mezzanines`, `street_slots` in
 `mapdata.json`). Atrium plazas: wherever a hexagon is a whole plaza on three or more floors in a row (at most four storeys)

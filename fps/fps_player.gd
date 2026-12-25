@@ -696,12 +696,18 @@ func look_target() -> Dictionary:
 			return {"gore": hh.collider.get_meta("gore_component")}
 	if not hw.is_empty() and hw.collider is GorePickup:
 		return {"pickup": hw.collider}
+	if not hw.is_empty() and hw.collider.has_method("player_interact"):     # a door, a switch: anything usable
+		return {"use": hw.collider}
 	return {}
 
 
-## F: picks up a supply crate, or takes the medical kit off a downed character.
+## F: picks up a supply crate, takes the medical kit off a downed character, or opens/shuts a door.
 func interact() -> Dictionary:
 	var t := look_target()
+	if t.has("use"):
+		medical_hud.message = str(t.use.player_interact(self))
+		medical_hud.message_time = 1.5
+		return {"used": t.use}
 	if t.has("pickup"):
 		var got: Dictionary = (t.pickup as GorePickup).take_into(inventory)
 		medical_hud.message = _got_text(got)
