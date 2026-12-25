@@ -57,7 +57,9 @@ tables, desks, vats, crates, server racks) in rows along the longest wall's latt
 Nothing goes within reach of a door, in front of the bathroom door, at a stair's landing or across an open edge to a
 same-trade neighbour, and every item is checked so the doors, the bathroom door and the landing stay joined by a walkway
 at least 0.9 m wide. `mapdata.json` `shapes` lists each floor's shape (`3a`, `5b`, ... by tile count), its tiles and
-hexagons and what went in. Bathroom squares now also keep clear of every doorway and of a stair's cylinder, and never cut a
+hexagons and what went in. On a merged floor (level 0) a building that has grown into other hexagons is never taken as a compound floor, so it stays
+one trade floor (before, one became a 16-tile owner's flat). A cramped floor (a stair's cylinder in it, doors on every wall) that
+takes fewer than three items is laid out again with a three-quarter-size kit and tighter clearances. Bathroom squares now also keep clear of every doorway and of a stair's cylinder, and never cut a
 floor in two; where a stair hexagon leaves no room for 2.2 m they shrink, to 1.6 m at the least, or stand against the
 tile's outer wall.
 
