@@ -24,8 +24,9 @@ the street. Homes and dorms are sized to about 150 sq ft a person.
 of homes (west and east; on level 0, behind the tube and south of the station), with shops, food and workshops round
 and between them. Staff bunks stay inside the businesses' compounds. Public spiral stairs and compound stairs only
 stand in hexagons that are built all round on every floor they serve, never at the open edge of the pocket. Inside a
-building the partitions need not follow the tiles: each unit has a wet corner cut from the tile at the hexagon's centre,
-back to back with its neighbour's round one riser, tagged by what is in it (the same tags on the sheets and in
+building the partitions need not follow the tiles: each unit has a bathroom, a 2.2 m square room in the tile
+beside the hexagon's centre, its back wall on the spoke to the next unit so the two stand back to back round one riser in
+that wall (set further out, or off the spoke, where a stair well or hallway is in the way; `room` in `mapdata.json`), tagged by what is in it (the same tags on the sheets and in
 `mapdata.json`): **BWS** basin + WC + shower where people sleep or wash (homes, dorms, clinics, bathhouses, brothels);
 **BW** basin + WC in the trades (restaurants, shops, bars, card halls, offices, workshops, farms, warehouses); **SINK**, a
 utility sink in an open corner that is not a bathroom (scullery, sluice, wash-up, glass wash, cleaner's sink), as the
@@ -50,7 +51,7 @@ a straight run of wall. Narrow wedges between branches are closed up so its wall
 **Homes as three-hexagon stacks (for now):** Homes West and Homes East are each three hexagons packed round one shared
 corner (`STACK=1`, `TRI=1`, the defaults). The residents' stair climbs on that corner, in a small landing cut from the six
 tiles that meet there; each hexagon is split along its diameter through the corner into two flats, so all six flats of a
-floor open onto the landing, each with its bathroom at its hexagon's centre. A hexagon holds its flats on a floor where it
+floor open onto the landing, the two bathrooms of a hexagon back to back near its centre. A hexagon holds its flats on a floor where it
 is whole, under full headroom, with no plaza or avenue across it; side streets across it are built over (36 tiles). The
 stair climbs every floor on which all six tiles round its corner stand: West -4 to +4 (44 flats), East -6 to +6 (74
 flats), 118 in all. Where one of the three is a street or plaza at the corner (East, level 0: the Station Plaza) the

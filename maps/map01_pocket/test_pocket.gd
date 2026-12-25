@@ -119,6 +119,15 @@ func run() -> void:
 	await physics(20)
 	var gain3 := await climb(p, hc, 1.0, 5.0)
 	check(gain3 > 2.5, "climbs the Homes West residents' stair (%.2f m in 5 s)" % gain3)
+	# bathrooms are squares: four corners at right angles, every side 1.8 to 2.2 m
+	var sq_bad := 0
+	for w in data["bathrooms"]:
+		var r: Array = w["room"]
+		if r.size() != 4: sq_bad += 1; continue
+		for i in 4:
+			var qa := Vector2(r[i][0], r[i][1]); var qb := Vector2(r[(i + 1) % 4][0], r[(i + 1) % 4][1]); var qc := Vector2(r[(i + 2) % 4][0], r[(i + 2) % 4][1])
+			if absf((qb - qa).length() - (qc - qb).length()) > 0.05 or (qb - qa).length() < 1.75 or (qb - qa).length() > 2.25 or absf((qb - qa).normalized().dot((qc - qb).normalized())) > 0.02: sq_bad += 1; break
+	check(data["bathrooms"].size() > 400 and sq_bad == 0, "%d bathrooms, all square rooms (%d not)" % [data["bathrooms"].size(), sq_bad])
 	# Homes West and East: each three hexagons packed round one corner, the stair on that corner, every flat on its landing
 	for zs in data["home_stairs"]:
 		var fl: Array = data["hall_homes"].filter(func(h): return Vector2(h["x"], h["y"]).distance_to(Vector2(zs["x"], zs["y"])) < 9.0)
