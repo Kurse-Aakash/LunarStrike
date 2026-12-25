@@ -1623,6 +1623,39 @@ for cell, k, rx, ry in RISERS:
     prism(L(k), 'prop', 'Pipes', [(rx + 0.11 * math.cos(a * math.pi / 3), ry + 0.11 * math.sin(a * math.pi / 3)) for a in range(6)], ZF(k), ZF(k) + SH - SLAB, col=False)
 from collections import Counter as _C
 print('bathrooms', len(WET), dict(_C(w['tier'] for w in WET)), 'basins', len(BASINS), 'sinks', len(SINKS), 'risers', len(RISERS))
+if os.environ.get('AUDIT'):
+    import json as _j
+    au = dict(cut=[], fixtures_lost=[], stacks={}, big_one_wc=[], rooms=[])
+    # 1. bathrooms cut by a hallway or passage
+    for n in ROOMS:
+        if not has_wet(n): continue
+        tier, _ = wet_role(n)
+        if tier == 'SINK': continue
+        cell, _, k = n; c = CELLS[cell]; t = wet_tile(n)
+        r_in = max(well_r(cell, k) if cell in STAIRS or (cell, k) in COMP_AT else 0.0, rin(cell, k)); r0 = r_in + 0.15 if r_in > 0 else 0.0; r1 = max(3.0, r_in + 2.6)
+        va, vb = hv(c, t), hv(c, t + 1); da = ((va[0] - c[0]) / R, (va[1] - c[1]) / R); db = ((vb[0] - c[0]) / R, (vb[1] - c[1]) / R)
+        at = lambda d, r: (c[0] + d[0] * r, c[1] + d[1] * r)
+        poly = SPoly([at(da, r0), at(da, r1), at(db, r1), at(db, r0)] if r0 > 0 else [c, at(da, r1), at(db, r1)])
+        au['rooms'].append(round(poly.area, 2))
+        cl = CLIP.get(lvtag(k))
+        if cl is not None and poly.intersection(cl).area > 0.05: au['cut'].append((str(n), FUNC[n], round(poly.intersection(cl).area, 2)))
+        m = (da[0] + db[0], da[1] + db[1]); ml = math.hypot(*m); m = (m[0] / ml, m[1] / ml)
+        wc = SPoint(c[0] + m[0] * (r0 + 0.85), c[1] + m[1] * (r0 + 0.85)).buffer(0.3)
+        if cl is not None and wc.intersects(cl): au['fixtures_lost'].append(str(n))
+        if len(room_tiles(n)) > 6 and tier == 'BW': au['big_one_wc'].append((str(n), FUNC[n], len(room_tiles(n)), round(tiles_sqft(n))))
+    # 2. do the risers stack: each riser should have one straight below it, down to its hexagon's lowest floor
+    by = defaultdict(list)
+    for cell, k, rx, ry in RISERS: by[cell].append((k, rx, ry))
+    straight = offset = 0; ends = 0
+    for cell, lst in by.items():
+        for k, rx, ry in lst:
+            below = [q for q in lst if q[0] == k - 1]
+            if not below: ends += 1; continue
+            if any(math.dist((rx, ry), (q[1], q[2])) < 0.2 for q in below): straight += 1
+            else: offset += 1
+    au['stacks'] = dict(risers=len(RISERS), straight_below=straight, offset_below=offset, stack_bottoms=ends, hexagons=len(by))
+    _j.dump(au, open('/tmp/bath_audit.json', 'w'))
+    print('AUDIT cut', len(au['cut']), 'fixtures lost', len(au['fixtures_lost']), 'stacks', au['stacks'], 'big one-WC', len(au['big_one_wc']), 'room m2 min/median', min(au['rooms']), sorted(au['rooms'])[len(au['rooms']) // 2])
 
 # walking surfaces for the stairs: the treads are only drawn; a character walks up a smooth invisible ramp
 # (a helicoid for the spirals) that the game imports as collision only (the -colonly suffix)
