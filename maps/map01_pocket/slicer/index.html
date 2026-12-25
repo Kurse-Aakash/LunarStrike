@@ -85,7 +85,9 @@ select{font:inherit;font-size:14px;min-height:40px;width:100%;background:#2b2a27
   <select id="hl" aria-label="Highlight">
     <option value="none">Nothing</option>
     <option value="west">Homes West</option>
+    <option value="westonly">Homes West alone</option>
     <option value="east">Homes East</option>
+    <option value="eastonly">Homes East alone</option>
     <option value="homes">All homes and dorms</option>
     <option value="comps">Compounds</option>
   </select>
@@ -129,7 +131,7 @@ const col = h => new THREE.Color(h);
 const GREY = new THREE.Color('#3f3d39');
 function hlOn(tl) {
   const use = D.uses[tl[3]];
-  return st.hl === 'none' ? true : st.hl === 'west' ? tl[5] === 0 : st.hl === 'east' ? tl[5] === 1 :
+  return st.hl === 'none' ? true : (st.hl === 'west' || st.hl === 'westonly') ? tl[5] === 0 : (st.hl === 'east' || st.hl === 'eastonly') ? tl[5] === 1 :
     st.hl === 'homes' ? (use === 'living' || use === 'dorm' || use === 'hall') : st.hl === 'comps' ? (tl[7] >= 0 && tl[4] >= 0) : true;
 }
 function tileColor(tl) {
@@ -182,7 +184,7 @@ function selSet() {
   if (st.selKind === 'hex') for (const t of D.tiles) if (t[1] === selCell && t[4] >= 0) selUnits.add(t[4]);
 }
 const inHl = (x, y) => !hlCells || [...hlCells].some(ci => Math.hypot(x - D.cells[ci][0], y - D.cells[ci][1]) < D.R * 1.05);
-const keep = t => st.sel == null ? (!hlCells || hlCells.has(t[1])) : (st.selKind === 'hex' ? (t[1] === selCell || selUnits.has(t[4])) : selComp >= 0 ? (t[7] === selComp && t[4] >= 0 && D.uses[t[3]] !== 'alley') : t[4] === selUnit);
+const keep = t => st.sel == null ? (st.hl.endsWith('only') ? hlOn(t) : (!hlCells || hlCells.has(t[1]))) : (st.selKind === 'hex' ? (t[1] === selCell || selUnits.has(t[4])) : selComp >= 0 ? (t[7] === selComp && t[4] >= 0 && D.uses[t[3]] !== 'alley') : t[4] === selUnit);
 const near = (x, y) => st.sel != null && Math.hypot(x - D.cells[selCell][0], y - D.cells[selCell][1]) < D.R * 1.05;
 function inTile(t, x, y) {
   const [a, b, c] = [0, 1, 2].map(j => vert(t[1], t[2], j));
@@ -223,7 +225,7 @@ function build() {
       }
     }
     const seamKey = new Set(), segs = [];
-    for (const h of D.halls) if (h[0] === k && (st.sel == null || st.selKind === 'hex') && (st.hl === 'none' || (st.hl === 'west' && h[1] === 0) || (st.hl === 'east' && h[1] === 1) || st.hl === 'homes'))
+    for (const h of D.halls) if (h[0] === k && (st.sel == null || st.selKind === 'hex') && (st.hl === 'none' || (st.hl.startsWith('west') && h[1] === 0) || (st.hl.startsWith('east') && h[1] === 1) || st.hl === 'homes'))
       for (const sg of h[2]) { seamKey.add(sg.map(v => v[0].toFixed(1) + ',' + v[1].toFixed(1)).sort().join('|')); segs.push(sg); }
     const HALLC = col(USE.hall[1]);
     for (const sg of segs) {
@@ -296,7 +298,7 @@ function build() {
   const k = st.cut, z = Yk(k) + 3;
   if (st.sel == null && !hlCells) for (const p of D.plazas) if (p.k0 <= k && k <= p.k1) labels.push({t:p.name, cls:'plaza', v:W3(p.x, p.y, z)});
   for (const h of D.hstairs) if (h.k0 <= k && k <= h.k1 && (st.sel == null ? inHl(h.x, h.y) : (st.selKind === 'hex' && near(h.x, h.y)))) labels.push({t:h.zone ? 'HE residents' : 'HW residents', cls:'hstair', v:W3(h.x, h.y, z + 1)});
-  if (st.sel == null) for (const zn of D.zones) if (zn[0] === k && (st.hl === 'none' || (st.hl === 'west' && zn[1] === 0) || (st.hl === 'east' && zn[1] === 1) || st.hl === 'homes')) labels.push({t:zn[1] ? 'Homes East' : 'Homes West', cls:'zone', v:W3(zn[2], zn[3], z + 1)});
+  if (st.sel == null) for (const zn of D.zones) if (zn[0] === k && (st.hl === 'none' || (st.hl.startsWith('west') && zn[1] === 0) || (st.hl.startsWith('east') && zn[1] === 1) || st.hl === 'homes')) labels.push({t:zn[1] ? 'Homes East' : 'Homes West', cls:'zone', v:W3(zn[2], zn[3], z + 1)});
   for (const s of D.stairs) if (s.k0 <= k && k <= s.k1 && (st.sel == null ? inHl(s.x, s.y) : (st.selKind === 'hex' && near(s.x, s.y)))) labels.push({t:'S' + s.id, cls:'stair', v:W3(s.x, s.y, z + 1)});
   D.comps.forEach((cp, ci) => { if (cp.k0 <= k && k <= cp.k1 && ringOK(ci, cp)) labels.push({t:'C' + cp.id, cls:'comp', v:W3(cp.x, cp.y + 3.2, z)}); });
   $('labels').innerHTML = labels.map((l, i) => `<div class="lab ${l.cls}" id="lb${i}">${esc(l.t)}</div>`).join('');
@@ -370,8 +372,8 @@ function ui() {
   const plz = D.plazas.filter(p => p.k0 <= k && k <= p.k1 && inHl(p.x, p.y)).map(p => p.name);
   const cps = D.comps.filter((c, ci) => c.k0 <= k && k <= c.k1 && ringOK(ci, c));
   const wet = D.baths.filter(b => b[0] === k && inHl(b[1], b[2]));
-  const hn = {west:'Homes West', east:'Homes East', homes:'homes and dorms', comps:'compounds'}[st.hl];
-  $('card').innerHTML = `<h3>${k ? 'Level ' + (k > 0 ? '+' : '') + k : 'Level 0, the metro'}</h3>${hn ? `<div style="font-size:14px;color:var(--hot)">Only the hexagons that hold ${hn} on any floor</div>` : ''}
+  const hn = {west:'Homes West', east:'Homes East', westonly:'Homes West', eastonly:'Homes East', homes:'homes and dorms', comps:'compounds'}[st.hl];
+  $('card').innerHTML = `<h3>${k ? 'Level ' + (k > 0 ? '+' : '') + k : 'Level 0, the metro'}</h3>${hn ? `<div style="font-size:14px;color:var(--hot)">${st.hl.endsWith('only') ? 'Only ' + hn + ' itself: its flats, stair hall and hallway' : 'Only the hexagons that hold ' + hn + ' on any floor'}</div>` : ''}
     <div class="big"><div><b>${homes.size}</b><span>homes</span></div><div><b>${people}</b><span>people in them</span></div><div><b>${dorms.size}</b><span>staff dorms</span></div><div><b>${cps.length}</b><span>compounds</span></div></div>
     <div style="font-size:14px;color:var(--dim)">${D.hall_homes.filter(h => h[0] === k && inHl(h[1], h[2])).length} homes open onto a residents' hallway · Plazas: ${esc(plz.join(' and ') || 'none')} · bathrooms: ${wet.filter(b => b[3] === 'BWS').length} with showers, ${wet.filter(b => b[3] === 'BW').length} toilets, ${wet.filter(b => b[3] === 'SINK').length} utility sinks</div>
     <ul>${cps.map(c => `<li><b>C${c.id}</b> ${esc(c.type)} · ${esc(c.floors[k] || '')}</li>`).join('')}</ul>`;
