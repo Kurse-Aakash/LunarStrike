@@ -40,6 +40,24 @@ func climb(p: FPSPlayer, c: Vector3, r: float, seconds: float) -> float:
 	return p.global_position.y - y0
 
 
+## Walks the player round a centre at a fixed radius for the given time; returns the angle swept (radians).
+func walk_round(p: FPSPlayer, c: Vector3, r: float, seconds: float) -> float:
+	var swept := 0.0
+	var last := atan2(-(p.global_position - c).z, (p.global_position - c).x)
+	Input.action_press("fps_forward")
+	for i in int(seconds * 60):
+		var d := p.global_position - c
+		var ang := atan2(-d.z, d.x)
+		swept += wrapf(ang - last, -PI, PI); last = ang
+		var want := Vector3(c.x + r * cos(ang), p.global_position.y, c.z - r * sin(ang))
+		var tangent := Vector3(-sin(ang), 0, -cos(ang))
+		var dir := (tangent + (want - p.global_position) * 1.5).normalized()
+		p.rotation.y = atan2(-dir.x, -dir.z)
+		await physics_frame
+	Input.action_release("fps_forward")
+	return swept
+
+
 func run() -> void:
 	var scene: Node = (load("res://maps/map01_pocket/pocket_explore.tscn") as PackedScene).instantiate()
 	root.add_child(scene)
@@ -132,6 +150,17 @@ func run() -> void:
 	for zs in data["home_stairs"]:
 		var fl: Array = data["hall_homes"].filter(func(h): return Vector2(h["x"], h["y"]).distance_to(Vector2(zs["x"], zs["y"])) < 9.0)
 		check(zs["cells"].size() == 3 and fl.size() >= int(zs["flats"]) and int(zs["flats"]) >= 40, "%s: three hexagons, %d flats on the landing of one stair over %d floors" % ["Homes West" if zs["zone"] == 0 else "Homes East", fl.size(), zs["k1"] - zs["k0"] + 1])
+	# each residents' stair stands in a cylinder open only at its landing: out through the opening, then all the way round
+	# it in the landing to every flat door: bottom, middle and top floor of each stack
+	for zs in data["home_stairs"]:
+		for dk in [int(zs["k0"]), int((int(zs["k0"]) + int(zs["k1"])) / 2.0), int(zs["k1"])]:
+			var dc := Vector3(zs["x"], dk * 3.5, -zs["y"])
+			var dla := deg_to_rad(float(zs["landing_deg"]) + 30.0)
+			p.global_position = dc + Vector3(2.35 * cos(dla), 0.05, -2.35 * sin(dla))
+			p.velocity = Vector3.ZERO
+			await physics(15)
+			var dsw := await walk_round(p, dc, 2.35, 7.0)
+			check(dsw > 2.0 * PI * 0.95 and absf(p.global_position.y - dk * 3.5) < 0.2, "%s: walks right round the stair's cylinder on level %d (%.0f°)" % ["Homes West" if zs["zone"] == 0 else "Homes East", dk, rad_to_deg(dsw)])
 	# level 0: side streets built over; a building left without a street merged into its neighbour, no alley rooms left
 	var mg: Array = data["merged"].filter(func(m): return m["k"] == 0)
 	check(mg.size() >= 10 and data["alleys"].get("0", []).size() == 0, "level 0: %d buildings merged inward, no alley rooms" % mg.size())

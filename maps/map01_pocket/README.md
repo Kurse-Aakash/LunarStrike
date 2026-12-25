@@ -48,12 +48,17 @@ straight on into the stair hall with no wall between them, and wherever it reach
 residents' street door; where that happens on a corner of a facade, its end widens into a small porch so the door sits in
 a straight run of wall. Narrow wedges between branches are closed up so its walls run straight. Its bends are single mitres, and wherever a hallway wall would meet another wall of a room at a sharp angle the spike is cut off square (`source/chamfer.py`), so no room corner on the hallway is sharper than about 115 degrees.
 
+**Stair cylinders:** every spiral stair (public, residents' and compounds' private ones) stands in its own cylinder wall,
+floor to ceiling on every floor it serves, open only over its landing, where the stair meets the floor (it replaces the
+railings round the well). Where a stack's landing meets a street or plaza at its corner it stands open to it, with no wall.
+
 **Homes as three-hexagon stacks (for now):** Homes West and Homes East are each three hexagons packed round one shared
 corner (`STACK=1`, `TRI=1`, the defaults). The residents' stair climbs on that corner, in a small landing cut from the six
 tiles that meet there; each hexagon is split along its diameter through the corner into two flats, so all six flats of a
 floor open onto the landing, the two bathrooms of a hexagon back to back near its centre. A hexagon holds its flats on a floor where it
-is whole, under full headroom, with no plaza or avenue across it; side streets across it are built over (36 tiles). The
-stair climbs every floor on which all six tiles round its corner stand: West -4 to +4 (44 flats), East -6 to +6 (74
+is whole, under full headroom, with no plaza or avenue across it; side streets across it are built over (36 tiles). The stair
+climbs inside its own cylinder (see above); the landing round it is 3.4 m to its corners, so there is a 1.2 m way round
+the cylinder to every flat door. The stair climbs every floor on which all six tiles round its corner stand: West -4 to +4 (44 flats), East -6 to +6 (74
 flats), 118 in all. Where one of the three is a street or plaza at the corner (East, level 0: the Station Plaza) the
 landing opens straight onto it; otherwise a short hallway runs out along one hexagon's diameter to a residents' street
 door. Every other unit is trade, work or staff dorms. `TRI=0` gives the single-hexagon stacks, `STACK=0` the earlier
