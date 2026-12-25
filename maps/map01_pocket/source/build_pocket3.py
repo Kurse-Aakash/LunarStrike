@@ -243,9 +243,14 @@ for k in [0, -2, 3] + [k for k in range(KMIN, KMAX + 1) if k not in (0, -2, 3)]:
         if cs: add_plaza(next(PLAZA_NAMES), k, cs)
 print('plazas', len(PLAZA_LIST), 'on', len({k for _, k, _ in PLAZA_LIST}), 'levels')
 
+# Clusters of homes round a residents' stair (level 0 first): the hexagons round the stair are built solid, their street
+# tiles closed, so the residents' hallway can run in the seams between them. Each entry: level -> stair cell, cells closed.
+CLUSTER_AT = {0: {(-2, 0): [(-1, 0), (-2, 1)]}} if os.environ.get('CLUSTER', '1') == '1' else {}
+CLOSED = {(c, t, k) for k, d in CLUSTER_AT.items() for hs_, cs in d.items() for c in cs for t in range(6)}
 def ttype(cell, t, k):
     if not P(cell, t, k): return None
     if (cell, k) in PLAZA_AT: return 'plaza'
+    if (cell, t % 6, k) in CLOSED: return 'room'
     if on_road(cell, t, k): return 'road'
     return 'room'
 def walkable(ty): return ty in ('room', 'road', 'plaza')
@@ -454,7 +459,10 @@ for k in range(KMIN, KMAX + 1):
     for i in range(2):
         quota = max(2, round(HOME_FRAC * len(el)))
         h_ = HS_OF_ZONE.get(i)
-        if h_ and h_['k0'] <= k <= h_['k1']:
+        if h_ and k in CLUSTER_AT and h_['cell'] in CLUSTER_AT[k]:
+            cl_cells = {h_['cell']} | set(CLUSTER_AT[k][h_['cell']])
+            mine = [u for u in el if u[0] in cl_cells and all(c_ in cl_cells for c_, _ in UNITS[u]) and u not in HOME]
+        elif h_ and h_['k0'] <= k <= h_['k1']:
             # the block grows outward from its stair hexagon, wall to wall, so the hallway can reach every home of it
             start = [u for u in el if u[0] == h_['cell']]; got = []; seen = set(start)
             pq = [(math.dist(upos(u), seeds[i]), u) for u in start]; heapq.heapify(pq)
@@ -767,7 +775,12 @@ HALLWAY = {}          # (level, zone) -> list of seam segments (pa, pb)
 HW_HOMES = {}         # home -> (stair-hall unit, the seam segment it opens from)
 HW_W = 1.4
 HW_DBG = []
-def _vk(p): return (round(p[0], 1), round(p[1], 1))
+VK_FINE = False
+def _vk(p):
+    # a vertex key. On cluster levels a 5 cm grid, so a corner reached from two hexagon centres is one key; elsewhere the
+    # original rounding, which the hallways there were planned with
+    if VK_FINE: return (int(round(p[0] * 20)), int(round(p[1] * 20)))
+    return (round(p[0], 1), round(p[1], 1))
 def _unit_adj(k):
     g = defaultdict(set)
     for cell in CELLS:
@@ -776,6 +789,7 @@ def _unit_adj(k):
             na = node_of(A_[0], A_[1], k) if A_ else None; nb = node_of(B_[0], B_[1], k) if B_ else None
             if na and nb and na != nb: g[na].add(nb); g[nb].add(na)
     return g
+CLUSTER_LV = set(CLUSTER_AT)      # levels where the hallway runs in the seams only and homes are re-split to face it
 SPLITS = {}           # (cell, level) -> d: a whole hexagon of two homes split along the diameter through vertices d, d+3
 LOBBY = {}            # (cell, level) -> radius of a hallway lobby at the hexagon's centre
 RL = 1.8
@@ -790,7 +804,7 @@ def _seams(k):
             if ttype(cell, t, k) != 'room' or ttype(n2, t + 3, k) != 'room': continue
             a, b = UNIT_OF.get((cell, t, k)), UNIT_OF.get((n2, (t + 3) % 6, k))
             if not a or not b or a == b or any(u in COMP_ROOM or u in SPECIAL or u in WAREHOUSE for u in (a, b)): continue
-            out.append((_vk(hv(c, t)), _vk(hv(c, t + 1)), hv(c, t), hv(c, t + 1), a, b, 'seam'))
+            out.append((_vk(hv(c, t)), _vk(hv(c, t + 1)), hv(c, t), hv(c, t + 1), a, b, 'seam', ((cell, t % 6), (n2, (t + 3) % 6))))
         if (cell, k) in HS_AT or (cell, k) in COMP_AT: continue
         us = sorted({UNIT_OF.get((cell, t, k)) for t in range(6)} - {None}, key=str)
         whole = (all(ttype(cell, t, k) == 'room' for t in range(6)) and len(us) == 2 and all(u[0] == cell and len(UNITS[u]) == 3 for u in us)
@@ -805,12 +819,14 @@ def _seams(k):
             out.append((('c', cell), _vk(hv(c, t)), c, hv(c, t), a, b, ('spoke', cell, t)))
     return out
 for k in range(KMIN, KMAX + 1):
-    seams = None; banned = set()
+    seams = None; banned = set(); VK_FINE = False
     for h in HS:
         if not (h['k0'] <= k <= h['k1']): continue
         hall_u = (h['cell'], 0, k)
         if hall_u not in HOME: continue
         HALLS.add(hall_u); HALL_ZONE[hall_u] = (k, h['zone']); FUNC[hall_u] = 'hall'; HOME.discard(hall_u)
+        if (h['cell'] in CLUSTER_AT.get(k, {})) != VK_FINE: seams = None
+        VK_FINE = h['cell'] in CLUSTER_AT.get(k, {})
         seams = seams if seams is not None else _seams(k)
         block = {u for u in HOME if HOME_ZONE.get(u) == (k, h['zone'])}
         inc = defaultdict(list)
@@ -830,6 +846,65 @@ for k in range(KMIN, KMAX + 1):
                 for j, sm2 in enumerate(seams):
                     if sm2[6] != 'seam' and sm2[6][0] == 'dspoke' and sm2[6][1] == cell and sm2[6][2] % 3 != t % 3: banned.add(j)
         c0 = CELLS[h['cell']]; src = {_vk(hv(c0, h['half'][0] + i)) for i in range(4)}     # the corners of the stair hall
+        if h['cell'] in CLUSTER_AT.get(k, {}):
+            # the cluster rule: the hallway runs only in the seams between hexagons, never through one. A hexagon of two
+            # homes is re-split along whichever diameter puts both of them on it, so it is served once the hallway runs
+            # along two of its tiles
+            spl = set()
+            for cell in {u[0] for u in block}:
+                us = [u for u in block if u[0] == cell]
+                if (len(us) == 2 and set(us) == {(cell, 0, k), (cell, 1, k)} and (cell, k) not in HS_AT and (cell, k) not in COMP_AT and all(len(UNITS[u]) == 3 and all(c_ == cell for c_, _ in UNITS[u]) for u in us)
+                        and all(ttype(cell, t, k) == 'room' for t in range(6))):
+                    spl.add(cell)
+            st_ = defaultdict(set); served = {}
+            sidx = [i for i, sm in enumerate(seams) if sm[6] == 'seam']
+            incs = defaultdict(list)
+            for i in sidx: incs[seams[i][0]].append(i); incs[seams[i][1]].append(i)
+            def helps(i):
+                for (c_, t_) in seams[i][7]:
+                    u_ = UNIT_OF.get((c_, t_, k))
+                    if c_ in spl: 
+                        if len(st_[c_]) < 2 and t_ not in st_[c_]: return True
+                    elif u_ in block and u_ not in served: return True
+                return False
+            def take_c(i):
+                chosen.add(i)
+                for (c_, t_) in seams[i][7]:
+                    u_ = UNIT_OF.get((c_, t_, k))
+                    if c_ in spl: st_[c_].add(t_)
+                    elif u_ in block and u_ not in served: served[u_] = i
+            while True:
+                dist = {}; prev = {}; pq = []
+                for v in src | {seams[i][0] for i in chosen} | {seams[i][1] for i in chosen}:
+                    dist[v] = 0.0; heapq.heappush(pq, (0.0, str(v), v))
+                hit = None
+                while pq:
+                    d_, _, v = heapq.heappop(pq)
+                    if d_ > dist.get(v, 1e9): continue
+                    cand = [i for i in incs[v] if i not in chosen and helps(i)]
+                    if cand: hit = (v, cand[0]); break
+                    for i in incs[v]:
+                        if i in chosen: continue
+                        sm = seams[i]; w_ = 1.0 if (sm[4] in block or sm[5] in block) else 1.8
+                        u_ = sm[1] if sm[0] == v else sm[0]
+                        if d_ + w_ < dist.get(u_, 1e9): dist[u_] = d_ + w_; prev[u_] = (v, i); heapq.heappush(pq, (d_ + w_, str(u_), u_))
+                if not hit: break
+                v, i = hit; take_c(i)
+                while v in prev: v, j = prev[v]; take_c(j)
+            for cell in spl:          # each such hexagon split so both of its homes have a served tile
+                ts_ = st_[cell]
+                ds = [d for d in range(3) if any(t in ts_ for t in ((d, d + 1, d + 2))) and any(t in ts_ for t in ((d + 3) % 6, (d + 4) % 6, (d + 5) % 6))]
+                if ds:
+                    d = ds[0]; SPLITS[(cell, k)] = d
+                    for ui, half_ in enumerate(([(d + i) % 6 for i in range(3)], [(d + 3 + i) % 6 for i in range(3)])):
+                        u = (cell, ui, k)
+                        for i in chosen:
+                            if any(c_ == cell and t_ in half_ for c_, t_ in seams[i][7]): served[u] = i; break
+            HALLWAY[(k, h['zone'])] = [(seams[i][2], seams[i][3]) for i in sorted(chosen)]
+            _un = [u for u in block if u not in served]
+            HW_DBG.append((k, h['zone'], len(block), len(served), len(_un)))
+            for u, i in served.items(): HW_HOMES[u] = (hall_u, seams[i])
+            continue
         while True:
             todo = {u for u in block if u not in served}
             if not todo: break

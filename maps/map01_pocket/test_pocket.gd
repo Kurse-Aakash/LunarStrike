@@ -120,6 +120,10 @@ func run() -> void:
 	var gain3 := await climb(p, hc, 1.0, 5.0)
 	check(gain3 > 2.5, "climbs the Homes West residents' stair (%.2f m in 5 s)" % gain3)
 	check(data["hall_homes"].size() > 80, "%d homes open onto a residents' hallway" % data["hall_homes"].size())
+	# level 0: Homes West rebuilt as a cluster, every flat of it on the hallway
+	var l0: Array = data["hall_homes"].filter(func(h): return h["k"] == 0 and h["zone"] == 0)
+	var hz0: Array = data["home_zones"].filter(func(z): return z["k"] == 0 and z["zone"] == 0)
+	check(l0.size() >= 4 and hz0.size() == 1 and l0.size() >= hz0[0]["units"] - 1, "level 0 Homes West cluster: %d of its flats on the hallway" % l0.size())
 	# in from the street through a residents' street door (the one of Homes West on level 2), into the hallway
 	var sds: Array = data["hallway_doors"].filter(func(d): return d["to"] == "street")
 	check(sds.size() >= 20, "%d residents' street doors" % sds.size())

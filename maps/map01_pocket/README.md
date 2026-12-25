@@ -45,7 +45,15 @@ home of the block opens onto the hallway or the stair hall, never through anothe
 a hallway, the rest of the block (where streets box the stair hexagon in) open onto the street. The hallway runs
 straight on into the stair hall with no wall between them, and wherever it reaches a street or plaza it has a 1.2 m
 residents' street door; where that happens on a corner of a facade, its end widens into a small porch so the door sits in
-a straight run of wall. Narrow wedges between branches are closed up so its walls run straight. Its bends are single mitres, and wherever a hallway wall would meet another wall of a room at a sharp angle the spike is cut off square (`source/chamfer.py`), so no room corner on the hallway is sharper than about 115 degrees. `mapdata.json` lists
+a straight run of wall. Narrow wedges between branches are closed up so its walls run straight. Its bends are single mitres, and wherever a hallway wall would meet another wall of a room at a sharp angle the spike is cut off square (`source/chamfer.py`), so no room corner on the hallway is sharper than about 115 degrees.
+
+**Clusters (level 0 so far):** on level 0 Homes West is rebuilt as a cluster round its residents' stair: the two hexagons
+east of the stair hall are built solid (four street tiles closed, `CLUSTER_AT` in the build), the hallway runs only in the
+seams between hexagons, and each hexagon of two flats is split along the line that puts both flats on it, so all four
+flats open onto the hallway (`details/level0_homes_west_cluster.png`). The stair hexagon's other half is the avenue on this
+floor, with public stairs to its north-west and south-west, so the cluster can only grow east. Homes East keeps its
+earlier hallway on level 0: its stair sits between the Station Plaza, a station exit and two public stairs. Other levels
+are unchanged. `mapdata.json` lists
 `home_stairs`, `halls`, `hallways` (seam segments), `hallway_floor` (the floor polygons as built), `hallway_doors`
 (to a home or the street), `hall_lobbies` and `hall_homes`; the slicer draws them.
 
