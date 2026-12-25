@@ -47,13 +47,16 @@ straight on into the stair hall with no wall between them, and wherever it reach
 residents' street door; where that happens on a corner of a facade, its end widens into a small porch so the door sits in
 a straight run of wall. Narrow wedges between branches are closed up so its walls run straight. Its bends are single mitres, and wherever a hallway wall would meet another wall of a room at a sharp angle the spike is cut off square (`source/chamfer.py`), so no room corner on the hallway is sharper than about 115 degrees.
 
-**Homes as single stacks (for now):** Homes West and Homes East are each one hexagon stack, top to bottom (`STACK=1`, the
-default): the most solid hexagon near each side, whole on every floor it has (-5 to +5; the liner cuts it above and
-below). The residents' stair stands open in a small landing at its centre, two flats round it on every floor, each with
-its door on the landing and its bathroom beside it; on every floor where a corner of the hexagon meets a street a short
-hallway runs out to a residents' street door. 44 flats in all; every other unit is trade, work or staff dorms. The
-earlier neighbourhoods (homes grown out from the stair, hallways in the seams, the level-0 cluster) are still in the
-build with `STACK=0`.
+**Homes as three-hexagon stacks (for now):** Homes West and Homes East are each three hexagons packed round one shared
+corner (`STACK=1`, `TRI=1`, the defaults). The residents' stair climbs on that corner, in a small landing cut from the six
+tiles that meet there; each hexagon is split along its diameter through the corner into two flats, so all six flats of a
+floor open onto the landing, each with its bathroom at its hexagon's centre. A hexagon holds its flats on a floor where it
+is whole, under full headroom, with no plaza or avenue across it; side streets across it are built over (36 tiles). The
+stair climbs every floor on which all six tiles round its corner stand: West -4 to +4 (44 flats), East -6 to +6 (74
+flats), 118 in all. Where one of the three is a street or plaza at the corner (East, level 0: the Station Plaza) the
+landing opens straight onto it; otherwise a short hallway runs out along one hexagon's diameter to a residents' street
+door. Every other unit is trade, work or staff dorms. `TRI=0` gives the single-hexagon stacks, `STACK=0` the earlier
+neighbourhoods.
 
 **Fewer streets (level 0 so far):** only the avenues stay open-air on level 0: Tube Lane and the dock, Station Road and
 the two outer avenues, with the plazas and a street link to every public stair and station exit (`STREETS_LV` in the

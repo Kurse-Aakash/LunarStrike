@@ -119,10 +119,10 @@ func run() -> void:
 	await physics(20)
 	var gain3 := await climb(p, hc, 1.0, 5.0)
 	check(gain3 > 2.5, "climbs the Homes West residents' stair (%.2f m in 5 s)" % gain3)
-	# Homes West and East: each one hexagon stack, two flats on every floor, both on the landing round the stair
+	# Homes West and East: each three hexagons packed round one corner, the stair on that corner, every flat on its landing
 	for zs in data["home_stairs"]:
-		var fl: Array = data["hall_homes"].filter(func(h): return Vector2(h["x"], h["y"]).distance_to(Vector2(zs["x"], zs["y"])) < 7.0)
-		check(fl.size() >= 2 * (zs["k1"] - zs["k0"] + 1) - 1, "%s stack: %d flats on its landing over %d floors" % ["Homes West" if zs["zone"] == 0 else "Homes East", fl.size(), zs["k1"] - zs["k0"] + 1])
+		var fl: Array = data["hall_homes"].filter(func(h): return Vector2(h["x"], h["y"]).distance_to(Vector2(zs["x"], zs["y"])) < 9.0)
+		check(zs["cells"].size() == 3 and fl.size() >= int(zs["flats"]) and int(zs["flats"]) >= 40, "%s: three hexagons, %d flats on the landing of one stair over %d floors" % ["Homes West" if zs["zone"] == 0 else "Homes East", fl.size(), zs["k1"] - zs["k0"] + 1])
 	# level 0: side streets built over; a building left without a street merged into its neighbour, no alley rooms left
 	var mg: Array = data["merged"].filter(func(m): return m["k"] == 0)
 	check(mg.size() >= 10 and data["alleys"].get("0", []).size() == 0, "level 0: %d buildings merged inward, no alley rooms" % mg.size())
