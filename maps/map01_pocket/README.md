@@ -24,9 +24,13 @@ the street. Homes and dorms are sized to about 150 sq ft a person.
 of homes (west and east; on level 0, behind the tube and south of the station), with shops, food and workshops round
 and between them. Staff bunks stay inside the businesses' compounds. Public spiral stairs and compound stairs only
 stand in hexagons that are built all round on every floor they serve, never at the open edge of the pocket. Inside a
-building the partitions need not follow the tiles: each unit has a bathroom, a 2.2 m square room in the tile
-beside the hexagon's centre, its back wall on the spoke to the next unit so the two stand back to back round one riser in
-that wall (set further out, or off the spoke, where a stair well or hallway is in the way; `room` in `mapdata.json`), tagged by what is in it (the same tags on the sheets and in
+building the partitions need not follow the tiles: each unit has a bathroom that fills a corner of its walls: two of its sides run along walls already there (outer,
+party or hallway wall) from the corner itself, with no gap to them, and only the two new walls are built, the door in the
+one facing into the unit. Every corner of the triangle grid is 60 or 120 degrees, so in a 60-degree corner the 2.2 m
+square stands as close in as it fits and the narrow end between it and the corner is the pipe chase, inside the room,
+with the riser in it; in a 120-degree corner the room widens along the second wall. A corner shared with the next unit's
+bathroom is chosen first, so the two stand back to back round one riser. Corners blocked by a doorway, a hallway, a
+stair's cylinder or a void are passed over (`room`, `corner` and `usable` in `mapdata.json`), tagged by what is in it (the same tags on the sheets and in
 `mapdata.json`): **BWS** basin + WC + shower where people sleep or wash (homes, dorms, clinics, bathhouses, brothels);
 **BW** basin + WC in the trades (restaurants, shops, bars, card halls, offices, workshops, farms, warehouses); **SINK**, a
 utility sink in an open corner that is not a bathroom (scullery, sluice, wash-up, glass wash, cleaner's sink), as the
@@ -59,9 +63,8 @@ same-trade neighbour, and every item is checked so the doors, the bathroom door 
 at least 0.9 m wide. `mapdata.json` `shapes` lists each floor's shape (`3a`, `5b`, ... by tile count), its tiles and
 hexagons and what went in. On a merged floor (level 0) a building that has grown into other hexagons is never taken as a compound floor, so it stays
 one trade floor (before, one became a 16-tile owner's flat). A cramped floor (a stair's cylinder in it, doors on every wall) that
-takes fewer than three items is laid out again with a three-quarter-size kit and tighter clearances. Bathroom squares now also keep clear of every doorway and of a stair's cylinder, and never cut a
-floor in two; where a stair hexagon leaves no room for 2.2 m they shrink, to 1.6 m at the least, or stand against the
-tile's outer wall.
+takes fewer than three items is laid out again with a three-quarter-size kit and tighter clearances. Bathrooms keep clear of every doorway and of a stair's cylinder, and never cut a floor in two; where
+a corner leaves no room for 2.2 m they shrink, to 1.6 m at the least.
 
 **Doors and signs:** every doorway up to 1.6 m wide (`doors` in `mapdata.json`, 1,369 of them: unit and bathroom doors,
 shop doors, residents' hallway and street doors) gets a hinged leaf 2.1 m high under a lintel, shut at the start. In the

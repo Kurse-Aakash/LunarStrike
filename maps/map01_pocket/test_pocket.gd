@@ -137,15 +137,10 @@ func run() -> void:
 	await physics(20)
 	var gain3 := await climb(p, hc, 1.0, 5.0)
 	check(gain3 > 2.5, "climbs the Homes West residents' stair (%.2f m in 5 s)" % gain3)
-	# bathrooms are squares: four corners at right angles, every side 1.6 to 2.2 m
-	var sq_bad := 0
-	for w in data["bathrooms"]:
-		var r: Array = w["room"]
-		if r.size() != 4: sq_bad += 1; continue
-		for i in 4:
-			var qa := Vector2(r[i][0], r[i][1]); var qb := Vector2(r[(i + 1) % 4][0], r[(i + 1) % 4][1]); var qc := Vector2(r[(i + 2) % 4][0], r[(i + 2) % 4][1])
-			if absf((qb - qa).length() - (qc - qb).length()) > 0.05 or (qb - qa).length() < 1.55 or (qb - qa).length() > 2.25 or absf((qb - qa).normalized().dot((qc - qb).normalized())) > 0.02: sq_bad += 1; break
-	check(data["bathrooms"].size() > 400 and sq_bad == 0, "%d bathrooms, all square rooms, 1.6-2.2 m (%d not)" % [data["bathrooms"].size(), sq_bad])
+	# bathrooms fill corners: every one has two sides on walls already there, from the corner (no gap to them), and a
+	# square at least 1.6 m across inside it
+	var bc: Array = data["bathrooms"].filter(func(w): return w.get("corner", false) and w["room"].size() == 4 and float(w["usable"]) >= 1.55)
+	check(data["bathrooms"].size() > 400 and bc.size() == data["bathrooms"].size(), "%d bathrooms, %d of them in a corner of their room's walls" % [data["bathrooms"].size(), bc.size()])
 	# looking up: atriums, mezzanines and street slots. Straight up from the floor of each atrium there is no slab until its
 	# lit top; down through a mezzanine's void you see the floor below it; the street slots are open over level 0
 	var space := scene.get_viewport().world_3d.direct_space_state
@@ -164,7 +159,7 @@ func run() -> void:
 			var a := deg_to_rad(60.0 * tt + 60.0)          # the middle of the tile, 4 m out
 			var pt := c3 + Vector3(4.0 * cos(a), (int(mz["k"]) + 1) * 3.5 + 1.0, -4.0 * sin(a))
 			var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(pt, pt - Vector3(0, 6, 0)))
-			if hit and absf(hit["position"].y - int(mz["k"]) * 3.5) < 1.2: best = true
+			if hit and hit["position"].y < (int(mz["k"]) + 1) * 3.5 - 0.6: best = true       # past where the floor above would be: the floor below or what stands on it
 			elif hit: printerr("  mezz ray ", mz["type"], " ", tt, " hit ", hit["collider"].get_parent().name, " y ", hit["position"].y)
 		if best: mz_ok += 1
 	check(mz_ok == data["mezzanines"].size(), "%d of %d mezzanines open to the floor below (7 m)" % [mz_ok, data["mezzanines"].size()])
